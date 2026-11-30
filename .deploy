@@ -1,0 +1,5 @@
+# deploy targets: host | command (see mac-deploy README)
+# pi: pull, then restart every service that runs from this repo
+pi | cd /mnt/ssd/new_ccty_bangkok && git pull --ff-only && sudo systemctl restart bkk-production bkk-enviro bkk-monitor-web bkk-monitor-collector bkk-camera-status
+# pc: pull only; ai_worker and monitor tasks keep running (restart them by hand when needed)
+pc | cd /d E:\new_ccty_bangkok && git pull --ff-only
