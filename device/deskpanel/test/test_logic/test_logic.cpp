@@ -141,6 +141,19 @@ void test_pager_set_page() {
     TEST_ASSERT_EQUAL_UINT32(500, p.lastChangeMs);
 }
 
+// loop() reads millis() once, then a web request sets the page with a later
+// millis(). tick() with the earlier time must not count that as 30 s idle.
+void test_pager_change_stamped_after_tick_time() {
+    Pager p;
+    p.setPage(0, 10005);
+    p.tick(10000, false);
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+    p.tick(40004, false);                     // 29 999 ms after the change
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+    p.tick(40005, false);                     // 30 000 ms after the change
+    TEST_ASSERT_EQUAL_INT(1, p.page);
+}
+
 void test_clamp_brightness() {
     TEST_ASSERT_EQUAL_INT(5, clampBrightness(-5));
     TEST_ASSERT_EQUAL_INT(5, clampBrightness(0));
@@ -162,6 +175,7 @@ int main(int, char**) {
     RUN_TEST(test_pager_millis_wrap);
     RUN_TEST(test_pager_millis_wrap_not_yet);
     RUN_TEST(test_pager_set_page);
+    RUN_TEST(test_pager_change_stamped_after_tick_time);
     RUN_TEST(test_clamp_brightness);
     return UNITY_END();
 }

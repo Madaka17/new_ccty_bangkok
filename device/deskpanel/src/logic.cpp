@@ -85,8 +85,10 @@ void Pager::tick(uint32_t nowMs, bool alarm) {
         lastChangeMs = nowMs;
         return;
     }
-    // Wrap-safe elapsed time: unsigned subtraction is correct across millis() wrap.
-    if ((uint32_t)(nowMs - lastChangeMs) < AUTO_MS) return;
+    // Signed elapsed time: correct across the millis() wrap, and a change stamped a
+    // little after nowMs (a web request handled later in the same loop pass) reads
+    // as "just changed", not as 49 days idle.
+    if ((int32_t)(nowMs - lastChangeMs) < (int32_t)AUTO_MS) return;
     page = alarm ? 1 : (page + 1) % 3;
     lastChangeMs = nowMs;
 }
