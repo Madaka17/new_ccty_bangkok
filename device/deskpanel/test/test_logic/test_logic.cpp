@@ -2,6 +2,7 @@
 #include "logic.h"
 #include "model.h"
 #include <string.h>
+#include <math.h>
 
 void setUp() {}
 void tearDown() {}
@@ -77,9 +78,62 @@ void test_pct_level_thresholds() {
     TEST_ASSERT_EQUAL_INT(2, pctLevel(100));
 }
 
+
+static DeskData shownBase() {
+    DeskData d;
+    memset(&d, 0, sizeof d);
+    d.hasUsage = true;
+    d.h5.pct = 6; strcpy(d.h5.reset, "21:30"); d.h5.dow = -1;
+    d.d7.pct = 20; strcpy(d.d7.reset, "12:00"); d.d7.dow = 0;
+    strcpy(d.pet, "baby"); strcpy(d.usageHm, "17:03");
+    d.usageAge = 30;
+    d.hasStatus = true; d.ok = true; d.up = 2; d.total = 2; d.nItems = 2;
+    strcpy(d.items[0].name, "production"); d.items[0].ok = true;
+    strcpy(d.items[1].name, "line");       d.items[1].ok = true;
+    strcpy(d.statusHm, "17:02"); d.statusAge = 40;
+    d.hasGold = true; d.buy = 58300; d.sell = 58500; d.change = -50;
+    d.spot = 3624.4f; d.rate = 34.09f; strcpy(d.goldHm, "16:51"); d.goldAge = 50;
+    d.hasPi = true; d.tempC = 50.2f; d.cpu = 28.1f; d.ram = 46.0f; d.uptimeS = 68400;
+    return d;
+}
+
+void test_same_ignores_ages() {
+    DeskData a = shownBase();
+    DeskData b = shownBase();
+    b.usageAge = 100; b.statusAge = 5; b.goldAge = 9;
+    TEST_ASSERT_TRUE(sameShown(a, b));
+}
+
+void test_same_detects_changes() {
+    DeskData a = shownBase();
+    DeskData b = shownBase(); b.h5.pct = 7;
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); b.items[1].ok = false;
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); b.buy = 58301;
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); strcpy(b.goldHm, "16:52");
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); b.hasGold = false;
+    TEST_ASSERT_FALSE(sameShown(a, b));
+}
+
+void test_same_uses_displayed_values_for_pi() {
+    DeskData a = shownBase();
+    DeskData b = shownBase(); b.uptimeS = 68410;   // still "19h" on screen
+    TEST_ASSERT_TRUE(sameShown(a, b));
+    b = shownBase(); b.uptimeS = 68400 + 3600;     // "20h"
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); b.tempC = NAN; a.tempC = NAN;  // both missing: same
+    TEST_ASSERT_TRUE(sameShown(a, b));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_pct_level_thresholds);
+    RUN_TEST(test_same_ignores_ages);
+    RUN_TEST(test_same_detects_changes);
+    RUN_TEST(test_same_uses_displayed_values_for_pi);
     RUN_TEST(test_stale_after_900);
     RUN_TEST(test_alarm_when_unreachable);
     RUN_TEST(test_pager_tap_wraps);

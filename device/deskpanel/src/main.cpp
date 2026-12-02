@@ -116,6 +116,7 @@ void pollDesk(uint32_t now) {
     lastPollMs = now;
 
     HTTPClient http;
+    http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     bool ok = false;
     if (http.begin(DESK_URL)) {
@@ -123,6 +124,8 @@ void pollDesk(uint32_t now) {
         if (code == 200) {
             String body = http.getString();
             if (parseDesk(body.c_str(), body.length(), incoming)) {
+                // Bump the redraw key only when what is drawn changes; *Age fields are ignored.
+                if (!sameShown(live, incoming)) dataSeq++;
                 live = incoming;   // whole copy only after a clean parse
                 ok = true;
                 lastPollResult = "ok";
@@ -141,7 +144,6 @@ void pollDesk(uint32_t now) {
         piReachable = true;
         consecutiveFails = 0;
         lastOkMs = now;
-        dataSeq++;
     } else {
         consecutiveFails++;
         if (consecutiveFails >= FAILS_TO_OFFLINE) piReachable = false;
@@ -180,9 +182,10 @@ void setup() {
     tft.setRotation(1);
     tft.fillScreen(TFT_BLACK);
 
-    // The XPT2046 library calls SPI.begin() with default pins, so the touch pin map is applied after it.
-    touch.begin();
+    // SPIClass::begin() returns early once the bus is up, so the touch pin map must come first.
+    // touch.begin() then calls SPI.begin() with default pins, which is a no-op here.
     SPI.begin(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
+    touch.begin();
 
     drawNotice(tft, "Connecting to Wi-Fi", "");
 

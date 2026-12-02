@@ -1,4 +1,7 @@
 #include "logic.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
 
 static const uint32_t STALE_S = 900;
 static const uint32_t AUTO_MS = 30000;
@@ -15,6 +18,46 @@ int pctLevel(int pct) {
     if (pct < 70) return 0;
     if (pct < 90) return 1;
     return 2;
+}
+
+static bool sameWin(const Win& a, const Win& b) {
+    return a.pct == b.pct && a.dow == b.dow && strcmp(a.reset, b.reset) == 0;
+}
+
+static bool sameTemp(float a, float b) {
+    if (isnan(a) || isnan(b)) return isnan(a) && isnan(b);
+    return lroundf(a) == lroundf(b);
+}
+
+bool sameShown(const DeskData& a, const DeskData& b) {
+    if (a.hasUsage != b.hasUsage || a.hasStatus != b.hasStatus ||
+        a.hasGold != b.hasGold || a.hasPi != b.hasPi) return false;
+    if (a.hasUsage) {
+        if (!sameWin(a.h5, b.h5) || !sameWin(a.d7, b.d7)) return false;
+        if (strcmp(a.pet, b.pet) != 0 || strcmp(a.usageHm, b.usageHm) != 0) return false;
+    }
+    if (a.hasStatus) {
+        if (a.ok != b.ok || a.up != b.up || a.total != b.total || a.nItems != b.nItems) return false;
+        for (int i = 0; i < a.nItems; i++) {
+            if (a.items[i].ok != b.items[i].ok || strcmp(a.items[i].name, b.items[i].name) != 0) return false;
+        }
+        if (strcmp(a.statusHm, b.statusHm) != 0) return false;
+    }
+    if (a.hasGold) {
+        if (a.buy != b.buy || a.sell != b.sell || a.change != b.change) return false;
+        if (lroundf(a.spot) != lroundf(b.spot)) return false;
+        if (lroundf(a.rate * 100.0f) != lroundf(b.rate * 100.0f)) return false;
+        if (strcmp(a.goldHm, b.goldHm) != 0) return false;
+    }
+    if (a.hasPi) {
+        char ua[24], ub[24];
+        fmtUptime(a.uptimeS, ua, sizeof ua);
+        fmtUptime(b.uptimeS, ub, sizeof ub);
+        if (!sameTemp(a.tempC, b.tempC)) return false;
+        if (lroundf(a.cpu) != lroundf(b.cpu) || lroundf(a.ram) != lroundf(b.ram)) return false;
+        if (strcmp(ua, ub) != 0) return false;
+    }
+    return true;
 }
 
 void Pager::onTap(uint32_t nowMs) {
