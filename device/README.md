@@ -70,6 +70,24 @@ Task Scheduler runs it through the task `PCStats`:
 
 After a power cut, the service does not start until someone logs on. Until then the display shows `PC offline`.
 
+### Push to the Pi
+
+The service also pushes its stats to the Pi every 5 seconds, so the desk panel (which only talks to
+the Pi) can show this PC's CPU, RAM and GPU. The push is `POST /pc` with the header `X-Desk-Token`.
+It uses the same shared token as `/usage`.
+
+The push reads `C:\Users\user\Tools\pcstats\desk.json`:
+
+```json
+{"url": "http://192.168.1.109:9101/pc", "token": "SHARED_TOKEN"}
+```
+
+- The URL must start with `http://`, and the token must not be empty. Otherwise nothing is pushed.
+- No `desk.json` means no push. `GET /stats` keeps working either way.
+- After a failed push the service waits 30 seconds before it tries again. It logs only when the state
+  changes (ok to failing, failing to ok), and it never logs the token.
+- `GET /stats` is unchanged, except for the new `gpu` key (GPU utilisation percent, or `null`).
+
 ### Update or redeploy
 
 From the repo root, in PowerShell:

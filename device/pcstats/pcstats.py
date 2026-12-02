@@ -14,16 +14,21 @@ import json
 import subprocess
 import threading
 import time
+import urllib.request
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 MAX_AGE_S = 5.0
+PUSH_INTERVAL_S = 5.0  # push the latest stats to the Pi this often
+PUSH_BACKOFF_S = 30.0  # after a failed push, wait this long before the next try
+PUSH_TIMEOUT_S = 3
 MB = 1024 * 1024
 # Windows-only flag; 0 elsewhere so the module still imports and tests run on Linux CI.
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NVIDIA_SMI_CMD = [
     "nvidia-smi",
-    "--query-gpu=memory.used,memory.total,temperature.gpu",
+    "--query-gpu=memory.used,memory.total,temperature.gpu,utilization.gpu",
     "--format=csv,noheader,nounits",
 ]
 
@@ -60,17 +65,35 @@ def cpu_percent(prev: tuple[int, int], cur: tuple[int, int]) -> float:
     return round(min(100.0, max(0.0, busy)), 1)
 
 
-def parse_nvidia_smi(text: str) -> tuple[int, int, float] | None:
-    """Return (used_mb, total_mb, temp_c) from the first GPU line, or None if it cannot be read."""
+def _first_gpu_fields(text: str) -> list[str] | None:
     lines = text.splitlines()
     if not lines:
         return None
-    parts = [p.strip() for p in lines[0].split(",")]
-    if len(parts) != 3:
+    return [p.strip() for p in lines[0].split(",")]
+
+
+def parse_nvidia_smi(text: str) -> tuple[int, int, float] | None:
+    """Return (used_mb, total_mb, temp_c) from the first GPU line, or None if it cannot be read.
+
+    Accepts the 3-field and the 4-field (with utilization.gpu) layouts.
+    """
+    parts = _first_gpu_fields(text)
+    if parts is None or len(parts) not in (3, 4):
         return None
     try:
         return int(parts[0]), int(parts[1]), float(parts[2])
     except ValueError:  # for example "[N/A]" when the GPU does not report a value
+        return None
+
+
+def parse_nvidia_gpu_util(text: str) -> float | None:
+    """Return the GPU utilisation percent (4th field) from the first GPU line, or None."""
+    parts = _first_gpu_fields(text)
+    if parts is None or len(parts) != 4:
+        return None
+    try:
+        return float(parts[3])
+    except ValueError:  # "[N/A]" when the driver does not report utilisation
         return None
 
 
@@ -79,6 +102,7 @@ def build_stats(
     ram: tuple[int, int],
     gpu: tuple[int, int, float] | None,
     uptime_s: int,
+    gpu_util: float | None = None,
 ) -> dict:
     """Assemble the JSON the display reads. A missing GPU gives null VRAM and temperature, never a fake 0."""
     ram_used_mb, ram_total_mb = ram
@@ -97,6 +121,7 @@ def build_stats(
         "vram_total_mb": vram_total_mb,
         "temp_c": temp_c,
         "uptime_s": uptime_s,
+        "gpu": None if gpu_util is None else round(gpu_util, 1),
     }
 
 
@@ -176,7 +201,8 @@ class Sampler:
         ram = self._read_mem()
         gpu_text = self._read_gpu()
         gpu = parse_nvidia_smi(gpu_text) if gpu_text is not None else None
-        stats = build_stats(cpu, ram, gpu, self._uptime())
+        util = parse_nvidia_gpu_util(gpu_text) if gpu_text is not None else None
+        stats = build_stats(cpu, ram, gpu, self._uptime(), util)
         with self._lock:
             self._latest = stats
             self._ts = self._clock()
@@ -193,6 +219,64 @@ class Sampler:
                 self.sample()
             except Exception as exc:  # keep serving the last good values
                 print(f"[pcstats] sample failed: {exc}", flush=True)
+
+
+def load_push(path: Path) -> tuple[str, str] | None:
+    """Read {"url": "http://...", "token": "..."} from desk.json. None when missing or invalid: no push."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    url, token = data.get("url"), data.get("token")
+    if not isinstance(url, str) or not url.startswith("http://"):
+        return None
+    if not isinstance(token, str) or not token:
+        return None
+    return url, token
+
+
+def _http_post(url: str, body: bytes, headers: dict, timeout: float) -> None:
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        resp.read()
+
+
+def push_once(url: str, token: str, stats: dict, post=_http_post) -> bool:
+    """POST the stats to the Pi with the shared token. Any failure returns False; never raises."""
+    try:
+        body = json.dumps(stats).encode()
+        post(url, body, {"Content-Type": "application/json", "X-Desk-Token": token}, PUSH_TIMEOUT_S)
+    except Exception:
+        return False
+    return True
+
+
+def push_loop(
+    url: str,
+    token: str,
+    latest,
+    push=push_once,
+    sleep=time.sleep,
+    log=print,
+    rounds: int | None = None,
+) -> int:
+    """Push the latest stats every PUSH_INTERVAL_S; after a failure wait PUSH_BACKOFF_S.
+
+    Logs only on a state change (ok -> failing, failing -> ok), never once per attempt.
+    Runs forever when rounds is None. Returns the number of rounds run.
+    """
+    ok_state = True
+    done = 0
+    while rounds is None or done < rounds:
+        ok = push(url, token, latest())
+        if ok != ok_state:
+            log("[pcstats] push to Pi ok" if ok else "[pcstats] push to Pi failing, retrying every 30 s")
+            ok_state = ok
+        sleep(PUSH_INTERVAL_S if ok else PUSH_BACKOFF_S)
+        done += 1
+    return done
 
 
 def make_handler(sampler: Sampler):
@@ -225,11 +309,20 @@ def make_handler(sampler: Sampler):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=9101)
+    parser.add_argument("--desk-config", type=Path, default=Path(__file__).resolve().with_name("desk.json"))
     args = parser.parse_args()
     sampler = Sampler()
     time.sleep(1.0)
     sampler.sample()
     threading.Thread(target=sampler.run, daemon=True).start()
+    push = load_push(args.desk_config)  # no desk.json means no push; /stats still works
+    if push is not None:
+        url, token = push
+        threading.Thread(
+            target=push_loop,
+            args=(url, token, lambda: sampler.latest()[0]),
+            daemon=True,
+        ).start()
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sampler))
     print(f"[pcstats] serving /stats on :{args.port}", flush=True)
     server.serve_forever()

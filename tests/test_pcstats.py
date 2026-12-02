@@ -1,7 +1,10 @@
 """Pure-function tests for device/pcstats/pcstats.py (the Windows PC stats service for the desk display)."""
 import importlib.util
+import json
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,6 +20,10 @@ parse_nvidia_smi = pcstats.parse_nvidia_smi
 build_stats = pcstats.build_stats
 read_gpu = pcstats.read_gpu
 Sampler = pcstats.Sampler
+parse_nvidia_gpu_util = pcstats.parse_nvidia_gpu_util
+load_push = pcstats.load_push
+push_once = pcstats.push_once
+push_loop = pcstats.push_loop
 
 
 def test_cpu_percent_basic():
@@ -43,7 +50,7 @@ def test_parse_nvidia_smi_bad():
 
 
 def test_build_stats_full():
-    stats = build_stats(12.5, (13420, 32684), (8789, 10240, 55.0), 99)
+    stats = build_stats(12.5, (13420, 32684), (8789, 10240, 55.0), 99, 37.0)
     assert stats == {
         "cpu": 12.5,
         "ram": round(100 * 13420 / 32684, 1),
@@ -54,6 +61,7 @@ def test_build_stats_full():
         "vram_total_mb": 10240,
         "temp_c": 55.0,
         "uptime_s": 99,
+        "gpu": 37.0,
     }
 
 
@@ -124,3 +132,99 @@ def test_is_fresh_recent_sample():
 
 def test_is_fresh_old_sample():
     assert pcstats.is_fresh(100.0, 105.1) is False
+
+
+def test_parse_nvidia_gpu_util():
+    assert parse_nvidia_gpu_util("8789, 10240, 55, 37\n") == 37.0
+    assert parse_nvidia_gpu_util("8789, 10240, 55\n") is None  # old 3-field output
+    assert parse_nvidia_gpu_util("8789, 10240, 55, [N/A]\n") is None
+    assert parse_nvidia_gpu_util("") is None
+
+
+def test_load_push_missing_and_bad(tmp_path):
+    assert load_push(tmp_path / "missing.json") is None
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert load_push(bad) is None
+    cfg = tmp_path / "desk.json"
+    cfg.write_text(json.dumps({"url": "https://pi/pc", "token": "t"}), encoding="utf-8")
+    assert load_push(cfg) is None  # https is refused
+    cfg.write_text(json.dumps({"url": "http://pi/pc", "token": ""}), encoding="utf-8")
+    assert load_push(cfg) is None  # empty token
+    cfg.write_text(json.dumps({"url": "http://pi:8080/pc", "token": "t"}), encoding="utf-8")
+    assert load_push(cfg) == ("http://pi:8080/pc", "t")
+
+
+def test_push_once_sends_token():
+    received = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            received["token"] = self.headers.get("X-Desk-Token")
+            received["body"] = json.loads(self.rfile.read(length))
+            received["path"] = self.path
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        stats = build_stats(12.5, (1000, 4000), None, 9)
+        ok = push_once(f"http://127.0.0.1:{port}/pc", "secret", stats)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert ok is True
+    assert received["token"] == "secret"
+    assert received["path"] == "/pc"
+    assert received["body"] == stats
+
+
+def test_push_once_failure_returns_false():
+    def refuse(url, body, headers, timeout):
+        raise OSError("connection refused")
+
+    assert push_once("http://127.0.0.1:9/pc", "t", {"cpu": 1.0}, post=refuse) is False
+
+
+def test_push_failure_backs_off():
+    sleeps = []
+    logs = []
+    results = iter([False, False, False])  # every attempt fails
+
+    rounds = push_loop(
+        "http://pi/pc",
+        "t",
+        latest=lambda: {"cpu": 1.0},
+        push=lambda url, token, stats: next(results),
+        sleep=sleeps.append,
+        log=logs.append,
+        rounds=3,
+    )
+    assert rounds == 3
+    assert sleeps == [30.0, 30.0, 30.0]  # 30 s after each failure, never a tight loop
+    assert len(logs) == 1  # one line on the ok -> failing change, not per attempt
+    assert "secret" not in logs[0]  # never log the token
+
+
+def test_push_recovery_logs_and_resumes_five_seconds():
+    sleeps = []
+    logs = []
+    results = iter([False, True])
+
+    push_loop(
+        "http://pi/pc",
+        "t",
+        latest=lambda: {"cpu": 1.0},
+        push=lambda url, token, stats: next(results),
+        sleep=sleeps.append,
+        log=logs.append,
+        rounds=2,
+    )
+    assert sleeps == [30.0, 5.0]
+    assert len(logs) == 2  # ok -> failing, then failing -> ok
