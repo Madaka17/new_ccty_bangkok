@@ -32,6 +32,7 @@ const uint16_t SWEAT = rgb565(132, 208, 255);
 const uint16_t ZCOL = rgb565(176, 208, 255);
 const uint16_t SPARK = rgb565(255, 238, 140);
 const uint16_t HALO = rgb565(60, 50, 22);
+const uint16_t PUFF = rgb565(200, 216, 232);
 
 const char* MOOD_NAMES[8] = {"happy", "hungry", "sulk", "sleep", "tired", "eat_commit", "eat_prompt", "evolve"};
 
@@ -133,12 +134,13 @@ void drawEye(const Xf& f, float ex, float ey, int mode, float lx, float ly) {
     if (mode == 2) { arc(f, ex, ey + 1.5f, 3.6f, PI_F, 2 * PI_F, 2.0f, INK); return; }
     if (mode == 3) { arc(f, ex, ey - 1.5f, 3.6f, 0, PI_F, 2.0f, INK); return; }
     if (mode == 1) { f.seg(P{ex - 3.4f, ey + 0.5f}, P{ex + 3.4f, ey + 0.5f}, 1.8f, INK); return; }
-    f.rr(ex, ey, 7.0f, 9.2f, 3.5f, INK);
-    f.circle(ex - 1.6f + lx * 0.3f, ey - 2.7f + ly * 0.3f, 2.0f, WHITE);
-    f.circle(ex + 1.7f + lx * 0.3f, ey + 2.3f + ly * 0.3f, 0.9f, WHITE);
+    float qx = ex + lx * 0.5f, qy = ey + ly * 0.5f;   // the eye itself follows the look
+    f.rr(qx, qy, 7.0f, 9.2f, 3.5f, INK);
+    f.circle(qx - 1.6f + lx * 0.3f, qy - 2.7f + ly * 0.3f, 2.0f, WHITE);
+    f.circle(qx + 1.7f + lx * 0.3f, qy + 2.3f + ly * 0.3f, 0.9f, WHITE);
     if (mode == 4) {   // lid covers the top of the eye
-        f.rr(ex, ey - 3.0f, 8.0f, 4.0f, 0, FUR);
-        f.seg(P{ex - 3.7f, ey - 0.9f}, P{ex + 3.7f, ey - 0.9f}, 1.5f, INK);
+        f.rr(qx, qy - 3.0f, 8.0f, 4.0f, 0, FUR);
+        f.seg(P{qx - 3.7f, qy - 0.9f}, P{qx + 3.7f, qy - 0.9f}, 1.5f, INK);
     }
 }
 
@@ -149,7 +151,7 @@ void drawFace(const Xf& f, float hx, float hy, float R, int mood, const CatPose&
     if (mood == 0) mode = 2;
     else if (mood == 2 || mood == 4) mode = 4;
     else if (mood == 3) mode = 3;
-    else if (p.blink) mode = 1;
+    if (p.blink && (mode == 0 || mode == 4)) mode = 1;   // blink in every awake mood, lidded ones too
     float lx = p.lookX, ly = p.lookY;
     drawEye(f, hx - ex, eyeY, mode, lx, ly);
     drawEye(f, hx + ex, eyeY, mode, lx, ly);
@@ -239,9 +241,15 @@ void drawOverlay(const Xf& f, int mood, uint32_t tMs) {
             z(89, 16 - 10 * p2, 2.0f, 1.1f);
             break;
         }
-        case 4: {   // tired: sweat drop
-            dCircle(f, 78, 30, 3.2f, SWEAT);
-            f.tri(P{74.8f, 29.4f}, P{81.2f, 29.4f}, P{78, 22}, SWEAT);
+        case 2: {   // sulk: a small "hmph" puff from the pout every 2.4 s
+            float k = (tMs % 2400u) / 2400.0f / 0.7f;
+            if (k < 1.0f) f.circle(60 + 3 * k, 58 - 12 * k, 1.0f + 2.0f * k, PUFF);
+            break;
+        }
+        case 4: {   // tired: a sweat drop slides down the side of the head every 2 s
+            float dy = 26.0f + 8.0f * ((tMs % 2000u) / 2000.0f);
+            dCircle(f, 78, dy + 4, 3.2f, SWEAT);
+            f.tri(P{74.8f, dy + 3.4f}, P{81.2f, dy + 3.4f}, P{78, dy - 4}, SWEAT);
             break;
         }
         case 5: {   // eat_commit: a green block being nibbled
@@ -332,22 +340,27 @@ CatPose catPose(int stage, int mood, uint32_t tMs) {
             p.earTilt = 0.5f + 0.5f * sinf(0.5f * w);
             p.tail = sinf(2.0f * w);
             break;
-        case 1:   // hungry: looks up at the bubble
+        case 1:   // hungry: looks up and down at the bubble, tail swishes
             p.bob = sinf(0.5f * w);
             p.squash = 0.3f * sinf(0.25f * w);
             p.earTilt = 0.6f;
-            p.tail = 0.3f * sinf(0.5f * w);
-            p.lookY = -2.0f;
+            p.tail = 0.7f * sinf(0.5f * w);
+            p.lookY = -1.5f - 1.5f * sinf(0.25f * w);
             break;
-        case 2:   // sulk: ears flat, turned away, tail low
+        case 2: {  // sulk: sways, ears twitch every 4 s, tail flicks every 3 s
+            p.sway = 1.8f * sinf(0.25f * w);
+            uint32_t ear = tMs % 4000u;
+            p.earTilt = (ear >= 3000u && ear < 3150u) ? 0.2f : -1.0f;
+            uint32_t fl = tMs % 3000u;
+            float flick = fl < 400u ? 1.4f * sinf(PI_F * fl / 400.0f) : 0.0f;
+            p.tail = -0.6f + flick;
             p.squash = 0.2f * sinf(0.25f * w);
-            p.earTilt = -1.0f;
-            p.tail = -0.6f + 0.1f * sinf(0.5f * w);
             p.lookX = 2.0f;
             break;
-        case 3:   // sleep: slow breathing
-            p.bob = 1.5f * sinf(0.25f * w);
-            p.squash = sinf(0.25f * w);
+        }
+        case 3:   // sleep: clear breathing
+            p.bob = 2.2f * sinf(0.25f * w);
+            p.squash = 0.8f * sinf(0.25f * w);
             p.earTilt = -0.3f;
             p.tail = -0.2f;
             break;

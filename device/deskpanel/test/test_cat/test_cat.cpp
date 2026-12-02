@@ -61,6 +61,49 @@ void test_draw_clamps_stage() {
     TEST_ASSERT_EQUAL_MEMORY(d.px, c.px, sizeof c.px);
 }
 
+// Every mood must look alive: over 4 s, at least 3% of the 100x100 pixels change against t = 0.
+// Printed per mood so the report can show the measured motion.
+void test_every_mood_visibly_moves() {
+    const int THRESH = 300;   // 3% of 10000 pixels
+    int best[4][8];
+    for (int s = 0; s <= 3; s++)
+        for (int m = 0; m < 8; m++) {
+            RasterCanvas base;
+            drawCat(base, s, m, 0);
+            int b = 0;
+            for (uint32_t t = 100; t <= 4000; t += 100) {
+                RasterCanvas f;
+                drawCat(f, s, m, t);
+                int diff = 0;
+                for (int i = 0; i < RasterCanvas::N * RasterCanvas::N; i++)
+                    if (memcmp(&base.px[i * 3], &f.px[i * 3], 3) != 0) diff++;
+                if (diff > b) b = diff;
+            }
+            best[s][m] = b;
+        }
+    // Measured motion table for the review notes (tools/cat_motion.txt, gitignored).
+    if (FILE* f = fopen("tools/cat_motion.txt", "w")) {
+        for (int s = 0; s <= 3; s++)
+            for (int m = 0; m < 8; m++)
+                fprintf(f, "stage %d mood %d max_changed_px %d (%.1f%%)\n", s, m, best[s][m], best[s][m] / 100.0);
+        fclose(f);
+    }
+    for (int s = 0; s <= 3; s++)
+        for (int m = 0; m < 8; m++) {
+            char msg[96];
+            snprintf(msg, sizeof msg, "stage %d mood %d changes only %d px in 4 s", s, m, best[s][m]);
+            TEST_ASSERT_GREATER_OR_EQUAL_MESSAGE(THRESH, best[s][m], msg);
+        }
+}
+
+// Every animation period (whole milliseconds) must divide CAT_PERIOD_MS, or a day of uptime would
+// make the motion jump. 1.5 Hz (2/3 s) is checked as three periods being a whole number of 2 s.
+void test_periods_divide_cat_period() {
+    const uint32_t periods[] = {500, 900, 1000, 2000, 2400, 3000, 3200, 4000};
+    for (uint32_t p : periods) TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, CAT_PERIOD_MS % p, "period does not divide");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, (3 * CAT_PERIOD_MS) % 2000u, "2/3 s period does not divide");
+}
+
 // A day of uptime must not change the animation: t and t + CAT_PERIOD_MS look the same.
 void test_period_repeats_exactly() {
     const uint32_t times[4] = {0, 333, 2500, 77777};
@@ -101,6 +144,8 @@ int main(int, char**) {
     RUN_TEST(test_draw_stays_inside);
     RUN_TEST(test_draw_changes_with_mood);
     RUN_TEST(test_draw_clamps_stage);
+    RUN_TEST(test_every_mood_visibly_moves);
+    RUN_TEST(test_periods_divide_cat_period);
     RUN_TEST(test_period_repeats_exactly);
     RUN_TEST(test_preview_sheet);
     return UNITY_END();
