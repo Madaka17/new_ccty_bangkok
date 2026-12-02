@@ -66,7 +66,7 @@ function render(st){
      u.appendChild(row(p[0]+(p[1]&&p[1].reset?'  reset '+p[1].reset:''),has?pc+'%':'--',has?lvl(pc):'dim'));
      var b=el('div','bar'),i=el('i');i.style.width=(has?Math.min(100,pc):0)+'%';i.style.background=has?col(pc):'#555';b.appendChild(i);u.appendChild(b);
    });
-   u.appendChild(el('div','dim','Byte: '+(x.pet||'')+'  updated '+(x.hm||'--')+' ('+(x.age_s||0)+'s ago)'));
+   u.appendChild(el('div','dim',(x.pet||'--')+'  updated '+(x.hm||'--')+' ('+(x.age_s||0)+'s ago)'));
  } else u.textContent='no usage data';
  var s=$('status');s.textContent='';
  if(d.status){var y=d.status;

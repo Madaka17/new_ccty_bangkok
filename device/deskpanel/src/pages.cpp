@@ -103,8 +103,8 @@ void pageUsage(TFT_eSPI& tft, const DeskData& d, bool stale) {
         drawText(tft, dx, 122, "--", c);
     }
 
-    snprintf(line, sizeof line, "Byte: %s", d.hasUsage ? d.pet : "--");
-    drawText(tft, 6, 160, line, c);
+    // d.pet already carries the pet name and stage (e.g. "Byte: adult"); draw it as is.
+    drawText(tft, 6, 160, (d.hasUsage && d.pet[0]) ? d.pet : "--", c);
 
     drawFooter(tft, d.hasUsage ? d.usageHm : "", stale);
 }

@@ -259,6 +259,8 @@ void setupRemote() {
 }  // namespace
 
 void setup() {
+    lastDeskBody.reserve(2048);             // reserve once to limit heap fragmentation over uptime
+    lastPollResult.reserve(24);
     pinMode(PIN_LED_R, OUTPUT);
     pinMode(PIN_LED_G, OUTPUT);
     pinMode(PIN_LED_B, OUTPUT);
