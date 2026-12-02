@@ -118,6 +118,78 @@ def test_validate_usage_rejects(body):
         validate_usage(body)
 
 
+MOODS_EXPECTED = ("happy", "hungry", "sulk", "sleep", "tired", "eat_commit", "eat_prompt", "evolve")
+
+
+def test_moods_tuple_order():
+    assert desk.MOODS == MOODS_EXPECTED
+
+
+def _usage_with_pet(pet_json: bytes) -> bytes:
+    return (
+        b'{"five_hour": {"pct": null, "resets_at": null}, "seven_day": {"pct": null, "resets_at": null},'
+        b' "pet": ' + pet_json + b', "age_s": 0}'
+    )
+
+
+def test_validate_usage_accepts_mood():
+    posted = validate_usage(_usage_with_pet(b'{"name": "Byte", "stage": "baby", "mood": "sleep"}'))
+    assert posted["pet"] == {"name": "Byte", "stage": "baby", "mood": "sleep"}
+
+
+@pytest.mark.parametrize("mood", ["dancing", "Happy", "", None, 1])
+def test_validate_usage_rejects_bad_mood(mood):
+    import json
+
+    body = _usage_with_pet(json.dumps({"name": "Byte", "stage": "baby", "mood": mood}).encode())
+    with pytest.raises(ValueError):
+        validate_usage(body)
+
+
+def test_validate_usage_rejects_extra_pet_key():
+    with pytest.raises(ValueError):
+        validate_usage(_usage_with_pet(b'{"name": "Byte", "stage": "baby", "colour": "red"}'))
+
+
+def test_format_usage_pet_stage_and_mood():
+    posted = {
+        "five_hour": {"pct": None, "resets_at": None},
+        "seven_day": {"pct": None, "resets_at": None},
+        "pet": {"name": "Byte", "stage": "baby", "mood": "sleep"},
+        "age_s": 0,
+    }
+    now = datetime(2026, 12, 2, 10, 3, 30, tzinfo=timezone.utc)
+    out = format_usage(posted, 0, now)
+    assert out["stage"] == 1
+    assert out["mood"] == "sleep"
+
+
+def test_format_usage_pet_null_stage_and_mood_none():
+    posted = {
+        "five_hour": {"pct": None, "resets_at": None},
+        "seven_day": {"pct": None, "resets_at": None},
+        "pet": None,
+        "age_s": 0,
+    }
+    now = datetime(2026, 12, 2, 10, 3, 30, tzinfo=timezone.utc)
+    out = format_usage(posted, 0, now)
+    assert out["stage"] is None
+    assert out["mood"] is None
+
+
+def test_format_usage_pet_without_mood_mood_none():
+    posted = {
+        "five_hour": {"pct": None, "resets_at": None},
+        "seven_day": {"pct": None, "resets_at": None},
+        "pet": {"name": "Byte", "stage": "adult"},
+        "age_s": 0,
+    }
+    now = datetime(2026, 12, 2, 10, 3, 30, tzinfo=timezone.utc)
+    out = format_usage(posted, 0, now)
+    assert out["stage"] == 3
+    assert out["mood"] is None
+
+
 def test_format_usage():
     posted = {
         "five_hour": {"pct": 6.5, "resets_at": "2026-12-02T14:30:00+00:00"},

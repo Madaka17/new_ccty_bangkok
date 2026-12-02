@@ -36,9 +36,11 @@ SITES = (
 )
 
 PET_STAGES = ("egg", "baby", "teen", "adult")
+MOODS = ("happy", "hungry", "sulk", "sleep", "tired", "eat_commit", "eat_prompt", "evolve")
 USAGE_KEYS = {"five_hour", "seven_day", "pet", "age_s"}
 WINDOW_KEYS = {"pct", "resets_at"}
 PET_KEYS = {"name", "stage"}
+PET_OPTIONAL_KEYS = {"mood"}
 
 
 def parse_systemctl(text: str, units: list[str]) -> dict[str, bool]:
@@ -124,13 +126,18 @@ def _check_window(window: object) -> None:
 def _check_pet(pet: object) -> None:
     if pet is None:
         return
-    if not isinstance(pet, dict) or set(pet) != PET_KEYS:
+    if not isinstance(pet, dict):
+        raise ValueError("bad pet")
+    keys = set(pet)
+    if not PET_KEYS <= keys <= PET_KEYS | PET_OPTIONAL_KEYS:
         raise ValueError("bad pet")
     name = pet["name"]
     if not isinstance(name, str) or not 1 <= len(name) <= 16:
         raise ValueError("bad pet name")
     if pet["stage"] not in PET_STAGES:
         raise ValueError("bad pet stage")
+    if "mood" in pet and pet["mood"] not in MOODS:
+        raise ValueError("bad pet mood")
 
 
 def validate_usage(body: bytes) -> dict:
@@ -175,6 +182,8 @@ def format_usage(posted: dict, age_s: int, now: datetime) -> dict:
             "dow": reset7.isoweekday() % 7 if reset7 else None,
         },
         "pet": f"{pet['name']}: {pet['stage']}" if pet else "",
+        "stage": PET_STAGES.index(pet["stage"]) if pet else None,
+        "mood": pet.get("mood") if pet else None,
         "hm": (now - timedelta(seconds=age_s)).astimezone(TZ).strftime("%H:%M"),
         "age_s": age_s,
     }
