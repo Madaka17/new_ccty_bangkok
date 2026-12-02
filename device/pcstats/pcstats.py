@@ -243,10 +243,15 @@ def _http_post(url: str, body: bytes, headers: dict, timeout: float) -> None:
         resp.read()
 
 
+# Exactly the keys the Pi's POST /pc accepts (device/pistats/desk.py PC_KEYS); it rejects extras.
+PUSH_KEYS = ("cpu", "ram", "ram_used_mb", "ram_total_mb", "vram", "vram_used_mb",
+             "vram_total_mb", "temp_c", "gpu")
+
+
 def push_once(url: str, token: str, stats: dict, post=_http_post) -> bool:
     """POST the stats to the Pi with the shared token. Any failure returns False; never raises."""
     try:
-        body = json.dumps(stats).encode()
+        body = json.dumps({k: stats.get(k) for k in PUSH_KEYS}).encode()
         post(url, body, {"Content-Type": "application/json", "X-Desk-Token": token}, PUSH_TIMEOUT_S)
     except Exception:
         return False
