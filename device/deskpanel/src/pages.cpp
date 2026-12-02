@@ -46,8 +46,9 @@ void drawNum(TFT_eSPI& tft, int x, int y, const char* num, const char* unit, uin
 // Tab bar: three equal tabs, Claude | Status | PC. The active tab is filled cyan.
 void drawTabs(TFT_eSPI& tft, int page) {
     for (int t = 0; t < 3; t++) {
-        int x0 = t * SCREEN_W / 3;
-        int w = (t + 1) * SCREEN_W / 3 - x0 - 1;
+        // Same split as tabFromPoint (x * 3 / SCREEN_W): tab t starts at ceil(t * SCREEN_W / 3).
+        int x0 = (t * SCREEN_W + 2) / 3;
+        int w = ((t + 1) * SCREEN_W + 2) / 3 - x0;
         bool on = t == page;
         uint16_t fg = on ? TFT_BLACK : GREY;
         uint16_t bg = on ? TFT_CYAN : TFT_BLACK;
