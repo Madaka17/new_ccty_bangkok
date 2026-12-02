@@ -45,8 +45,11 @@ const uint32_t BL_FREQ_HZ = 5000;
 const int BL_DEFAULT = 80;
 const uint32_t REBOOT_DELAY_MS = 500;
 
-const int CAT_X = 214;             // 100x100 cat sprite, lower right of the usage page
-const int CAT_Y = 118;
+// Cat sprite, lower right of the usage page. 100 px wide, 94 tall: rows 122..215 sit below the
+// 7d Font 4 number (about y 96..118) and above the footer text at y 218.
+const int CAT_X = 214;
+const int CAT_Y = 122;
+const int CAT_H = 94;
 const uint32_t CAT_FRAME_MS = 100;
 
 TFT_eSPI tft;
@@ -218,6 +221,7 @@ void redrawIfChanged(uint32_t now) {
     }
     drawPage(tft, pager.page, live, sincePollS, piReachable, url);
     shown = {true, pager.page, piReachable, dataSeq, stale};
+    lastCatMs = now - CAT_FRAME_MS;   // the cat is drawn in this same loop pass, not up to 100 ms later
     strcpy(shownUrl, url);
 }
 
@@ -228,7 +232,7 @@ void drawCatFrame(uint32_t now) {
     if ((uint32_t)(now - lastCatMs) < CAT_FRAME_MS) return;
     lastCatMs = now;
     SpriteCanvas sc(catSprite);
-    drawCat(sc, live.petStage, moodIndex(live.petMood), now);
+    drawCat(sc, live.petStage, moodIndex(live.petMood), now % CAT_PERIOD_MS);
     catSprite.pushSprite(CAT_X, CAT_Y);
 }
 
@@ -294,7 +298,7 @@ void setup() {
     tft.fillScreen(TFT_BLACK);
 
     catSprite.setColorDepth(16);
-    catOk = catSprite.createSprite(100, 100) != nullptr;
+    catOk = catSprite.createSprite(100, CAT_H) != nullptr;
 
     // SPIClass::begin() returns early once the bus is up, so the touch pin map must come first.
     // touch.begin() then calls SPI.begin() with default pins, which is a no-op here.

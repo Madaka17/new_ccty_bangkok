@@ -3,6 +3,10 @@
 #include <stdint.h>
 #include "canvas.h"
 
+// Every animation repeats exactly every CAT_PERIOD_MS: all sine frequencies (0.25, 0.5, 1, 1.5, 2 Hz)
+// and the overlay periods (0.5, 0.9, 2.4, 3.2 s blink) divide it. Callers may pass raw millis().
+const uint32_t CAT_PERIOD_MS = 1440000u;
+
 int moodIndex(const char* mood);   // 0..7 in Global Constraints order; unknown, empty or null gives 0 (happy)
 
 struct CatPose {

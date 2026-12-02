@@ -1,8 +1,13 @@
 #pragma once
-// Firmware adapter: draws the cat's Canvas primitives into a TFT_eSprite. Smooth primitives
-// blend against the sprite's own pixels (the default bg colour), so edges are anti-aliased
-// against the black page. fillEllipse is not anti-aliased by TFT_eSPI; the cat uses it only
-// for shading.
+// Firmware adapter: draws the cat's Canvas primitives into a TFT_eSprite. The geometry rules
+// mirror test/test_cat/raster_canvas.h, so the host preview matches the panel:
+//  - circles and lines use TFT_eSPI's float anti-aliased wedge line. Its AA ramp adds 0.5 px to
+//    the radius, so we pass radius - 0.5 to keep the nominal size. Radii and half-widths are
+//    at least 0.5 px.
+//  - pill-shaped rounded rects are a capsule along the long axis (float, anti-aliased).
+//  - other rounded rects snap to whole pixels (fillSmoothRoundRect takes integers only).
+//  - triangles are fillTriangle on whole-pixel vertices (not anti-aliased) plus 1 px anti-aliased
+//    edge strokes, so the visible edges are smooth.
 #include <Arduino.h>
 #include <TFT_eSPI.h>
 #include "canvas.h"
@@ -16,31 +21,37 @@ public:
     void clear(uint16_t c) override { s_.fillSprite(c); }
 
     void fillCircle(float x, float y, float r, uint16_t c) override {
-        int ri = (int)lroundf(r);
-        if (ri > 0) s_.fillSmoothCircle((int)lroundf(x), (int)lroundf(y), ri, c);
-    }
-
-    void fillEllipse(float x, float y, float rx, float ry, uint16_t c) override {
-        int rxi = (int)lroundf(rx), ryi = (int)lroundf(ry);
-        if (rxi > 0 && ryi > 0) s_.fillEllipse((int)lroundf(x), (int)lroundf(y), rxi, ryi, c);
+        float R = fmaxf(r, 0.5f);
+        s_.drawSpot(x, y, R - 0.5f, c);
     }
 
     void fillRoundRect(float x, float y, float w, float h, float r, uint16_t c) override {
-        int wi = (int)lroundf(w), hi = (int)lroundf(h);
-        if (wi <= 0 || hi <= 0) return;
-        int ri = (int)lroundf(r);
-        int maxR = (wi < hi ? wi : hi) / 2;
-        if (ri > maxR) ri = maxR;
-        s_.fillSmoothRoundRect((int)lroundf(x), (int)lroundf(y), wi, hi, ri, c);
+        float mn = fminf(w, h);
+        if (r >= mn / 2 - 1.0f) {
+            if (w >= h) line(x + mn / 2, y + h / 2, x + w - mn / 2, y + h / 2, mn, c);
+            else line(x + w / 2, y + mn / 2, x + w / 2, y + h - mn / 2, mn, c);
+            return;
+        }
+        int X0 = (int)roundf(x), Y0 = (int)roundf(y);
+        int X1 = (int)roundf(x + w), Y1 = (int)roundf(y + h);
+        if (X1 <= X0 || Y1 <= Y0) return;
+        int R = (int)roundf(r);
+        int maxR = (X1 - X0 < Y1 - Y0 ? X1 - X0 : Y1 - Y0) / 2;
+        if (R > maxR) R = maxR;
+        s_.fillSmoothRoundRect(X0, Y0, X1 - X0, Y1 - Y0, R, c);
     }
 
     void fillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t c) override {
-        s_.fillTriangle((int)lroundf(x0), (int)lroundf(y0), (int)lroundf(x1), (int)lroundf(y1),
-                        (int)lroundf(x2), (int)lroundf(y2), c);
+        float ax = roundf(x0), ay = roundf(y0), bx = roundf(x1), by = roundf(y1), cx = roundf(x2), cy = roundf(y2);
+        s_.fillTriangle((int)ax, (int)ay, (int)bx, (int)by, (int)cx, (int)cy, c);
+        line(ax, ay, bx, by, 1.0f, c);
+        line(bx, by, cx, cy, 1.0f, c);
+        line(cx, cy, ax, ay, 1.0f, c);
     }
 
     void line(float x0, float y0, float x1, float y1, float w, uint16_t c) override {
-        s_.drawWideLine(x0, y0, x1, y1, w, c);
+        float h = fmaxf(w / 2, 0.5f);
+        s_.drawWedgeLine(x0, y0, x1, y1, h - 0.5f, h - 0.5f, c);
     }
 
 private:

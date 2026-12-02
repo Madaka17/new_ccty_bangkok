@@ -22,26 +22,37 @@ public:
         for (int i = 0; i < N * N; i++) { px[i * 3] = r; px[i * 3 + 1] = g; px[i * 3 + 2] = b; }
     }
 
+    // Geometry rules mirror the device adapter (sprite_canvas.h), so the preview matches the panel:
+    // radii and half-widths are at least 0.5 px; a pill-shaped rounded rect is a capsule along its
+    // long axis; other rounded rects use whole-pixel edges and radius; a triangle is the filled
+    // triangle on whole-pixel vertices plus 1 px edge strokes.
     void fillCircle(float x, float y, float r, uint16_t c) override {
-        cover(x - r, y - r, x + r, y + r, c, [=](float sx, float sy) {
-            return sq(sx - x) + sq(sy - y) <= r * r;
-        });
-    }
-
-    void fillEllipse(float x, float y, float rx, float ry, uint16_t c) override {
-        cover(x - rx, y - ry, x + rx, y + ry, c, [=](float sx, float sy) {
-            return sq((sx - x) / rx) + sq((sy - y) / ry) <= 1.0f;
+        float R = fmaxf(r, 0.5f);
+        cover(x - R, y - R, x + R, y + R, c, [=](float sx, float sy) {
+            return sq(sx - x) + sq(sy - y) <= R * R;
         });
     }
 
     void fillRoundRect(float x, float y, float w, float h, float r, uint16_t c) override {
-        cover(x, y, x + w, y + h, c, [=](float sx, float sy) {
-            float qx = clampf(sx, x + r, x + w - r), qy = clampf(sy, y + r, y + h - r);
-            return sq(sx - qx) + sq(sy - qy) <= r * r;
+        float mn = fminf(w, h);
+        if (r >= mn / 2 - 1.0f) {   // pill: a capsule of width mn along the long axis
+            if (w >= h) line(x + mn / 2, y + h / 2, x + w - mn / 2, y + h / 2, mn, c);
+            else line(x + w / 2, y + mn / 2, x + w / 2, y + h - mn / 2, mn, c);
+            return;
+        }
+        float X0 = roundf(x), Y0 = roundf(y), X1 = roundf(x + w), Y1 = roundf(y + h);
+        if (X1 <= X0 || Y1 <= Y0) return;
+        float R = roundf(r);
+        float maxR = fminf(X1 - X0, Y1 - Y0) / 2;
+        if (R > maxR) R = maxR;
+        cover(X0, Y0, X1, Y1, c, [=](float sx, float sy) {
+            float qx = clampf(sx, X0 + R, X1 - R), qy = clampf(sy, Y0 + R, Y1 - R);
+            return sq(sx - qx) + sq(sy - qy) <= R * R;
         });
     }
 
     void fillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, uint16_t c) override {
+        x0 = roundf(x0); y0 = roundf(y0); x1 = roundf(x1); y1 = roundf(y1); x2 = roundf(x2); y2 = roundf(y2);
         float minx = fminf(x0, fminf(x1, x2)), maxx = fmaxf(x0, fmaxf(x1, x2));
         float miny = fminf(y0, fminf(y1, y2)), maxy = fmaxf(y0, fmaxf(y1, y2));
         cover(minx, miny, maxx, maxy, c, [=](float sx, float sy) {
@@ -50,11 +61,14 @@ public:
             bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
             return !(neg && pos);
         });
+        line(x0, y0, x1, y1, 1.0f, c);
+        line(x1, y1, x2, y2, 1.0f, c);
+        line(x2, y2, x0, y0, 1.0f, c);
     }
 
-    // Wide line with round caps (a capsule).
+    // Wide line with round caps (a capsule). Half-width is at least 0.5 px.
     void line(float x0, float y0, float x1, float y1, float w, uint16_t c) override {
-        float h = w / 2;
+        float h = fmaxf(w / 2, 0.5f);
         cover(fminf(x0, x1) - h, fminf(y0, y1) - h, fmaxf(x0, x1) + h, fmaxf(y0, y1) + h, c,
               [=](float sx, float sy) { return distSeg(sx, sy, x0, y0, x1, y1) <= h; });
     }

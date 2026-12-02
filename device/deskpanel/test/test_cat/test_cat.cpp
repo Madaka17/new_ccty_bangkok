@@ -61,6 +61,29 @@ void test_draw_clamps_stage() {
     TEST_ASSERT_EQUAL_MEMORY(d.px, c.px, sizeof c.px);
 }
 
+// A day of uptime must not change the animation: t and t + CAT_PERIOD_MS look the same.
+void test_period_repeats_exactly() {
+    const uint32_t times[4] = {0, 333, 2500, 77777};
+    for (int m = 0; m < 8; m++)
+        for (int k = 0; k < 4; k++) {
+            uint32_t t = times[k];
+            CatPose a = catPose(1, m, t), b = catPose(1, m, t + CAT_PERIOD_MS);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.bob, b.bob);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.squash, b.squash);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.earTilt, b.earTilt);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.tail, b.tail);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.sway, b.sway);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.lookX, b.lookX);
+            TEST_ASSERT_FLOAT_WITHIN(1e-6f, a.lookY, b.lookY);
+            TEST_ASSERT_EQUAL(a.blink, b.blink);
+
+            RasterCanvas ra, rb;
+            drawCat(ra, 3, m, t);
+            drawCat(rb, 3, m, t + CAT_PERIOD_MS);
+            TEST_ASSERT_EQUAL_MEMORY(ra.px, rb.px, sizeof ra.px);
+        }
+}
+
 // Contact sheet: 3 time blocks (t = 0, 250, 500 ms) of 4 stage rows x 8 mood columns.
 void test_preview_sheet() {
     static RasterCanvas cells[3][4][8];
@@ -78,6 +101,7 @@ int main(int, char**) {
     RUN_TEST(test_draw_stays_inside);
     RUN_TEST(test_draw_changes_with_mood);
     RUN_TEST(test_draw_clamps_stage);
+    RUN_TEST(test_period_repeats_exactly);
     RUN_TEST(test_preview_sheet);
     return UNITY_END();
 }

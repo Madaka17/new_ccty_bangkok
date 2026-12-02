@@ -321,6 +321,7 @@ int moodIndex(const char* mood) {
 CatPose catPose(int stage, int mood, uint32_t tMs) {
     (void)stage;
     int m = clampi(mood, 0, 7);
+    tMs %= CAT_PERIOD_MS;   // every motion repeats every CAT_PERIOD_MS, so reduce before float math
     float w = 2.0f * PI_F * (tMs / 1000.0f);
     CatPose p{};
     p.blink = (tMs % 3200u) < 140u;
@@ -374,6 +375,7 @@ CatPose catPose(int stage, int mood, uint32_t tMs) {
 }
 
 void drawCat(Canvas& c, int stage, int mood, uint32_t tMs) {
+    tMs %= CAT_PERIOD_MS;
     int st = clampi(stage, 0, 3), m = clampi(mood, 0, 7);
     CatPose p = catPose(st, m, tMs);
     c.clear(BG);
