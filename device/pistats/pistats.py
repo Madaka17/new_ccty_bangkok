@@ -5,8 +5,9 @@ Samples CPU, RAM, temperature and uptime once per second and serves the latest
 values as JSON at GET /stats. Stdlib only, so it runs on the Pi system Python.
 
 Desk panel (ESP32 screen): GET /desk returns one JSON with the Claude usage the PC
-posted (POST /usage, shared token in X-Desk-Token), the service status, the gold
-price and the Pi stats. Background threads refresh the status and the gold price.
+posted (POST /usage), the PC stats it posted (POST /pc), the service status and the
+Pi stats. Both POSTs share the token in X-Desk-Token. A background thread refreshes
+the service status every 60 s.
 
 The Pi 4 has no power sensor: "watts" is an estimate from CPU load
 (idle about 2.7 W, about 6.4 W at full load, plus about 1.0 W for the USB SSD).
@@ -25,21 +26,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from desk import (
     CONTAINERS,
+    MAX_PC_BODY,
     MAX_USAGE_BODY,
     SITES,
     UNITS,
     build_status,
     format_usage,
     parse_docker_ps,
-    parse_gold,
     parse_systemctl,
     site_ok,
     token_ok,
+    validate_pc,
     validate_usage,
 )
 
 USER_AGENT = "deskpanel/1.0"
-GOLD_URL = "https://www.goldtraders.or.th/api/GoldPrices/Latest"
 IDLE_W = 2.7
 LOAD_W = 3.7
 SSD_W = 1.0
@@ -188,16 +189,6 @@ def check_status(
     return build_status(unit_state, running, sites, now())
 
 
-def _get_json(url: str, timeout: float):
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
-
-
-def fetch_gold(get_json: Callable = _get_json) -> dict:
-    return parse_gold(get_json(GOLD_URL, 10))
-
-
 def run_once(job: Callable[[], dict], store: Callable[[dict], None]) -> bool:
     """Run one job and store its result. Any failure is printed and the old value is kept."""
     try:
@@ -223,7 +214,7 @@ class DeskState:
         self._lock = threading.Lock()
         self._usage: tuple[dict, float] | None = None
         self._status: tuple[dict, float] | None = None
-        self._gold: tuple[dict, float] | None = None
+        self._pc: tuple[dict, float] | None = None
 
     def set_usage(self, posted: dict) -> None:
         with self._lock:
@@ -233,13 +224,13 @@ class DeskState:
         with self._lock:
             self._status = (status, self._clock())
 
-    def set_gold(self, gold: dict) -> None:
+    def set_pc(self, stats: dict) -> None:
         with self._lock:
-            self._gold = (gold, self._clock())
+            self._pc = (stats, self._clock())
 
     def snapshot(self, now: datetime, pi: dict | None) -> dict:
         with self._lock:
-            usage, status, gold = self._usage, self._status, self._gold
+            usage, status, pc = self._usage, self._status, self._pc
             t = self._clock()
 
         def age(received: float) -> int:
@@ -250,8 +241,8 @@ class DeskState:
             posted, received = usage
             usage_out = format_usage(posted, posted["age_s"] + age(received), now)
         status_out = None if status is None else {**status[0], "age_s": age(status[1])}
-        gold_out = None if gold is None else {**gold[0], "age_s": age(gold[1])}
-        return {"usage": usage_out, "status": status_out, "gold": gold_out, "pi": pi}
+        pc_out = None if pc is None else {**pc[0], "age_s": age(pc[1])}
+        return {"usage": usage_out, "status": status_out, "pc": pc_out, "pi": pi}
 
 
 def make_handler(sampler: Sampler, desk: DeskState | None = None, token: str = ""):
@@ -288,9 +279,15 @@ def make_handler(sampler: Sampler, desk: DeskState | None = None, token: str = "
                 self.send_error(404)
 
         def do_POST(self) -> None:
-            if self.path.split("?")[0] != "/usage":
+            routes = {
+                "/usage": (validate_usage, desk_state.set_usage, MAX_USAGE_BODY),
+                "/pc": (validate_pc, desk_state.set_pc, MAX_PC_BODY),
+            }
+            route = routes.get(self.path.split("?")[0])
+            if route is None:
                 self.send_error(404)
                 return
+            validate, store, max_body = route
             if not token_ok(self.headers.get("X-Desk-Token"), token):
                 self.send_error(403)
                 return
@@ -302,16 +299,16 @@ def make_handler(sampler: Sampler, desk: DeskState | None = None, token: str = "
             if length < 0:  # rfile.read(-1) would wait for EOF and bypass the size cap
                 self.send_error(400)
                 return
-            if length > MAX_USAGE_BODY:
+            if length > max_body:
                 self.send_error(413)  # the body is not read
                 return
             body = self.rfile.read(length)
             try:
-                posted = validate_usage(body)
+                posted = validate(body)
             except ValueError:
                 self.send_error(400)
                 return
-            desk_state.set_usage(posted)
+            store(posted)
             self.send_response(204)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -328,14 +325,13 @@ def main() -> None:
     args = parser.parse_args()
     token = os.environ.get("DESK_TOKEN", "")
     if not token:
-        print("[pistats] DESK_TOKEN is empty: POST /usage will always answer 403", flush=True)
+        print("[pistats] DESK_TOKEN is empty: POST /usage and /pc will always answer 403", flush=True)
     sampler = Sampler()
     time.sleep(1.0)
     sampler.sample()
     threading.Thread(target=sampler.run, daemon=True).start()
     desk_state = DeskState()
     threading.Thread(target=run_every, args=(60, check_status, desk_state.set_status), daemon=True).start()
-    threading.Thread(target=run_every, args=(300, fetch_gold, desk_state.set_gold), daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sampler, desk_state, token))
     print(f"[pistats] serving /stats and /desk on :{args.port}", flush=True)
     server.serve_forever()

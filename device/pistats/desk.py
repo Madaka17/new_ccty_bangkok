@@ -1,4 +1,4 @@
-"""Pure helpers for the desk panel: service status, gold price and Claude usage.
+"""Pure helpers for the desk panel: service status, Claude usage and PC stats.
 
 No I/O here. The stats service feeds these functions the raw text or JSON it
 collected, and they return the compact dicts the ESP32 screen renders.
@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 TZ = timezone(timedelta(hours=7))
 MAX_USAGE_BODY = 4096
+MAX_PC_BODY = 1024
 
 UNITS = (
     ("bkk-production", "production"),
@@ -38,6 +39,11 @@ SITES = (
 PET_STAGES = ("egg", "baby", "teen", "adult")
 MOODS = ("happy", "hungry", "sulk", "sleep", "tired", "eat_commit", "eat_prompt", "evolve")
 USAGE_KEYS = {"five_hour", "seven_day", "pet", "age_s"}
+PC_KEYS = {
+    "cpu", "ram", "ram_used_mb", "ram_total_mb",
+    "vram", "vram_used_mb", "vram_total_mb", "temp_c", "gpu",
+}
+PC_MAX_VALUE = 1e7  # MB values are large; percentages are only sanity-checked, the panel clamps bars
 WINDOW_KEYS = {"pct", "resets_at"}
 PET_KEYS = {"name", "stage"}
 PET_OPTIONAL_KEYS = {"mood"}
@@ -80,28 +86,6 @@ def build_status(
         "total": len(items),
         "items": items,
         "hm": at.astimezone(TZ).strftime("%H:%M"),
-    }
-
-
-def _number(data: dict, key: str) -> float:
-    try:
-        return float(data[key])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"bad gold field {key!r}") from exc
-
-
-def parse_gold(data: dict) -> dict:
-    try:
-        hm = datetime.fromisoformat(data["asTime"]).strftime("%H:%M")
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("bad gold field 'asTime'") from exc
-    return {
-        "buy": int(_number(data, "bL_BuyPrice")),
-        "sell": int(_number(data, "bL_SellPrice")),
-        "change": int(_number(data, "priceChangeFromPrevDayLast")),
-        "spot": _number(data, "goldSpot"),
-        "rate": _number(data, "bahtPerUSD"),
-        "hm": hm,
     }
 
 
@@ -152,6 +136,22 @@ def validate_usage(body: bytes) -> dict:
     age_s = data["age_s"]
     if isinstance(age_s, bool) or not isinstance(age_s, int) or not 0 <= age_s <= 86400:
         raise ValueError("bad age_s")
+    return data
+
+
+def validate_pc(body: bytes) -> dict:
+    if len(body) > MAX_PC_BODY:
+        raise ValueError("pc body too large")
+    data = json.loads(body.decode("utf-8"))
+    if not isinstance(data, dict) or set(data) != PC_KEYS:
+        raise ValueError("bad pc keys")
+    for key, value in data.items():
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"bad pc value {key!r}")
+        if not 0 <= value <= PC_MAX_VALUE:
+            raise ValueError(f"pc value out of range {key!r}")
     return data
 
 

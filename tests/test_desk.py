@@ -1,4 +1,4 @@
-"""Pure-function tests for device/pistats/desk.py (desk panel status, gold and usage helpers)."""
+"""Pure-function tests for device/pistats/desk.py (desk panel status, usage and PC stats helpers)."""
 import importlib.util
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +14,7 @@ parse_systemctl = desk.parse_systemctl
 parse_docker_ps = desk.parse_docker_ps
 site_ok = desk.site_ok
 build_status = desk.build_status
-parse_gold = desk.parse_gold
+validate_pc = desk.validate_pc
 validate_usage = desk.validate_usage
 format_usage = desk.format_usage
 token_ok = desk.token_ok
@@ -60,28 +60,39 @@ def test_build_status_missing_is_down():
     assert status["up"] == 12
 
 
-GOLD = {
-    "bL_BuyPrice": "58300.00",
-    "bL_SellPrice": "58500.00",
-    "priceChangeFromPrevDayLast": -50,
-    "goldSpot": 3624.0,
-    "bahtPerUSD": 34.09,
-    "asTime": "2026-12-02T16:51:00",
-}
+PC_OK = (
+    b'{"cpu": 12.5, "ram": 40.0, "ram_used_mb": 6500, "ram_total_mb": 16000,'
+    b' "vram": null, "vram_used_mb": 1200, "vram_total_mb": 8192,'
+    b' "temp_c": 61, "gpu": 35}'
+)
 
 
-def test_parse_gold():
-    assert parse_gold(GOLD) == {"buy": 58300, "sell": 58500, "change": -50, "spot": 3624.0, "rate": 34.09, "hm": "16:51"}
+def test_validate_pc_ok():
+    data = validate_pc(PC_OK)
+    assert data["cpu"] == 12.5
+    assert data["vram"] is None
+    assert data["ram_total_mb"] == 16000
 
 
-def test_parse_gold_missing_field_raises():
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"x" * 1025,
+        b"[]",
+        b'{"cpu": 1, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1}',
+        b'{"cpu": 1, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1, "extra": 1}',
+        b'{"cpu": true, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1}',
+        b'{"cpu": "12", "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1}',
+        b'{"cpu": -1, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1}',
+        b'{"cpu": 1e8, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1}',
+        b'{"cpu": NaN, "ram": 1, "ram_used_mb": 1, "ram_total_mb": 1, "vram": 1, "vram_used_mb": 1, "vram_total_mb": 1, "temp_c": 1, "gpu": 1}',
+        b"\xff",
+    ],
+    ids=["too-long", "not-object", "missing-key", "extra-key", "bool", "string", "negative", "too-big", "nan", "not-utf8"],
+)
+def test_validate_pc_rejects(body):
     with pytest.raises(ValueError):
-        parse_gold({})
-
-
-def test_parse_gold_non_numeric_raises():
-    with pytest.raises(ValueError):
-        parse_gold({**GOLD, "bL_BuyPrice": "x"})
+        validate_pc(body)
 
 
 USAGE_OK = (

@@ -179,11 +179,10 @@ def test_handler_has_socket_timeout():
     assert pistats.make_handler(StubSampler(None)).timeout == 5
 
 
-# ---- desk panel: GET /desk, POST /usage, background checks ----
+# ---- desk panel: GET /desk, POST /usage and /pc, background checks ----
 
 DeskState = pistats.DeskState
 check_status = pistats.check_status
-fetch_gold = pistats.fetch_gold
 run_once = pistats.run_once
 http_code = pistats.http_code
 AT = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
@@ -244,7 +243,7 @@ def test_desk_empty():
         code, body = _raw(server, "GET", "/desk")
         assert code == 200
         data = json.loads(body)
-        assert data["usage"] is None and data["status"] is None and data["gold"] is None
+        assert data["usage"] is None and data["status"] is None and data["pc"] is None
         assert "pi" in data and data["pi"] is None
     finally:
         server.shutdown()
@@ -296,6 +295,53 @@ def test_post_usage_rejects(headers, body, content_length, expected):
         server.shutdown()
 
 
+GOOD_PC = {
+    "cpu": 42.0, "ram": 50.0, "ram_used_mb": 8000, "ram_total_mb": 16000,
+    "vram": 10.0, "vram_used_mb": 800, "vram_total_mb": 8000, "temp_c": 61, "gpu": 30,
+}
+
+
+def test_post_pc_then_desk():
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        assert _raw(server, "POST", "/pc", json.dumps(GOOD_PC).encode(),
+                    {"X-Desk-Token": TOKEN})[0] == 204
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["pc"]["cpu"] == 42.0
+        assert data["pc"]["ram_total_mb"] == 16000
+        assert data["pc"]["age_s"] == 0
+    finally:
+        server.shutdown()
+
+
+PC_REJECT_CASES = REJECT_CASES + [
+    pytest.param({"X-Desk-Token": TOKEN}, json.dumps(dict(GOOD_PC, cpu=-5)).encode(), None, 400, id="negative-cpu"),
+]
+
+
+@pytest.mark.parametrize("headers, body, content_length, expected", PC_REJECT_CASES)
+def test_post_pc_rejects(headers, body, content_length, expected):
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        assert _raw(server, "POST", "/pc", json.dumps(GOOD_PC).encode(),
+                    {"X-Desk-Token": TOKEN})[0] == 204
+        code, _ = _raw(server, "POST", "/pc", body, headers, content_length=content_length)
+        assert code == expected
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["pc"]["cpu"] == 42.0
+    finally:
+        server.shutdown()
+
+
+def test_desk_has_no_gold():
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert "gold" not in data
+    finally:
+        server.shutdown()
+
+
 def test_server_token_empty_rejects_everything():
     server = _serve_desk(FullSampler(None), DeskState(), token="")
     try:
@@ -308,11 +354,11 @@ def test_server_token_empty_rejects_everything():
 def test_snapshot_ages():
     clock = FakeClock(0.0)
     state = DeskState(clock=clock)
-    state.set_gold({"buy": 1, "sell": 2, "change": 0, "spot": 3.0, "rate": 33.0, "hm": "09:00"})
+    state.set_pc(dict(GOOD_PC))
     state.set_usage(dict(GOOD_USAGE, age_s=30))
     clock.t = 120.0
     snap = state.snapshot(AT, None)
-    assert snap["gold"]["age_s"] == 120
+    assert snap["pc"]["age_s"] == 120
     assert snap["usage"]["age_s"] == 30 + 120
 
 
@@ -368,7 +414,7 @@ def test_status_redirect_and_error_codes():
     assert by_name["web"] is False
 
 
-def test_gold_failure_keeps_last():
+def test_run_once_failure_keeps_last():
     stored = []
 
     def job():
@@ -392,16 +438,6 @@ def test_run_once_stores_on_success():
     stored = []
     assert run_once(lambda: {"buy": 1}, stored.append) is True
     assert stored == [{"buy": 1}]
-
-
-def test_fetch_gold_uses_injected_getter():
-    raw = {
-        "asTime": "2026-12-02T09:30:00",
-        "bL_BuyPrice": "41000", "bL_SellPrice": "40900",
-        "priceChangeFromPrevDayLast": "-100", "goldSpot": "2650.5", "bahtPerUSD": "33.2",
-    }
-    gold = fetch_gold(get_json=lambda url, timeout: raw)
-    assert gold["buy"] == 41000 and gold["hm"] == "09:30"
 
 
 def test_http_code_does_not_follow_redirects():

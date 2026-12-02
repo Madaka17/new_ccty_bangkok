@@ -74,7 +74,7 @@ After a power cut, the service does not start until someone logs on. Until then 
 
 The service also pushes its stats to the Pi every 5 seconds, so the desk panel (which only talks to
 the Pi) can show this PC's CPU, RAM and GPU. The push is `POST /pc` with the header `X-Desk-Token`.
-It uses the same shared token as `/usage`.
+It uses the same shared token as `/usage`. The Pi answers `204` (accepted), `403` (wrong token), `413` (body over 1024 bytes) or `400` (bad values); the last good stats are kept.
 
 The push reads `C:\Users\user\Tools\pcstats\desk.json`:
 
@@ -165,19 +165,19 @@ The Pi service also feeds the desk panel (ESP32 screen). Port 9101:
 |---|---|
 | `GET /desk` | One JSON for the screen (below). Always `200`, `Cache-Control: no-store` |
 | `POST /usage` | The PC posts Claude usage. Header `X-Desk-Token`, body at most 4096 bytes. `204` on success, `403` bad or missing token, `413` too large, `400` invalid body |
+| `POST /pc` | The PC posts its CPU, RAM, VRAM, GPU and temperature (every 5 s). Header `X-Desk-Token`, body at most 1024 bytes. Same codes as `/usage` |
 
-`GET /desk` shape: `{"usage": {...} | null, "status": {...} | null, "gold": {...} | null, "pi": {...} | null}`.
-`usage`, `status` and `gold` each carry an `age_s` (seconds since the value was received). `pi` is null
+`GET /desk` shape: `{"usage": {...} | null, "status": {...} | null, "pc": {...} | null, "pi": {...} | null}`.
+`usage`, `status` and `pc` each carry an `age_s` (seconds since the value was received). `pi` is null
 when the Pi sampler is stale.
 
 The token is read once at start from the environment variable `DESK_TOKEN`. The unit reads it from
-`/mnt/ssd/device/pistats/desk.env` (a file of `DESK_TOKEN=...`, not in git). Without it, `POST /usage`
-always answers `403` and the service prints one warning at start.
+`/mnt/ssd/device/pistats/desk.env` (a file of `DESK_TOKEN=...`, not in git). Without it, `POST /usage` and `POST /pc`
+always answer `403` and the service prints one warning at start.
 
-Background checks: the service status (systemd units, containers and sites) every 60 s, and the gold
-price every 300 s. A failed check keeps the last good value.
+Background check: the service status (systemd units, containers and sites) every 60 s. A failed check keeps the last good value.
 
-Tests (on the PC): `.venv\Scripts\python -m pytest tests/test_pistats.py tests/test_desk.py`
+Tests (on the PC): `.venv\Scripts\python -m pytest tests/test_pistats.py tests/test_desk.py tests/test_pcstats.py`
 
 ## Firmware
 
