@@ -1,7 +1,16 @@
 """Pure-function tests for device/pistats/pistats.py (the Pi stats service for the desk display)."""
+import http.client
 import importlib.util
+import json
+import subprocess
 import sys
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import pytest
 
 _DIR = Path(__file__).resolve().parents[1] / "device" / "pistats"
 sys.path.insert(0, str(_DIR))  # pistats.py does a plain "import desk", as it does on the Pi
@@ -172,16 +181,6 @@ def test_handler_has_socket_timeout():
 
 # ---- desk panel: GET /desk, POST /usage, background checks ----
 
-import http.client  # noqa: E402
-import json  # noqa: E402
-import subprocess  # noqa: E402
-import threading  # noqa: E402
-import time  # noqa: E402
-from datetime import datetime, timezone  # noqa: E402
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
-
-import pytest  # noqa: E402
-
 DeskState = pistats.DeskState
 check_status = pistats.check_status
 fetch_gold = pistats.fetch_gold
@@ -276,6 +275,8 @@ REJECT_CASES = [
     pytest.param({"X-Desk-Token": "wrong"}, b"", None, 403, id="wrong-token"),
     pytest.param({"X-Desk-Token": ""}, b"", None, 403, id="empty-token-header"),
     pytest.param({"X-Desk-Token": TOKEN}, b"", 5000, 413, id="too-large"),
+    pytest.param({"X-Desk-Token": TOKEN}, b"", -1, 400, id="negative-length"),
+    pytest.param({"X-Desk-Token": TOKEN}, b"", "abc", 400, id="non-integer-length"),
     pytest.param({"X-Desk-Token": TOKEN}, b"{", None, 400, id="bad-json"),
 ]
 

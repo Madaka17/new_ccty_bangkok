@@ -299,6 +299,9 @@ def make_handler(sampler: Sampler, desk: DeskState | None = None, token: str = "
             except ValueError:
                 self.send_error(400)
                 return
+            if length < 0:  # rfile.read(-1) would wait for EOF and bypass the size cap
+                self.send_error(400)
+                return
             if length > MAX_USAGE_BODY:
                 self.send_error(413)  # the body is not read
                 return
