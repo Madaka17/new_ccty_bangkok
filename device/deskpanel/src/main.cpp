@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include "logic.h"
 #include "model.h"
+#include "labels.h"
 
 void setup() {}
 

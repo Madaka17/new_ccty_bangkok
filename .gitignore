@@ -96,3 +96,5 @@ local/bionic_usage/
 
 # Desk panel shared token for the Pi (EnvironmentFile of the pistats unit)
 device/pistats/desk.env
+device/deskpanel/.pio/
+device/deskpanel/tools/labels_preview.png
