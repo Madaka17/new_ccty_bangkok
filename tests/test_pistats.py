@@ -1,8 +1,11 @@
 """Pure-function tests for device/pistats/pistats.py (the Pi stats service for the desk display)."""
 import importlib.util
+import sys
 from pathlib import Path
 
-_PATH = Path(__file__).resolve().parents[1] / "device" / "pistats" / "pistats.py"
+_DIR = Path(__file__).resolve().parents[1] / "device" / "pistats"
+sys.path.insert(0, str(_DIR))  # pistats.py does a plain "import desk", as it does on the Pi
+_PATH = _DIR / "pistats.py"
 _spec = importlib.util.spec_from_file_location("pistats", _PATH)
 pistats = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pistats)
@@ -165,3 +168,259 @@ def test_stats_handler_404_elsewhere():
 def test_handler_has_socket_timeout():
     # A client that connects and sends nothing must not hold a thread forever.
     assert pistats.make_handler(StubSampler(None)).timeout == 5
+
+
+# ---- desk panel: GET /desk, POST /usage, background checks ----
+
+import http.client  # noqa: E402
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E402
+
+import pytest  # noqa: E402
+
+DeskState = pistats.DeskState
+check_status = pistats.check_status
+fetch_gold = pistats.fetch_gold
+run_once = pistats.run_once
+http_code = pistats.http_code
+AT = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+TOKEN = "s3cret-token"
+GOOD_USAGE = {
+    "five_hour": {"pct": 42, "resets_at": "2026-12-02T12:00:00+00:00"},
+    "seven_day": {"pct": 10, "resets_at": None},
+    "pet": None,
+    "age_s": 0,
+}
+
+
+class FakeClock:
+    def __init__(self, t=0.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class FullSampler:
+    def __init__(self, ts):
+        self.ts = ts
+
+    def latest(self):
+        return {"cpu": 1.0, "ram": 25.0, "temp_c": 48.2, "uptime_s": 9}, self.ts
+
+
+def _serve_desk(sampler, desk_state, token=TOKEN):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), pistats.make_handler(sampler, desk_state, token))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _raw(server, method, path, body=None, headers=None, content_length=None):
+    """Send a request with http.client so a body can be withheld and Content-Length lied about."""
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+    try:
+        conn.putrequest(method, path, skip_accept_encoding=True)
+        if content_length is not None:
+            conn.putheader("Content-Length", str(content_length))
+        elif body is not None:
+            conn.putheader("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            conn.putheader(name, value)
+        conn.endheaders()
+        if body is not None:
+            conn.send(body)
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def test_desk_empty():
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        code, body = _raw(server, "GET", "/desk")
+        assert code == 200
+        data = json.loads(body)
+        assert data["usage"] is None and data["status"] is None and data["gold"] is None
+        assert "pi" in data and data["pi"] is None
+    finally:
+        server.shutdown()
+
+
+def test_desk_pi_from_fresh_sampler():
+    server = _serve_desk(FullSampler(time.monotonic()), DeskState())
+    try:
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["pi"] == {"temp_c": 48.2, "cpu": 1.0, "ram": 25.0, "uptime_s": 9}
+    finally:
+        server.shutdown()
+
+
+def test_post_usage_then_desk():
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        assert _raw(server, "POST", "/usage", json.dumps(GOOD_USAGE).encode(),
+                    {"X-Desk-Token": TOKEN})[0] == 204
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["usage"]["h5"]["pct"] == 42
+    finally:
+        server.shutdown()
+
+
+REJECT_CASES = [
+    pytest.param({}, b"", None, 403, id="no-token"),
+    pytest.param({"X-Desk-Token": "wrong"}, b"", None, 403, id="wrong-token"),
+    pytest.param({"X-Desk-Token": ""}, b"", None, 403, id="empty-token-header"),
+    pytest.param({"X-Desk-Token": TOKEN}, b"", 5000, 413, id="too-large"),
+    pytest.param({"X-Desk-Token": TOKEN}, b"{", None, 400, id="bad-json"),
+]
+
+
+@pytest.mark.parametrize("headers, body, content_length, expected", REJECT_CASES)
+def test_post_usage_rejects(headers, body, content_length, expected):
+    server = _serve_desk(FullSampler(None), DeskState())
+    try:
+        # Good first post, then the rejected one must not replace it.
+        assert _raw(server, "POST", "/usage", json.dumps(GOOD_USAGE).encode(),
+                    {"X-Desk-Token": TOKEN})[0] == 204
+        code, _ = _raw(server, "POST", "/usage", body, headers, content_length=content_length)
+        assert code == expected
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["usage"]["h5"]["pct"] == 42
+    finally:
+        server.shutdown()
+
+
+def test_server_token_empty_rejects_everything():
+    server = _serve_desk(FullSampler(None), DeskState(), token="")
+    try:
+        assert _raw(server, "POST", "/usage", json.dumps(GOOD_USAGE).encode(),
+                    {"X-Desk-Token": ""})[0] == 403
+    finally:
+        server.shutdown()
+
+
+def test_snapshot_ages():
+    clock = FakeClock(0.0)
+    state = DeskState(clock=clock)
+    state.set_gold({"buy": 1, "sell": 2, "change": 0, "spot": 3.0, "rate": 33.0, "hm": "09:00"})
+    state.set_usage(dict(GOOD_USAGE, age_s=30))
+    clock.t = 120.0
+    snap = state.snapshot(AT, None)
+    assert snap["gold"]["age_s"] == 120
+    assert snap["usage"]["age_s"] == 30 + 120
+
+
+def test_snapshot_usage_age_grows_after_receive():
+    clock = FakeClock(0.0)
+    state = DeskState(clock=clock)
+    state.set_usage(dict(GOOD_USAGE, age_s=30))
+    clock.t = 60.0
+    assert state.snapshot(AT, None)["usage"]["age_s"] == 90
+
+
+def test_status_command_failure_marks_down():
+    def run(args, **kwargs):
+        if args[0] == "systemctl":
+            raise subprocess.TimeoutExpired(args, 10)
+        raise FileNotFoundError(args[0])
+
+    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT)
+    assert status["up"] == 4
+    assert status["ok"] is False
+
+
+def test_status_all_up_reads_units_containers_and_sites():
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        if args[0] == "systemctl":
+            return subprocess.CompletedProcess(args, 0, "active\n" * 9, "")
+        return subprocess.CompletedProcess(
+            args, 0, "thai-ocr Up 2 hours\nopenplot-api Up 3 days\nopenplot-web Up 1 hour\n", ""
+        )
+
+    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT)
+    assert status["ok"] is True and status["up"] == status["total"] == 16
+    assert all(kwargs.get("timeout") == 10 for _, kwargs in calls)
+    assert [args[0] for args, _ in calls].count("systemctl") == 1
+    assert [args[0] for args, _ in calls].count("docker") == 1
+
+
+def test_status_redirect_and_error_codes():
+    def get_code(url):
+        return 301 if url.endswith("/enviro") else None
+
+    def run(args, **kwargs):
+        if args[0] == "systemctl":
+            return subprocess.CompletedProcess(args, 0, "active\n" * 9, "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    status = check_status(run=run, get_code=get_code, now=lambda: AT)
+    by_name = {item["name"]: item["ok"] for item in status["items"]}
+    assert by_name["web-enviro"] is True
+    assert by_name["web"] is False
+
+
+def test_gold_failure_keeps_last():
+    stored = []
+
+    def job():
+        raise ValueError("bad gold field 'asTime'")
+
+    assert run_once(job, stored.append) is False
+    assert stored == []
+
+
+@pytest.mark.parametrize("exc", [ValueError("x"), OverflowError("inf")])
+def test_run_once_catches_any_exception(exc):
+    def job():
+        raise exc
+
+    stored = []
+    assert run_once(job, stored.append) is False
+    assert stored == []
+
+
+def test_run_once_stores_on_success():
+    stored = []
+    assert run_once(lambda: {"buy": 1}, stored.append) is True
+    assert stored == [{"buy": 1}]
+
+
+def test_fetch_gold_uses_injected_getter():
+    raw = {
+        "asTime": "2026-12-02T09:30:00",
+        "bL_BuyPrice": "41000", "bL_SellPrice": "40900",
+        "priceChangeFromPrevDayLast": "-100", "goldSpot": "2650.5", "bahtPerUSD": "33.2",
+    }
+    gold = fetch_gold(get_json=lambda url, timeout: raw)
+    assert gold["buy"] == 41000 and gold["hm"] == "09:30"
+
+
+def test_http_code_does_not_follow_redirects():
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(301)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert http_code(f"http://127.0.0.1:{server.server_address[1]}/") == 301
+    finally:
+        server.shutdown()
+
+
+def test_http_code_network_error_is_none():
+    # Port 1 on loopback refuses the connection: a network error, not an HTTP code.
+    assert http_code("http://127.0.0.1:1/", timeout=2) is None

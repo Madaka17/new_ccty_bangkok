@@ -139,6 +139,28 @@ curl -s http://127.0.0.1:9101/stats
 
 Tests (on the PC): `.venv\Scripts\python -m pytest tests/test_pistats.py`
 
+## Desk panel
+
+The Pi service also feeds the desk panel (ESP32 screen). Port 9101:
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /desk` | One JSON for the screen (below). Always `200`, `Cache-Control: no-store` |
+| `POST /usage` | The PC posts Claude usage. Header `X-Desk-Token`, body at most 4096 bytes. `204` on success, `403` bad or missing token, `413` too large, `400` invalid body |
+
+`GET /desk` shape: `{"usage": {...} | null, "status": {...} | null, "gold": {...} | null, "pi": {...} | null}`.
+`usage`, `status` and `gold` each carry an `age_s` (seconds since the value was received). `pi` is null
+when the Pi sampler is stale.
+
+The token is read once at start from the environment variable `DESK_TOKEN`. The unit reads it from
+`/mnt/ssd/device/pistats/desk.env` (a file of `DESK_TOKEN=...`, not in git). Without it, `POST /usage`
+always answers `403` and the service prints one warning at start.
+
+Background checks: the service status (systemd units, containers and sites) every 60 s, and the gold
+price every 300 s. A failed check keeps the last good value.
+
+Tests (on the PC): `.venv\Scripts\python -m pytest tests/test_pistats.py tests/test_desk.py`
+
 ## Firmware
 
 PlatformIO lives in its own venv (not in git):
