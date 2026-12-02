@@ -11,10 +11,12 @@
 #include <WiFiManager.h>
 #include <XPT2046_Touchscreen.h>
 #include <string.h>
+#include "cat.h"
 #include "logic.h"
 #include "model.h"
 #include "pages.h"
 #include "remote.h"
+#include "sprite_canvas.h"
 
 namespace {
 
@@ -43,7 +45,14 @@ const uint32_t BL_FREQ_HZ = 5000;
 const int BL_DEFAULT = 80;
 const uint32_t REBOOT_DELAY_MS = 500;
 
+const int CAT_X = 214;             // 100x100 cat sprite, lower right of the usage page
+const int CAT_Y = 118;
+const uint32_t CAT_FRAME_MS = 100;
+
 TFT_eSPI tft;
+TFT_eSprite catSprite(&tft);
+bool catOk = false;                // false if the 20 KB sprite could not be allocated
+uint32_t lastCatMs = 0;
 XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 WebServer server(80);
 HTTPUpdateServer httpUpdater;
@@ -212,6 +221,17 @@ void redrawIfChanged(uint32_t now) {
     strcpy(shownUrl, url);
 }
 
+// Cat animation: only on the usage page, only when the Pi sent a stage. Pushes the sprite
+// every CAT_FRAME_MS; the rest of the page is never redrawn for it.
+void drawCatFrame(uint32_t now) {
+    if (!catOk || pager.page != 0 || !live.hasUsage || live.petStage < 0) return;
+    if ((uint32_t)(now - lastCatMs) < CAT_FRAME_MS) return;
+    lastCatMs = now;
+    SpriteCanvas sc(catSprite);
+    drawCat(sc, live.petStage, moodIndex(live.petMood), now);
+    catSprite.pushSprite(CAT_X, CAT_Y);
+}
+
 // /api/state body: the scalar fields, then the last good /desk body verbatim (already JSON).
 void buildStateJson(String& out, uint32_t now) {
     char head[384];
@@ -273,6 +293,9 @@ void setup() {
     tft.setRotation(1);
     tft.fillScreen(TFT_BLACK);
 
+    catSprite.setColorDepth(16);
+    catOk = catSprite.createSprite(100, 100) != nullptr;
+
     // SPIClass::begin() returns early once the bus is up, so the touch pin map must come first.
     // touch.begin() then calls SPI.begin() with default pins, which is a no-op here.
     SPI.begin(TOUCH_CLK, TOUCH_MISO, TOUCH_MOSI, TOUCH_CS);
@@ -317,4 +340,5 @@ void loop() {
     pager.tick(now, alarm);
     setLed(alarm);
     redrawIfChanged(now);
+    drawCatFrame(now);
 }

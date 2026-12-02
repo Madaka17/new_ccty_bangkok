@@ -35,6 +35,7 @@ bool sameShown(const DeskData& a, const DeskData& b) {
     if (a.hasUsage) {
         if (!sameWin(a.h5, b.h5) || !sameWin(a.d7, b.d7)) return false;
         if (strcmp(a.pet, b.pet) != 0 || strcmp(a.usageHm, b.usageHm) != 0) return false;
+        if (a.petStage != b.petStage || strcmp(a.petMood, b.petMood) != 0) return false;
     }
     if (a.hasStatus) {
         if (a.ok != b.ok || a.up != b.up || a.total != b.total || a.nItems != b.nItems) return false;

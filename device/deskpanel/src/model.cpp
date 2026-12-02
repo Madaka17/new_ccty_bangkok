@@ -37,6 +37,9 @@ bool parseDesk(const char* json, size_t len, DeskData& out) {
         copyStr(out.pet, sizeof out.pet, u["pet"] | "");
         copyStr(out.usageHm, sizeof out.usageHm, u["hm"] | "");
         out.usageAge = u["age_s"] | 0;
+        int st = u["stage"] | -1;
+        out.petStage = (int8_t)(st >= 0 && st <= 3 ? st : -1);
+        copyStr(out.petMood, sizeof out.petMood, u["mood"] | "");
     }
 
     JsonObjectConst s = root["status"].as<JsonObjectConst>();

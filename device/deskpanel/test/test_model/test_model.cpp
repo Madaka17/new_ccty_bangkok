@@ -96,6 +96,28 @@ void test_parse_null_pct_and_temp() {
     TEST_ASSERT_TRUE(isnan(d.tempC));
 }
 
+void test_parse_stage_mood() {
+    bool ok;
+    DeskData d = parsed(
+        "{\"usage\": {\"h5\": {\"pct\": 1, \"reset\": \"\"}, \"d7\": {\"pct\": 2, \"reset\": \"\"}, \"pet\": \"Byte: baby\","
+        " \"hm\": \"10:00\", \"age_s\": 1, \"stage\": 1, \"mood\": \"sleep\"}}", ok);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_INT8(1, d.petStage);
+    TEST_ASSERT_EQUAL_STRING("sleep", d.petMood);
+
+    DeskData n = parsed("{\"usage\": {\"pet\": \"Byte: baby\", \"stage\": null, \"mood\": null}}", ok);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_INT8(-1, n.petStage);
+    TEST_ASSERT_EQUAL_STRING("", n.petMood);
+
+    // Older Pi output has neither key: the text line still works and the cat has no stage.
+    DeskData o = parsed("{\"usage\": {\"pet\": \"Byte: baby\", \"hm\": \"10:00\", \"age_s\": 1}}", ok);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL_INT8(-1, o.petStage);
+    TEST_ASSERT_EQUAL_STRING("", o.petMood);
+    TEST_ASSERT_EQUAL_STRING("Byte: baby", o.pet);
+}
+
 void test_parse_bad_json() {
     bool ok;
     parsed("{", ok);
@@ -142,6 +164,7 @@ int main(int, char**) {
     RUN_TEST(test_parse_full);
     RUN_TEST(test_parse_nulls);
     RUN_TEST(test_parse_null_pct_and_temp);
+    RUN_TEST(test_parse_stage_mood);
     RUN_TEST(test_parse_bad_json);
     RUN_TEST(test_parse_truncates_items_to_20);
     RUN_TEST(test_fmt_thousands);

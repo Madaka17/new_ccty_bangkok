@@ -8,6 +8,10 @@ when something goes wrong.
 
 - **Page 1, CLAUDE USAGE**: 5h and 7d usage bars (green under 70, yellow under 90, red from 90),
   reset times (7d with the Thai day name), the pet line `Byte: ...`, and the update time.
+  When `/desk` sends `usage.stage` and `usage.mood`, a 100x100 animated cartoon cat is drawn in the
+  lower right (`src/cat.cpp`, procedural, no bitmaps). It redraws every 100 ms through one sprite,
+  only on this page. Stage 0 is a box with the kitten peeking out, 1 baby, 2 teen, 3 adult with a
+  collar and bell. Older Pi output without those keys shows the text line only.
 - **Page 2, BKK SMARTSTREET**: `ALL OK n/16` in green, or `DOWN n/16` in red, the status items in
   two columns with a green or red dot, and `Pi <temp> CPU <cpu> RAM <ram> up <uptime>`
   (`Pi offline` in red when the Pi cannot be reached).

@@ -6,6 +6,8 @@ struct Win { int pct; char reset[6]; int8_t dow; };          // pct -1 = none, r
 struct Item { char name[16]; bool ok; };
 struct DeskData {
   bool hasUsage; Win h5, d7; char pet[24]; char usageHm[6]; int32_t usageAge;
+  int8_t petStage;        // usage.stage 0..3, -1 when absent or null (older Pi output)
+  char petMood[12];       // usage.mood, "" when absent or null
   bool hasStatus; bool ok; uint8_t up, total, nItems; Item items[20]; char statusHm[6]; int32_t statusAge;
   bool hasGold; long buy, sell, change; float spot, rate; char goldHm[6]; int32_t goldAge;
   bool hasPi; float tempC; float cpu, ram; uint32_t uptimeS;   // tempC NAN when null

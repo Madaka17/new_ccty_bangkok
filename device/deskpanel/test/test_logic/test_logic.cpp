@@ -116,6 +116,10 @@ void test_same_detects_changes() {
     TEST_ASSERT_FALSE(sameShown(a, b));
     b = shownBase(); b.hasGold = false;
     TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); b.petStage = 2;               // a new growth stage redraws the cat
+    TEST_ASSERT_FALSE(sameShown(a, b));
+    b = shownBase(); strcpy(b.petMood, "sleep");   // so does a new mood
+    TEST_ASSERT_FALSE(sameShown(a, b));
 }
 
 void test_same_uses_displayed_values_for_pi() {
