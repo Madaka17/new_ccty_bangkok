@@ -68,8 +68,18 @@ void test_pager_millis_wrap_not_yet() {
     TEST_ASSERT_EQUAL_INT(0, p.page);
 }
 
+void test_pct_level_thresholds() {
+    TEST_ASSERT_EQUAL_INT(0, pctLevel(0));     // green
+    TEST_ASSERT_EQUAL_INT(0, pctLevel(69));
+    TEST_ASSERT_EQUAL_INT(1, pctLevel(70));    // yellow
+    TEST_ASSERT_EQUAL_INT(1, pctLevel(89));
+    TEST_ASSERT_EQUAL_INT(2, pctLevel(90));    // red
+    TEST_ASSERT_EQUAL_INT(2, pctLevel(100));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_pct_level_thresholds);
     RUN_TEST(test_stale_after_900);
     RUN_TEST(test_alarm_when_unreachable);
     RUN_TEST(test_pager_tap_wraps);

@@ -4,6 +4,7 @@
 
 bool isStale(int32_t ageS, uint32_t sincePollS);               // ageS + sincePollS > 900
 bool alarmOf(const DeskData& d, bool piReachable);             // !piReachable || !d.hasStatus || !d.ok
+int pctLevel(int pct);                                         // 0 green <70, 1 yellow <90, 2 red >=90
 
 struct Pager {                                                 // pages 0 usage, 1 status, 2 gold
   int page = 0; uint32_t lastChangeMs = 0; bool lastAlarm = false;

@@ -11,6 +11,12 @@ bool alarmOf(const DeskData& d, bool piReachable) {
     return !piReachable || !d.hasStatus || !d.ok;
 }
 
+int pctLevel(int pct) {
+    if (pct < 70) return 0;
+    if (pct < 90) return 1;
+    return 2;
+}
+
 void Pager::onTap(uint32_t nowMs) {
     page = (page + 1) % 3;
     lastChangeMs = nowMs;
