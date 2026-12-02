@@ -239,6 +239,36 @@ static const Label LABELS[L_COUNT] = {...};  // bitmap arrays are static const P
 - [ ] **Step 4: Write** `device/deskpanel/README.md`: what it shows, build/test commands, first flash over USB (`<pio> run -d device/deskpanel -e cyd -t upload`), later updates over Wi-Fi, Wi-Fi setup via AP `DeskPanel`, restore of the stock backup (command in the spec), the `/desk` dependency
 - [ ] **Step 5: Commit** `src/main.cpp src/pages.h src/pages.cpp README.md`, message `feat(deskpanel): three-page firmware for the ESP32 CYD`
 
+### Task 6b: Web remote on the panel (added 2026-12-02 at the user's request)
+
+The user chose "a web page that controls the screen": open `http://<panel IP>/` from a phone or the PC, see the data of the three pages, switch page, set brightness, reboot.
+
+**Files:**
+- Modify: `device/deskpanel/src/logic.h`, `device/deskpanel/src/logic.cpp` (`Pager::setPage`)
+- Modify: `device/deskpanel/test/test_logic/test_logic.cpp`
+- Create: `device/deskpanel/src/remote.h`, `device/deskpanel/src/remote.cpp` (HTTP routes + the HTML page as a PROGMEM string)
+- Modify: `device/deskpanel/src/main.cpp` (call the remote setup; keep the last good `/desk` body; brightness)
+- Modify: `device/deskpanel/README.md` (section "Web remote")
+
+**Interfaces:**
+- `void Pager::setPage(int page, uint32_t nowMs);` — page 0..2 sets `page` and `lastChangeMs = nowMs`; anything else is ignored.
+- `int clampBrightness(int v);` in logic — clamps to 5..100 (never fully dark from the web, so the panel can't look dead).
+- `void remoteBegin(WebServer& server, RemoteHooks& hooks);` where `struct RemoteHooks` holds function pointers or `std::function`s the routes call: `getStateJson(String& out)`, `setPage(int)`, `nextPage()`, `prevPage()`, `setBrightness(int)`, `reboot()`. remote.cpp owns no app state.
+- Routes (port 80, no auth, same LAN policy as `/update`):
+  - `GET /` → the HTML page (≤ 8 KB, inline CSS/JS, no external assets, works on a phone). Shows the three sections (usage, status list with green/red dots, gold), which page the panel shows, Pi reachable/offline, alarm, fw, IP, uptime. Buttons: page 1/2/3, prev, next; brightness slider; reboot (JS `confirm()` first). Polls `/api/state` every 5 s.
+  - `GET /api/state` → JSON `{"page":0,"brightness":80,"pi_reachable":true,"alarm":false,"fw":"1.1.0","ip":"…","uptime_s":123,"free_heap":…,"since_poll_s":4,"desk":<last good /desk JSON object, or null>}`.
+  - `POST /api/page?n=0..2` or `POST /api/page?dir=next|prev` → 204; bad value → 400. The panel redraws at once.
+  - `POST /api/brightness?v=0..100` → 204 (value clamped); bad value → 400. Saved in NVS (`Preferences`, namespace `desk`, key `bri`) and restored at boot; default 80.
+  - `POST /api/reboot` → 204, then restart after 500 ms.
+  - The Task 6 plain-text status moves from `/` to `/status`. `/update` unchanged.
+- Backlight: TFT_BL (GPIO 21) driven by LEDC PWM (core 2.x `ledcSetup`/`ledcAttachPin`/`ledcWrite`, 5 kHz, 8 bit) after `tft.init()`.
+- Firmware version becomes `1.1.0`.
+
+- [ ] **Step 1: Write failing native tests** `test_pager_set_page` (setPage(2, t) → page 2, lastChangeMs t; setPage(3, t2) and setPage(-1, t2) ignored) and `test_clamp_brightness` (-5→5, 0→5, 50→50, 150→100)
+- [ ] **Step 2: Run** native tests → FAIL; implement; → PASS
+- [ ] **Step 3: Implement** remote.h/.cpp and wire main.cpp; build `cyd` → SUCCESS; report RAM/flash
+- [ ] **Step 4: Update README**, commit exact paths, message `feat(deskpanel): web remote to view data, switch page, set brightness`
+
 ### Task 7: Deploy and check on the real hardware (controller only, after the user says yes)
 
 Not for a subagent. Ask the user before each of a, b, c.
