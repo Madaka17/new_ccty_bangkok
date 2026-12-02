@@ -182,7 +182,17 @@ def test_push_once_sends_token():
     assert ok is True
     assert received["token"] == "secret"
     assert received["path"] == "/pc"
-    assert received["body"] == stats
+    # Only the keys the Pi accepts: it rejects any extra key (uptime_s made every push a 400).
+    assert received["body"] == {k: stats[k] for k in pcstats.PUSH_KEYS}
+    assert "uptime_s" not in received["body"]
+
+
+def test_push_keys_match_what_the_pi_accepts():
+    path = Path(__file__).resolve().parents[1] / "device" / "pistats" / "desk.py"
+    spec = importlib.util.spec_from_file_location("desk_for_contract", path)
+    desk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(desk)
+    assert set(pcstats.PUSH_KEYS) == set(desk.PC_KEYS)
 
 
 def test_push_once_failure_returns_false():
