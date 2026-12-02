@@ -1,0 +1,156 @@
+"""Pure-function tests for device/pistats/desk.py (desk panel status, gold and usage helpers)."""
+import importlib.util
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+_PATH = Path(__file__).resolve().parents[1] / "device" / "pistats" / "desk.py"
+_spec = importlib.util.spec_from_file_location("desk", _PATH)
+desk = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(desk)
+
+parse_systemctl = desk.parse_systemctl
+parse_docker_ps = desk.parse_docker_ps
+site_ok = desk.site_ok
+build_status = desk.build_status
+parse_gold = desk.parse_gold
+validate_usage = desk.validate_usage
+format_usage = desk.format_usage
+token_ok = desk.token_ok
+
+ALL_UP_UNITS = {unit: True for unit, _ in desk.UNITS}
+ALL_UP_RUNNING = {name for name, _ in desk.CONTAINERS}
+ALL_UP_SITES = {url: True for url, _ in desk.SITES}
+AT = datetime(2026, 12, 2, 10, 3, tzinfo=timezone.utc)
+
+
+def test_parse_systemctl():
+    assert parse_systemctl("active\ninactive\n", ["a", "b", "c"]) == {"a": True, "b": False, "c": False}
+
+
+def test_parse_docker_ps():
+    text = "thai-ocr Up 17 hours\nopenplot-api Exited (1) 2 min ago\n"
+    assert parse_docker_ps(text) == {"thai-ocr"}
+
+
+@pytest.mark.parametrize("code", [200, 301, 302])
+def test_site_ok_true(code):
+    assert site_ok(code) is True
+
+
+@pytest.mark.parametrize("code", [404, 502, None])
+def test_site_ok_false(code):
+    assert site_ok(code) is False
+
+
+def test_build_status_all_ok():
+    status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, ALL_UP_SITES, AT)
+    assert status["ok"] is True
+    assert status["up"] == 16
+    assert status["total"] == 16
+    assert status["items"][0] == {"name": "production", "ok": True}
+    assert status["items"][-1]["name"] == "web-openplot"
+    assert status["hm"] == "17:03"
+
+
+def test_build_status_missing_is_down():
+    status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, {}, AT)
+    assert status["ok"] is False
+    assert status["up"] == 12
+
+
+GOLD = {
+    "bL_BuyPrice": "58300.00",
+    "bL_SellPrice": "58500.00",
+    "priceChangeFromPrevDayLast": -50,
+    "goldSpot": 3624.0,
+    "bahtPerUSD": 34.09,
+    "asTime": "2026-12-02T16:51:00",
+}
+
+
+def test_parse_gold():
+    assert parse_gold(GOLD) == {"buy": 58300, "sell": 58500, "change": -50, "spot": 3624.0, "rate": 34.09, "hm": "16:51"}
+
+
+def test_parse_gold_missing_field_raises():
+    with pytest.raises(ValueError):
+        parse_gold({})
+
+
+def test_parse_gold_non_numeric_raises():
+    with pytest.raises(ValueError):
+        parse_gold({**GOLD, "bL_BuyPrice": "x"})
+
+
+USAGE_OK = (
+    b'{"five_hour": {"pct": 6.5, "resets_at": "2026-12-02T14:30:00+00:00"},'
+    b' "seven_day": {"pct": 20.0, "resets_at": "2026-12-06T05:00:00+00:00"},'
+    b' "pet": {"name": "Byte", "stage": "baby"},'
+    b' "age_s": 30}'
+)
+
+
+def test_validate_usage_ok():
+    posted = validate_usage(USAGE_OK)
+    assert posted["age_s"] == 30
+    assert posted["pet"] == {"name": "Byte", "stage": "baby"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"x" * 4097,
+        b"[]",
+        b'{"five_hour": null, "seven_day": null, "pet": null, "age_s": 0, "extra": 1}',
+        b'{"five_hour": {"pct": 2000, "resets_at": null}, "seven_day": {"pct": null, "resets_at": null}, "pet": null, "age_s": 0}',
+        b'{"five_hour": {"pct": true, "resets_at": null}, "seven_day": {"pct": null, "resets_at": null}, "pet": null, "age_s": 0}',
+        b'{"five_hour": {"pct": null, "resets_at": null}, "seven_day": {"pct": null, "resets_at": null}, "pet": {"name": "Byte", "stage": "dragon"}, "age_s": 0}',
+        b'{"five_hour": {"pct": null, "resets_at": null}, "seven_day": {"pct": null, "resets_at": null}, "pet": null, "age_s": -1}',
+        b'{"five_hour": {"pct": null, "resets_at": "tomorrow"}, "seven_day": {"pct": null, "resets_at": null}, "pet": null, "age_s": 0}',
+        b"\xff",
+    ],
+    ids=["too-long", "not-object", "extra-key", "pct-too-big", "pct-bool", "bad-stage", "negative-age", "bad-resets-at", "not-utf8"],
+)
+def test_validate_usage_rejects(body):
+    with pytest.raises(ValueError):
+        validate_usage(body)
+
+
+def test_format_usage():
+    posted = {
+        "five_hour": {"pct": 6.5, "resets_at": "2026-12-02T14:30:00+00:00"},
+        "seven_day": {"pct": 20.0, "resets_at": "2026-12-06T05:00:00+00:00"},
+        "pet": {"name": "Byte", "stage": "baby"},
+        "age_s": 30,
+    }
+    now = datetime(2026, 12, 2, 10, 3, 30, tzinfo=timezone.utc)
+    out = format_usage(posted, 30, now)
+    assert out["h5"] == {"pct": 7, "reset": "21:30"}
+    assert out["d7"] == {"pct": 20, "reset": "12:00", "dow": 0}
+    assert out["pet"] == "Byte: baby"
+    assert out["hm"] == "17:03"
+    assert out["age_s"] == 30
+
+
+def test_format_usage_nulls():
+    posted = {
+        "five_hour": {"pct": None, "resets_at": None},
+        "seven_day": {"pct": None, "resets_at": None},
+        "pet": None,
+        "age_s": 0,
+    }
+    now = datetime(2026, 12, 2, 10, 3, 30, tzinfo=timezone.utc)
+    out = format_usage(posted, 0, now)
+    assert out["h5"] == {"pct": None, "reset": None}
+    assert out["d7"] == {"pct": None, "reset": None, "dow": None}
+    assert out["pet"] == ""
+
+
+@pytest.mark.parametrize(
+    "header, expected, ok",
+    [("abc", "abc", True), ("abd", "abc", False), (None, "abc", False), ("", "", False)],
+)
+def test_token_ok(header, expected, ok):
+    assert token_ok(header, expected) is ok
