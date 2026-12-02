@@ -199,7 +199,7 @@ def test_push_failure_backs_off():
 
     rounds = push_loop(
         "http://pi/pc",
-        "t",
+        "secret",
         latest=lambda: {"cpu": 1.0},
         push=lambda url, token, stats: next(results),
         sleep=sleeps.append,
@@ -228,3 +228,47 @@ def test_push_recovery_logs_and_resumes_five_seconds():
     )
     assert sleeps == [30.0, 5.0]
     assert len(logs) == 2  # ok -> failing, then failing -> ok
+
+
+def test_push_loop_survives_latest_error():
+    sleeps = []
+    logs = []
+    calls = iter([RuntimeError("sampler gone"), {"cpu": 1.0}])
+
+    def latest():
+        value = next(calls)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    rounds = push_loop(
+        "http://pi/pc",
+        "secret",
+        latest=latest,
+        push=lambda url, token, stats: True,
+        sleep=sleeps.append,
+        log=logs.append,
+        rounds=2,
+    )
+    assert rounds == 2  # the thread keeps running after the exception
+    assert sleeps == [30.0, 5.0]  # the exception counts as a failed push
+    assert len(logs) == 2  # ok -> failing, then failing -> ok
+
+
+def test_push_loop_survives_log_error():
+    sleeps = []
+
+    def broken_log(message):
+        raise OSError("stdout closed")
+
+    rounds = push_loop(
+        "http://pi/pc",
+        "secret",
+        latest=lambda: {"cpu": 1.0},
+        push=lambda url, token, stats: False,
+        sleep=sleeps.append,
+        log=broken_log,
+        rounds=2,
+    )
+    assert rounds == 2
+    assert sleeps == [30.0, 30.0]

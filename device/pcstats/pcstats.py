@@ -270,10 +270,17 @@ def push_loop(
     ok_state = True
     done = 0
     while rounds is None or done < rounds:
-        ok = push(url, token, latest())
-        if ok != ok_state:
-            log("[pcstats] push to Pi ok" if ok else "[pcstats] push to Pi failing, retrying every 30 s")
-            ok_state = ok
+        # An unexpected error in latest() or log() is a failed push: back off, and never kill the thread.
+        try:
+            ok = push(url, token, latest())
+        except Exception:
+            ok = False
+        try:
+            if ok != ok_state:
+                log("[pcstats] push to Pi ok" if ok else "[pcstats] push to Pi failing, retrying every 30 s")
+                ok_state = ok
+        except Exception:
+            ok = False
         sleep(PUSH_INTERVAL_S if ok else PUSH_BACKOFF_S)
         done += 1
     return done
