@@ -1,5 +1,5 @@
 // DeskPanel: ESP32-2432S028R "Cheap Yellow Display" showing Claude usage, BKK SmartStreet
-// status and the gold price from the Pi's GET /desk. Drawing lives in pages.cpp.
+// status and the PC (Windows) stats from the Pi's GET /desk. Drawing lives in pages.cpp.
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <HTTPUpdateServer.h>
@@ -46,7 +46,7 @@ const int BL_DEFAULT = 80;
 const uint32_t REBOOT_DELAY_MS = 500;
 
 // Cat sprite, lower right of the usage page. 100 px wide, 94 tall: rows 122..215 sit below the
-// 7d Font 4 number (about y 96..118) and above the footer text at y 218.
+// 7d Font 4 number (about y 84..110) and above the footer text at y 218. Tab bar is rows 0..23.
 const int CAT_X = 214;
 const int CAT_Y = 122;
 const int CAT_H = 94;
@@ -81,6 +81,10 @@ uint32_t wifiLastReconnectMs = 0;
 
 bool touchWasDown = false;
 uint32_t lastTapMs = 0;
+bool touchSeen = false;        // a touch has happened since boot
+int lastRawX = 0, lastRawY = 0;  // last touch, raw XPT2046 reading
+int lastX = 0, lastY = 0;        // the same touch mapped to screen pixels
+int lastTab = -1;                // its tab, -1 when outside the tab bar
 
 struct Shown {
     bool valid;
@@ -116,7 +120,7 @@ uint8_t staleMask(const DeskData& d, uint32_t sincePollS) {
     uint8_t m = 0;
     if (d.hasUsage && isStale(d.usageAge, sincePollS)) m |= 1;
     if (d.hasStatus && isStale(d.statusAge, sincePollS)) m |= 2;
-    if (d.hasGold && isStale(d.goldAge, sincePollS)) m |= 4;
+    if (!pcOnline(d, sincePollS)) m |= 4;   // PC offline: the page redraws when it goes offline
     return m;
 }
 
@@ -127,13 +131,17 @@ void setLed(bool alarm) {
 }
 
 void handleStatus() {
-    char buf[384];
+    char touchLine[96];
+    if (!touchSeen) snprintf(touchLine, sizeof touchLine, "none yet");
+    else snprintf(touchLine, sizeof touchLine, "raw %d,%d -> screen %d,%d tab %d",
+                  lastRawX, lastRawY, lastX, lastY, lastTab);
+    char buf[512];
     snprintf(buf, sizeof buf,
              "DeskPanel firmware %s\nIP: %s\nLast poll: %s\nPi reachable: %s\n"
-             "Uptime: %lus\nFree heap: %u bytes\n",
+             "Uptime: %lus\nFree heap: %u bytes\nLast touch: %s\n",
              FW_VERSION, WiFi.localIP().toString().c_str(), lastPollResult.c_str(),
              piReachable ? "yes" : "no", (unsigned long)(millis() / 1000),
-             (unsigned)ESP.getFreeHeap());
+             (unsigned)ESP.getFreeHeap(), touchLine);
     server.send(200, "text/plain", buf);
 }
 
@@ -196,10 +204,20 @@ void pollDesk(uint32_t now) {
     }
 }
 
+// A tap on the tab bar switches page. Taps anywhere else do nothing. The last touch (raw and
+// mapped) is kept for /status so the calibration constants can be checked on the device.
 void handleTouch(uint32_t now) {
     bool down = touch.touched();
     if (down && !touchWasDown && (uint32_t)(now - lastTapMs) >= TAP_DEBOUNCE_MS) {
-        pager.onTap(now);
+        TS_Point p = touch.getPoint();
+        int sx, sy;
+        rawToScreen(p.x, p.y, sx, sy);
+        int tab = tabFromPoint(sx, sy);
+        touchSeen = true;
+        lastRawX = p.x; lastRawY = p.y;
+        lastX = sx; lastY = sy;
+        lastTab = tab;
+        if (tab >= 0) pager.setPage(tab, now);
         lastTapMs = now;
     }
     touchWasDown = down;

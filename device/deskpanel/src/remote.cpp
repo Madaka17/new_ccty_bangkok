@@ -40,13 +40,13 @@ input[type=range]{width:100%}
 </style></head><body>
 <h1>DeskPanel <span id="conn" class="r"></span></h1>
 <div class="card"><div class="btns">
-<button id="p0" onclick="pg(0)">1 Usage</button><button id="p1" onclick="pg(1)">2 Status</button><button id="p2" onclick="pg(2)">3 Gold</button>
+<button id="p0" onclick="pg(0)">Claude</button><button id="p1" onclick="pg(1)">Status</button><button id="p2" onclick="pg(2)">PC</button>
 </div><div class="btns"><button onclick="step('prev')">&larr; Prev</button><button onclick="step('next')">Next &rarr;</button></div></div>
 <div class="card"><div class="row"><span>Brightness</span><span id="bv"></span></div>
 <input type="range" min="5" max="100" id="bri" oninput="$('bv').textContent=this.value+'%'" onchange="post('/api/brightness?v='+this.value)"></div>
 <h2>CLAUDE USAGE</h2><div class="card" id="usage">--</div>
 <h2>BKK SMARTSTREET</h2><div class="card" id="status">--</div>
-<h2>GOLD</h2><div class="card" id="gold">--</div>
+<h2>PC (WINDOWS)</h2><div class="card" id="pc">--</div>
 <div class="card"><div class="row"><span id="info" class="dim"></span></div>
 <div class="btns"><button class="danger" onclick="reboot()">Reboot panel</button></div></div>
 <script>
@@ -54,7 +54,9 @@ function $(i){return document.getElementById(i)}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function lvl(p){return p<70?'g':p<90?'y':'r'}
 function col(p){return p<70?'#4c4':p<90?'#eb3':'#e55'}
-function fmt(n){return n==null?'--':Number(n).toLocaleString()}
+function pct(v){return v==null?'--':Math.round(v)+'%'}
+function pl(v){return v==null?'dim':lvl(v)}
+function gbs(u,t){return u==null||t==null?'':'  '+(u/1024).toFixed(1)+'/'+(t/1024).toFixed(1)+' GB'}
 function row(a,b,bc){var r=el('div','row');r.appendChild(el('span','',a));r.appendChild(el('span',bc,b));return r}
 function render(st){
  var d=st.desk||{};
@@ -75,14 +77,19 @@ function render(st){
    (y.items||[]).forEach(function(it){var c=el('div');var dt=el('span','dot');dt.style.background=it.ok?'#4c4':'#e55';c.appendChild(dt);c.appendChild(el('span','',it.name));g.appendChild(c)});
    s.appendChild(g);s.appendChild(el('div','dim','updated '+(y.hm||'--')));
  } else s.textContent='no status data';
- var gd=$('gold');gd.textContent='';
- if(d.gold){var z=d.gold;
-   gd.appendChild(row('Buy',fmt(z.buy)));gd.appendChild(row('Sell',fmt(z.sell)));
-   gd.appendChild(row('Change',(z.change>0?'+':'')+fmt(z.change),z.change>=0?'g':'r'));
-   gd.appendChild(row('Spot USD',z.spot==null?'--':Number(z.spot).toFixed(1)));
-   gd.appendChild(row('THB per USD',z.rate==null?'--':Number(z.rate).toFixed(2)));
-   gd.appendChild(el('div','dim','updated '+(z.hm||'--')));
- } else gd.textContent='no gold data';
+ var pc=$('pc');pc.textContent='';
+ var q=d.pc;
+ if(!q){pc.textContent='PC offline';}
+ else{
+   var on=(q.age_s||0)<=30;
+   if(!on)pc.appendChild(el('div','dim','PC offline (last seen '+q.age_s+'s ago)'));
+   pc.appendChild(row('CPU',pct(q.cpu),pl(q.cpu)));
+   pc.appendChild(row('RAM',pct(q.ram)+gbs(q.ram_used_mb,q.ram_total_mb),pl(q.ram)));
+   pc.appendChild(row('GPU',pct(q.gpu),pl(q.gpu)));
+   pc.appendChild(row('VRAM',pct(q.vram)+gbs(q.vram_used_mb,q.vram_total_mb),pl(q.vram)));
+   pc.appendChild(row('GPU temp',q.temp_c==null?'--':q.temp_c+'C'));
+   pc.appendChild(el('div','dim','updated '+(q.age_s||0)+'s ago'));
+ }
  var pi=d.pi?'  Pi '+(d.pi.temp_c==null?'--':d.pi.temp_c+'C')+' CPU '+d.pi.cpu+'% RAM '+d.pi.ram+'%':'';
  $('info').textContent=(st.pi_reachable?'Pi online':'Pi OFFLINE')+(st.alarm?'  ALARM':'')+pi+'  fw '+st.fw+'  '+st.ip+'  up '+st.uptime_s+'s  heap '+st.free_heap+'  poll '+st.since_poll_s+'s ago';
  $('conn').textContent='';

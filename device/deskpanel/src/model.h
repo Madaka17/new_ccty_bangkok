@@ -9,8 +9,11 @@ struct DeskData {
   int8_t petStage;        // usage.stage 0..3, -1 when absent or null (older Pi output)
   char petMood[12];       // usage.mood, "" when absent or null
   bool hasStatus; bool ok; uint8_t up, total, nItems; Item items[20]; char statusHm[6]; int32_t statusAge;
-  bool hasGold; long buy, sell, change; float spot, rate; char goldHm[6]; int32_t goldAge;
   bool hasPi; float tempC; float cpu, ram; uint32_t uptimeS;   // tempC NAN when null
+  // PC (Windows) stats from /desk "pc". Every number is NAN when null; pcAge is the Pi's age_s.
+  bool hasPc; int32_t pcAge;
+  float pcCpu, pcRam, pcRamUsedMb, pcRamTotalMb;
+  float pcVram, pcVramUsedMb, pcVramTotalMb, pcTempC, pcGpu;
 };
 
 bool parseDesk(const char* json, size_t len, DeskData& out);   // false on bad JSON; null sections → has* false; >20 items truncated

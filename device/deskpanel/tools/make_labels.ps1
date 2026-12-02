@@ -13,11 +13,6 @@ $previewScale = 4
 
 # Order must match enum LabelId in labels.h.
 $specs = @(
-    @{ Id = 'L_GOLD_TITLE'; Text = 'ราคาทอง';        Px = 20; Bold = $true  },
-    @{ Id = 'L_GOLD_BAR';   Text = 'ทองแท่ง 96.5%';  Px = 16; Bold = $false },
-    @{ Id = 'L_BUY';        Text = 'รับซื้อ';         Px = 16; Bold = $false },
-    @{ Id = 'L_SELL';       Text = 'ขายออก';          Px = 16; Bold = $false },
-    @{ Id = 'L_TODAY';      Text = 'วันนี้';          Px = 16; Bold = $false },
     @{ Id = 'L_UPDATED';    Text = 'อัปเดต';          Px = 16; Bold = $false },
     @{ Id = 'L_DOW_0';      Text = 'อา';              Px = 16; Bold = $false },
     @{ Id = 'L_DOW_1';      Text = 'จ';               Px = 16; Bold = $false },

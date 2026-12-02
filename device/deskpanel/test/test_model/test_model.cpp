@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-// The /desk shape produced by device/pistats (Task 2).
+// The /desk shape produced by device/pistats (Task 2): usage, status, pc, pi. No gold.
 static const char* FULL =
     "{\"usage\": {\"h5\": {\"pct\": 7, \"reset\": \"21:30\"}, \"d7\": {\"pct\": 20, \"reset\": \"12:00\", \"dow\": 0},"
     " \"pet\": \"Byte: baby\", \"hm\": \"17:03\", \"age_s\": 30},"
@@ -16,7 +16,8 @@ static const char* FULL =
     "{\"name\": \"j\", \"ok\": true},{\"name\": \"k\", \"ok\": true},{\"name\": \"l\", \"ok\": true},"
     "{\"name\": \"m\", \"ok\": true},{\"name\": \"n\", \"ok\": false}],"
     " \"hm\": \"17:03\", \"age_s\": 12},"
-    " \"gold\": {\"buy\": 58300, \"sell\": 58500, \"change\": -50, \"spot\": 3624.0, \"rate\": 34.09, \"hm\": \"16:51\", \"age_s\": 200},"
+    " \"pc\": {\"cpu\": 12.5, \"ram\": 50.3, \"ram_used_mb\": 16486, \"ram_total_mb\": 32768,"
+    " \"vram\": 43.0, \"vram_used_mb\": 4403, \"vram_total_mb\": 10240, \"temp_c\": 52.0, \"gpu\": 37.5, \"age_s\": 4},"
     " \"pi\": {\"temp_c\": 51.6, \"cpu\": 28.0, \"ram\": 46.1, \"uptime_s\": 68400}}";
 
 void setUp() {}
@@ -54,14 +55,17 @@ void test_parse_full() {
     TEST_ASSERT_EQUAL_STRING("17:03", d.statusHm);
     TEST_ASSERT_EQUAL_INT(12, d.statusAge);
 
-    TEST_ASSERT_TRUE(d.hasGold);
-    TEST_ASSERT_EQUAL_INT32(58300, d.buy);
-    TEST_ASSERT_EQUAL_INT32(58500, d.sell);
-    TEST_ASSERT_EQUAL_INT32(-50, d.change);
-    TEST_ASSERT_FLOAT_WITHIN(0.01, 3624.0, d.spot);
-    TEST_ASSERT_FLOAT_WITHIN(0.001, 34.09, d.rate);
-    TEST_ASSERT_EQUAL_STRING("16:51", d.goldHm);
-    TEST_ASSERT_EQUAL_INT32(200, d.goldAge);
+    TEST_ASSERT_TRUE(d.hasPc);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 12.5, d.pcCpu);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 50.3, d.pcRam);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 16486, d.pcRamUsedMb);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 32768, d.pcRamTotalMb);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 43.0, d.pcVram);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 4403, d.pcVramUsedMb);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 10240, d.pcVramTotalMb);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 52.0, d.pcTempC);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 37.5, d.pcGpu);
+    TEST_ASSERT_EQUAL_INT32(4, d.pcAge);
 
     TEST_ASSERT_TRUE(d.hasPi);
     TEST_ASSERT_FLOAT_WITHIN(0.01, 51.6, d.tempC);
@@ -72,12 +76,35 @@ void test_parse_full() {
 
 void test_parse_nulls() {
     bool ok;
-    DeskData d = parsed("{\"usage\":null,\"status\":null,\"gold\":null,\"pi\":null}", ok);
+    DeskData d = parsed("{\"usage\":null,\"status\":null,\"pc\":null,\"pi\":null}", ok);
     TEST_ASSERT_TRUE(ok);
     TEST_ASSERT_FALSE(d.hasUsage);
     TEST_ASSERT_FALSE(d.hasStatus);
-    TEST_ASSERT_FALSE(d.hasGold);
+    TEST_ASSERT_FALSE(d.hasPc);
     TEST_ASSERT_FALSE(d.hasPi);
+}
+
+void test_parse_pc_absent_is_no_pc() {
+    // An older Pi without a pc key at all: the panel shows PC offline, nothing else changes.
+    bool ok;
+    DeskData d = parsed("{\"usage\": null}", ok);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_FALSE(d.hasPc);
+}
+
+// Null GPU fields (no nvidia-smi) and null RAM/VRAM become NAN, not zero.
+void test_parse_pc_null_gpu_fields() {
+    bool ok;
+    DeskData d = parsed(
+        "{\"pc\": {\"cpu\": 9.0, \"ram\": 40.0, \"ram_used_mb\": 8000, \"ram_total_mb\": 16000,"
+        " \"vram\": null, \"vram_used_mb\": 0, \"vram_total_mb\": 0, \"temp_c\": null, \"gpu\": null, \"age_s\": 1}}", ok);
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_TRUE(d.hasPc);
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 9.0, d.pcCpu);
+    TEST_ASSERT_TRUE(isnan(d.pcVram));
+    TEST_ASSERT_TRUE(isnan(d.pcTempC));
+    TEST_ASSERT_TRUE(isnan(d.pcGpu));
+    TEST_ASSERT_EQUAL_INT32(1, d.pcAge);
 }
 
 void test_parse_null_pct_and_temp() {
@@ -163,6 +190,8 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_full);
     RUN_TEST(test_parse_nulls);
+    RUN_TEST(test_parse_pc_absent_is_no_pc);
+    RUN_TEST(test_parse_pc_null_gpu_fields);
     RUN_TEST(test_parse_null_pct_and_temp);
     RUN_TEST(test_parse_stage_mood);
     RUN_TEST(test_parse_bad_json);

@@ -26,47 +26,31 @@ void test_alarm_when_unreachable() {
     TEST_ASSERT_TRUE(alarmOf(d, true));    // status not ok
 }
 
-void test_pager_tap_wraps() {
+void test_pager_no_auto_advance() {
     Pager p;
-    p.onTap(1000);  TEST_ASSERT_EQUAL_INT(1, p.page);
-    p.onTap(2000);  TEST_ASSERT_EQUAL_INT(2, p.page);
-    p.onTap(3000);  TEST_ASSERT_EQUAL_INT(0, p.page);
-}
-
-void test_pager_auto_advance_30s() {
-    Pager p;
-    p.tick(29999, false);  TEST_ASSERT_EQUAL_INT(0, p.page);
-    p.tick(30000, false);  TEST_ASSERT_EQUAL_INT(1, p.page);
-}
-
-void test_pager_alarm_jumps_to_status() {
-    Pager p;
-    p.onTap(0);  p.onTap(0);                  // now on page 2
+    p.setPage(2, 0);
+    p.tick(60000, false);                  // 60 s idle: the page stays
     TEST_ASSERT_EQUAL_INT(2, p.page);
+    p.tick(600000, false);
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+}
+
+// Alarm rising edge jumps to the Status page once. If the user then switches to the PC page
+// while the alarm stays on, the pager stays there.
+void test_pager_alarm_jumps_once() {
+    Pager p;
+    p.setPage(2, 0);
     p.tick(100, false);
-    p.tick(200, true);                        // rising edge
+    p.tick(200, true);                     // rising edge
     TEST_ASSERT_EQUAL_INT(1, p.page);
-    p.onTap(300);                             // tap while alarm still on
+    p.setPage(2, 300);                     // user switches away while the alarm is still on
+    p.tick(30300, true);
     TEST_ASSERT_EQUAL_INT(2, p.page);
-    p.tick(300 + 30000, true);                // 30 s idle, alarm still on
+    p.tick(60300, true);
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+    p.tick(70000, false);                  // alarm clears
+    p.tick(71000, true);                   // a new rising edge jumps again
     TEST_ASSERT_EQUAL_INT(1, p.page);
-}
-
-void test_pager_millis_wrap() {
-    // lastChangeMs sits just before the uint32 wrap. 0xFFFFF000 -> 0x00007000 is
-    // 0x1000 + 0x7000 = 0x8000 = 32768 ms, which is >= 30000, so the page advances.
-    Pager p;
-    p.lastChangeMs = 0xFFFFF000u;
-    p.tick(0x00007000u, false);
-    TEST_ASSERT_EQUAL_INT(1, p.page);
-}
-
-void test_pager_millis_wrap_not_yet() {
-    // 0xFFFFF000 -> 0x00006000 is 0x1000 + 0x6000 = 0x7000 = 28672 ms, under 30000: no advance.
-    Pager p;
-    p.lastChangeMs = 0xFFFFF000u;
-    p.tick(0x00006000u, false);
-    TEST_ASSERT_EQUAL_INT(0, p.page);
 }
 
 void test_pct_level_thresholds() {
@@ -77,7 +61,6 @@ void test_pct_level_thresholds() {
     TEST_ASSERT_EQUAL_INT(2, pctLevel(90));    // red
     TEST_ASSERT_EQUAL_INT(2, pctLevel(100));
 }
-
 
 static DeskData shownBase() {
     DeskData d;
@@ -91,16 +74,18 @@ static DeskData shownBase() {
     strcpy(d.items[0].name, "production"); d.items[0].ok = true;
     strcpy(d.items[1].name, "line");       d.items[1].ok = true;
     strcpy(d.statusHm, "17:02"); d.statusAge = 40;
-    d.hasGold = true; d.buy = 58300; d.sell = 58500; d.change = -50;
-    d.spot = 3624.4f; d.rate = 34.09f; strcpy(d.goldHm, "16:51"); d.goldAge = 50;
     d.hasPi = true; d.tempC = 50.2f; d.cpu = 28.1f; d.ram = 46.0f; d.uptimeS = 68400;
+    d.hasPc = true; d.pcAge = 3;
+    d.pcCpu = 12.4f; d.pcRam = 50.6f; d.pcRamUsedMb = 16486; d.pcRamTotalMb = 32768;
+    d.pcVram = 43.0f; d.pcVramUsedMb = 4403; d.pcVramTotalMb = 10240;
+    d.pcTempC = 52.0f; d.pcGpu = 37.0f;
     return d;
 }
 
 void test_same_ignores_ages() {
     DeskData a = shownBase();
     DeskData b = shownBase();
-    b.usageAge = 100; b.statusAge = 5; b.goldAge = 9;
+    b.usageAge = 100; b.statusAge = 5; b.pcAge = 9;
     TEST_ASSERT_TRUE(sameShown(a, b));
 }
 
@@ -110,11 +95,11 @@ void test_same_detects_changes() {
     TEST_ASSERT_FALSE(sameShown(a, b));
     b = shownBase(); b.items[1].ok = false;
     TEST_ASSERT_FALSE(sameShown(a, b));
-    b = shownBase(); b.buy = 58301;
+    b = shownBase(); b.hasPc = false;
     TEST_ASSERT_FALSE(sameShown(a, b));
-    b = shownBase(); strcpy(b.goldHm, "16:52");
+    b = shownBase(); b.pcGpu = 80.0f;              // a GPU change redraws the PC page
     TEST_ASSERT_FALSE(sameShown(a, b));
-    b = shownBase(); b.hasGold = false;
+    b = shownBase(); b.pcRamUsedMb = 20000;
     TEST_ASSERT_FALSE(sameShown(a, b));
     b = shownBase(); b.petStage = 2;               // a new growth stage redraws the cat
     TEST_ASSERT_FALSE(sameShown(a, b));
@@ -145,24 +130,54 @@ void test_pager_set_page() {
     TEST_ASSERT_EQUAL_UINT32(500, p.lastChangeMs);
 }
 
-// loop() reads millis() once, then a web request sets the page with a later
-// millis(). tick() with the earlier time must not count that as 30 s idle.
-void test_pager_change_stamped_after_tick_time() {
-    Pager p;
-    p.setPage(0, 10005);
-    p.tick(10000, false);
-    TEST_ASSERT_EQUAL_INT(0, p.page);
-    p.tick(40004, false);                     // 29 999 ms after the change
-    TEST_ASSERT_EQUAL_INT(0, p.page);
-    p.tick(40005, false);                     // 30 000 ms after the change
-    TEST_ASSERT_EQUAL_INT(1, p.page);
-}
-
 void test_clamp_brightness() {
     TEST_ASSERT_EQUAL_INT(5, clampBrightness(-5));
     TEST_ASSERT_EQUAL_INT(5, clampBrightness(0));
     TEST_ASSERT_EQUAL_INT(50, clampBrightness(50));
     TEST_ASSERT_EQUAL_INT(100, clampBrightness(150));
+}
+
+// Tab bar: 24 px high, three tabs split at x 107 and 214 (x * 3 / 320).
+void test_tab_from_point() {
+    TEST_ASSERT_EQUAL_INT(0, tabFromPoint(0, 0));
+    TEST_ASSERT_EQUAL_INT(0, tabFromPoint(106, 10));
+    TEST_ASSERT_EQUAL_INT(1, tabFromPoint(107, 10));
+    TEST_ASSERT_EQUAL_INT(1, tabFromPoint(213, 10));
+    TEST_ASSERT_EQUAL_INT(2, tabFromPoint(214, 10));
+    TEST_ASSERT_EQUAL_INT(2, tabFromPoint(319, 23));
+    TEST_ASSERT_EQUAL_INT(-1, tabFromPoint(100, 24));   // just below the bar
+    TEST_ASSERT_EQUAL_INT(-1, tabFromPoint(100, 120));
+    TEST_ASSERT_EQUAL_INT(-1, tabFromPoint(-1, 10));    // off the screen
+    TEST_ASSERT_EQUAL_INT(-1, tabFromPoint(320, 10));
+    TEST_ASSERT_EQUAL_INT(-1, tabFromPoint(100, -1));
+}
+
+// Raw XPT2046 corners map to the screen corners with the default calibration.
+void test_raw_to_screen_corners() {
+    int x, y;
+    rawToScreen(200, 240, x, y);   TEST_ASSERT_EQUAL_INT(0, x);   TEST_ASSERT_EQUAL_INT(0, y);
+    rawToScreen(3700, 3800, x, y); TEST_ASSERT_EQUAL_INT(319, x); TEST_ASSERT_EQUAL_INT(239, y);
+    rawToScreen(0, 0, x, y);       TEST_ASSERT_EQUAL_INT(0, x);   TEST_ASSERT_EQUAL_INT(0, y);
+    rawToScreen(4095, 4095, x, y); TEST_ASSERT_EQUAL_INT(319, x); TEST_ASSERT_EQUAL_INT(239, y);
+}
+
+void test_pc_online_window() {
+    DeskData d = shownBase();
+    d.pcAge = 30;
+    TEST_ASSERT_TRUE(pcOnline(d, 0));      // 30 s old: still online
+    TEST_ASSERT_FALSE(pcOnline(d, 1));     // 31 s counting time since the poll
+    d.pcAge = 0;
+    TEST_ASSERT_TRUE(pcOnline(d, 30));
+    d.hasPc = false;
+    TEST_ASSERT_FALSE(pcOnline(d, 0));     // no PC section at all
+}
+
+// The PC being off (no push for minutes) is not an alarm: no red LED, no jump to Status.
+void test_pc_offline_is_not_alarm() {
+    DeskData d = shownBase();
+    d.hasPc = true; d.pcAge = 3600;
+    TEST_ASSERT_FALSE(pcOnline(d, 0));
+    TEST_ASSERT_FALSE(alarmOf(d, true));
 }
 
 int main(int, char**) {
@@ -173,13 +188,13 @@ int main(int, char**) {
     RUN_TEST(test_same_uses_displayed_values_for_pi);
     RUN_TEST(test_stale_after_900);
     RUN_TEST(test_alarm_when_unreachable);
-    RUN_TEST(test_pager_tap_wraps);
-    RUN_TEST(test_pager_auto_advance_30s);
-    RUN_TEST(test_pager_alarm_jumps_to_status);
-    RUN_TEST(test_pager_millis_wrap);
-    RUN_TEST(test_pager_millis_wrap_not_yet);
+    RUN_TEST(test_pager_no_auto_advance);
+    RUN_TEST(test_pager_alarm_jumps_once);
     RUN_TEST(test_pager_set_page);
-    RUN_TEST(test_pager_change_stamped_after_tick_time);
     RUN_TEST(test_clamp_brightness);
+    RUN_TEST(test_tab_from_point);
+    RUN_TEST(test_raw_to_screen_corners);
+    RUN_TEST(test_pc_online_window);
+    RUN_TEST(test_pc_offline_is_not_alarm);
     return UNITY_END();
 }

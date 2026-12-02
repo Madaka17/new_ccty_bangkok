@@ -16,6 +16,11 @@ static void copyStr(char* dst, size_t n, const char* src) {
     dst[i] = '\0';
 }
 
+// A JSON number, or NAN when the key is missing or null (the panel shows "--" for NAN).
+static float numOrNan(JsonVariantConst v) {
+    return v.isNull() ? NAN : (float)(v | 0.0f);
+}
+
 static void parseWin(JsonObjectConst o, Win& w) {
     w.pct = o["pct"] | -1;
     copyStr(w.reset, sizeof w.reset, o["reset"] | "");
@@ -26,7 +31,7 @@ bool parseDesk(const char* json, size_t len, DeskData& out) {
     JsonDocument doc;
     if (deserializeJson(doc, json, len)) return false;
 
-    out.hasUsage = out.hasStatus = out.hasGold = out.hasPi = false;
+    out.hasUsage = out.hasStatus = out.hasPc = out.hasPi = false;
     JsonObjectConst root = doc.as<JsonObjectConst>();
 
     JsonObjectConst u = root["usage"].as<JsonObjectConst>();
@@ -60,16 +65,19 @@ bool parseDesk(const char* json, size_t len, DeskData& out) {
         out.statusAge = s["age_s"] | 0;
     }
 
-    JsonObjectConst g = root["gold"].as<JsonObjectConst>();
-    if (!g.isNull()) {
-        out.hasGold = true;
-        out.buy = (long)(g["buy"] | 0L);
-        out.sell = (long)(g["sell"] | 0L);
-        out.change = (long)(g["change"] | 0L);
-        out.spot = g["spot"] | 0.0f;
-        out.rate = g["rate"] | 0.0f;
-        copyStr(out.goldHm, sizeof out.goldHm, g["hm"] | "");
-        out.goldAge = g["age_s"] | 0;
+    JsonObjectConst c = root["pc"].as<JsonObjectConst>();
+    if (!c.isNull()) {
+        out.hasPc = true;
+        out.pcAge = c["age_s"] | 0;
+        out.pcCpu = numOrNan(c["cpu"]);
+        out.pcRam = numOrNan(c["ram"]);
+        out.pcRamUsedMb = numOrNan(c["ram_used_mb"]);
+        out.pcRamTotalMb = numOrNan(c["ram_total_mb"]);
+        out.pcVram = numOrNan(c["vram"]);
+        out.pcVramUsedMb = numOrNan(c["vram_used_mb"]);
+        out.pcVramTotalMb = numOrNan(c["vram_total_mb"]);
+        out.pcTempC = numOrNan(c["temp_c"]);
+        out.pcGpu = numOrNan(c["gpu"]);
     }
 
     JsonObjectConst p = root["pi"].as<JsonObjectConst>();

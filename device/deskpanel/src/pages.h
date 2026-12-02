@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "model.h"
 
-// Full-screen draw of one page (0 Claude usage, 1 BKK SmartStreet status, 2 gold).
+// Full-screen draw of one page (0 Claude usage, 1 BKK SmartStreet status, 2 PC stats), with the tab bar.
 // sincePollS: seconds since the last successful poll (drives the STALE state).
 // ip: shown small at the bottom of the status page (page 1), e.g. "http://192.168.1.50/".
 void drawPage(TFT_eSPI& tft, int page, const DeskData& d, uint32_t sincePollS, bool piReachable,

@@ -1,22 +1,35 @@
 # DeskPanel firmware (ESP32-2432S028R, "Cheap Yellow Display")
 
 A 320x240 desk panel that polls the Pi's `GET http://192.168.1.109:9101/desk` every 10 s and
-shows three pages. Tap the screen to change page; the panel also jumps to the status page
-when something goes wrong.
+shows three pages behind a tab bar at the top: **Claude**, **Status**, **PC**. Tap a tab to switch.
+There is no automatic page rotation. The panel jumps to the Status page once when an alarm starts
+(rising edge, red LED); after that the user may switch away and it stays where they put it.
+
+## Touch calibration
+
+Raw XPT2046 readings are uncalibrated. The mapping from raw reading to screen pixel is one pure
+function, `rawToScreen` in `src/logic.cpp`, with named constants `TOUCH_X_MIN/MAX`,
+`TOUCH_Y_MIN/MAX`, `TOUCH_SWAP_XY`, `TOUCH_INVERT_X/Y`. The starting values are the common
+ESP32-2432S028R values for rotation 1 (raw x 200..3700, raw y 240..3800, no swap, no invert).
+To check them on a board, tap the screen and open `http://<panel-ip>/status`: the `Last touch`
+line shows the raw point, the mapped screen point and the tab. Adjust the constants if a tap lands
+on the wrong tab. Taps outside the 24 px tab bar do nothing.
 
 ## What it shows
 
-- **Page 1, CLAUDE USAGE**: 5h and 7d usage bars (green under 70, yellow under 90, red from 90),
+- **Claude** (page 0), CLAUDE USAGE: 5h and 7d usage bars (green under 70, yellow under 90, red from 90),
   reset times (7d with the Thai day name), the pet line `Byte: ...`, and the update time.
   When `/desk` sends `usage.stage` and `usage.mood`, a 100x100 animated cartoon cat is drawn in the
   lower right (`src/cat.cpp`, procedural, no bitmaps). It redraws every 100 ms through one sprite,
   only on this page. Stage 0 is a box with the kitten peeking out, 1 baby, 2 teen, 3 adult with a
   collar and bell. Older Pi output without those keys shows the text line only.
-- **Page 2, BKK SMARTSTREET**: `ALL OK n/16` in green, or `DOWN n/16` in red, the status items in
-  two columns with a green or red dot, and `Pi <temp> CPU <cpu> RAM <ram> up <uptime>`
+- **Status** (page 1), BKK SMARTSTREET: `ALL OK n/16` in green, or `DOWN n/16` in red, the status
+  items in two columns with a green or red dot, and `Pi <temp> CPU <cpu> RAM <ram> up <uptime>`
   (`Pi offline` in red when the Pi cannot be reached).
-- **Page 3, gold**: buy and sell prices, today's change with an up or down triangle, spot price
-  and baht per USD, and the update time.
+- **PC** (page 2): CPU, RAM and GPU utilisation bars, RAM and VRAM as `used/total GB`, and the GPU
+  temperature. Data comes from the `pc` object in `/desk`, pushed by the PC every 5 s. If the PC
+  data is older than 30 s (the PC is off or asleep) the page shows `PC offline` in grey. That is
+  not an alarm: the LED and the page jump ignore it. A null GPU value shows `--`.
 
 A section whose data is missing shows `--`. A section older than 15 minutes is greyed out and
 marked `STALE` in the bottom-left corner. The update time is in the bottom-right corner.
@@ -69,11 +82,11 @@ Open `http://<panel-ip>/` from a phone or PC. The panel's IP is shown on the boo
 (`DeskPanel`, firmware version and the address in large type); it is also shown small in grey at the
 bottom of the BKK SMARTSTREET page.
 
-The page shows the three sections (usage, status list, gold), which page the panel is showing,
+The page shows the three sections (usage, status list, PC), which page the panel is showing,
 whether the Pi is reachable, the alarm state, firmware, IP, uptime and free heap. It polls
 `/api/state` every 5 s. Controls:
 
-- Page 1, 2, 3, previous and next. The panel redraws at once.
+- Claude, Status, PC, previous and next. The panel redraws at once.
 - Brightness slider (5 to 100 %). Saved in NVS and restored at boot; default 80 %.
 - Reboot, after a confirmation. The panel restarts about 500 ms later.
 
