@@ -20,7 +20,7 @@
 
 namespace {
 
-const char* FW_VERSION = "1.1.0";
+const char* FW_VERSION = "1.1.1";
 const char* DESK_URL = "http://192.168.1.109:9101/desk";
 const uint32_t POLL_MS = 10000;
 const uint32_t HTTP_TIMEOUT_MS = 3000;

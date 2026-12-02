@@ -26,30 +26,46 @@ void test_alarm_when_unreachable() {
     TEST_ASSERT_TRUE(alarmOf(d, true));    // status not ok
 }
 
-void test_pager_no_auto_advance() {
+void test_pager_auto_advance() {
     Pager p;
     p.setPage(2, 0);
-    p.tick(60000, false);                  // 60 s idle: the page stays
+    p.tick(29999, false);                  // 29.999 s idle: the page stays
     TEST_ASSERT_EQUAL_INT(2, p.page);
-    p.tick(600000, false);
-    TEST_ASSERT_EQUAL_INT(2, p.page);
+    p.tick(30000, false);                  // 30 s idle: advance 2 -> 0
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+    p.tick(59999, false);                  // 29.999 s since the advance
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+    p.tick(60000, false);                  // 30 s since the advance: 0 -> 1
+    TEST_ASSERT_EQUAL_INT(1, p.page);
 }
 
-// Alarm rising edge jumps to the Status page once. If the user then switches to the PC page
-// while the alarm stays on, the pager stays there.
+// A tap (setPage) restarts the 30 s timer, so the advance comes 30 s after the tap, not earlier.
+void test_pager_tap_restarts_timer() {
+    Pager p;
+    p.setPage(0, 0);
+    p.tick(20000, false);
+    p.setPage(2, 25000);                   // tap at 25 s
+    p.tick(50000, false);                  // 25 s since the tap
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+    p.tick(55000, false);                  // 30 s since the tap: advance 2 -> 0
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+}
+
+// Alarm rising edge jumps to Status once and restarts the timer. While the alarm stays on the
+// rotation continues normally: there is no hold on Status.
 void test_pager_alarm_jumps_once() {
     Pager p;
     p.setPage(2, 0);
     p.tick(100, false);
     p.tick(200, true);                     // rising edge
     TEST_ASSERT_EQUAL_INT(1, p.page);
-    p.setPage(2, 300);                     // user switches away while the alarm is still on
-    p.tick(30300, true);
+    p.setPage(2, 300);                     // user taps the PC tab while the alarm is still on
+    p.tick(30000, true);                   // only 29.7 s since the tap
     TEST_ASSERT_EQUAL_INT(2, p.page);
-    p.tick(60300, true);
-    TEST_ASSERT_EQUAL_INT(2, p.page);
-    p.tick(70000, false);                  // alarm clears
-    p.tick(71000, true);                   // a new rising edge jumps again
+    p.tick(30300, true);                   // 30 s since the tap: advance, no hold on Status
+    TEST_ASSERT_EQUAL_INT(0, p.page);
+    p.tick(30500, false);                  // alarm clears
+    p.tick(31000, true);                   // a new rising edge jumps to Status again
     TEST_ASSERT_EQUAL_INT(1, p.page);
 }
 
@@ -188,7 +204,8 @@ int main(int, char**) {
     RUN_TEST(test_same_uses_displayed_values_for_pi);
     RUN_TEST(test_stale_after_900);
     RUN_TEST(test_alarm_when_unreachable);
-    RUN_TEST(test_pager_no_auto_advance);
+    RUN_TEST(test_pager_auto_advance);
+    RUN_TEST(test_pager_tap_restarts_timer);
     RUN_TEST(test_pager_alarm_jumps_once);
     RUN_TEST(test_pager_set_page);
     RUN_TEST(test_clamp_brightness);

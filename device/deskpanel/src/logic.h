@@ -24,5 +24,5 @@ int tabFromPoint(int x, int y);
 struct Pager {                                                 // pages 0 Claude, 1 Status, 2 PC
   int page = 0; uint32_t lastChangeMs = 0; bool lastAlarm = false;
   void setPage(int p, uint32_t nowMs);                         // 0..2 sets page; anything else ignored
-  void tick(uint32_t nowMs, bool alarm);                       // alarm rising edge → page 1, once; no idle advance
+  void tick(uint32_t nowMs, bool alarm);                       // alarm rising edge → page 1 once; 30 s idle → next page
 };

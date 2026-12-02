@@ -2,8 +2,9 @@
 
 A 320x240 desk panel that polls the Pi's `GET http://192.168.1.109:9101/desk` every 10 s and
 shows three pages behind a tab bar at the top: **Claude**, **Status**, **PC**. Tap a tab to switch.
-There is no automatic page rotation. The panel jumps to the Status page once when an alarm starts
-(rising edge, red LED); after that the user may switch away and it stays where they put it.
+Pages auto-advance every 30 s with no tap; tapping a tab switches to it and restarts the 30 s.
+When an alarm starts (rising edge, red LED) the panel jumps to the Status page once; the rotation
+then continues normally.
 
 ## Touch calibration
 

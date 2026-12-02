@@ -4,6 +4,7 @@
 #include <string.h>
 
 static const uint32_t STALE_S = 900;
+static const uint32_t AUTO_MS = 30000;
 
 // Touch calibration for the ESP32-2432S028R CYD, landscape (rotation 1). Raw XPT2046 values
 // are uncalibrated and differ between boards: start from these, then check on the device with
@@ -113,13 +114,20 @@ void Pager::setPage(int p, uint32_t nowMs) {
     lastChangeMs = nowMs;
 }
 
-// Only the alarm rising edge moves the page (to Status, once). No idle advance: the user's page
-// stays until they tap a tab.
+// Alarm rising edge jumps to Status once. Otherwise, after 30 s with no page change, advance to
+// the next page. A tap or web-remote change (setPage) restarts the 30 s.
 void Pager::tick(uint32_t nowMs, bool alarm) {
     bool rising = alarm && !lastAlarm;
     lastAlarm = alarm;
     if (rising) {
         page = 1;
         lastChangeMs = nowMs;
+        return;
     }
+    // Signed elapsed time: correct across the millis() wrap, and a change stamped a
+    // little after nowMs (a web request handled later in the same loop pass) reads
+    // as "just changed", not as 49 days idle.
+    if ((int32_t)(nowMs - lastChangeMs) < (int32_t)AUTO_MS) return;
+    page = (page + 1) % 3;
+    lastChangeMs = nowMs;
 }
