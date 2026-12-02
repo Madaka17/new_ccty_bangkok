@@ -111,7 +111,7 @@ void pageUsage(TFT_eSPI& tft, const DeskData& d, bool stale) {
 
 // ---- Page 1: BKK SmartStreet status ---------------------------------------
 
-void pageStatus(TFT_eSPI& tft, const DeskData& d, bool stale, bool piReachable) {
+void pageStatus(TFT_eSPI& tft, const DeskData& d, bool stale, bool piReachable, const char* ip) {
     if (!d.hasStatus) {
         drawNum(tft, 6, 18, "--", "", GREY);
         drawText(tft, 6, 50, "--", GREY);
@@ -152,6 +152,9 @@ void pageStatus(TFT_eSPI& tft, const DeskData& d, bool stale, bool piReachable) 
                  (int)lroundf(d.cpu), (int)lroundf(d.ram), up);
         drawText(tft, 6, 196, line, stale ? GREY : TFT_WHITE);
     }
+
+    // Small muted IP for the web remote: bottom row, between the STALE label and the update time.
+    if (ip && ip[0]) drawText(tft, 56, 222, ip, TFT_DARKGREY);
 
     drawFooter(tft, d.hasStatus ? d.statusHm : "", stale);
 }
@@ -203,7 +206,8 @@ void pageGold(TFT_eSPI& tft, const DeskData& d, bool stale) {
 
 }  // namespace
 
-void drawPage(TFT_eSPI& tft, int page, const DeskData& d, uint32_t sincePollS, bool piReachable) {
+void drawPage(TFT_eSPI& tft, int page, const DeskData& d, uint32_t sincePollS, bool piReachable,
+              const char* ip) {
     tft.fillScreen(TFT_BLACK);
     drawDots(tft, page);
     if (page == 0) {
@@ -211,10 +215,22 @@ void drawPage(TFT_eSPI& tft, int page, const DeskData& d, uint32_t sincePollS, b
         pageUsage(tft, d, d.hasUsage && isStale(d.usageAge, sincePollS));
     } else if (page == 1) {
         drawText(tft, 6, 4, "BKK SMARTSTREET", TFT_CYAN);
-        pageStatus(tft, d, d.hasStatus && isStale(d.statusAge, sincePollS), piReachable);
+        pageStatus(tft, d, d.hasStatus && isStale(d.statusAge, sincePollS), piReachable, ip);
     } else {
         pageGold(tft, d, d.hasGold && isStale(d.goldAge, sincePollS));
     }
+}
+
+void drawSplash(TFT_eSPI& tft, const char* fw, const char* url) {
+    char ver[32];
+    snprintf(ver, sizeof ver, "firmware %s", fw);
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextColor(TFT_CYAN, TFT_BLACK);
+    tft.drawCentreString("DeskPanel", 160, 60, 4);
+    tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+    tft.drawCentreString(ver, 160, 110, 2);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.drawCentreString(url, 160, 150, 4);
 }
 
 void drawNotice(TFT_eSPI& tft, const char* line1, const char* line2) {

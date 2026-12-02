@@ -3,19 +3,22 @@
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <HTTPUpdateServer.h>
+#include <Preferences.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <XPT2046_Touchscreen.h>
+#include <string.h>
 #include "logic.h"
 #include "model.h"
 #include "pages.h"
+#include "remote.h"
 
 namespace {
 
-const char* FW_VERSION = "1.0.0";
+const char* FW_VERSION = "1.1.0";
 const char* DESK_URL = "http://192.168.1.109:9101/desk";
 const uint32_t POLL_MS = 10000;
 const uint32_t HTTP_TIMEOUT_MS = 3000;
@@ -35,6 +38,11 @@ const int TOUCH_MOSI = 32;
 const int TOUCH_CS = 33;
 const int TOUCH_IRQ = 36;
 
+const int BL_CHANNEL = 0;          // LEDC channel for the backlight (TFT_BL = GPIO 21)
+const uint32_t BL_FREQ_HZ = 5000;
+const int BL_DEFAULT = 80;
+const uint32_t REBOOT_DELAY_MS = 500;
+
 TFT_eSPI tft;
 XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 WebServer server(80);
@@ -47,7 +55,11 @@ bool piReachable = false;
 int consecutiveFails = 0;
 uint32_t dataSeq = 0;          // bumps on every successful poll
 uint32_t lastOkMs = 0;         // millis() of the last successful poll
+String lastDeskBody;           // raw body of the last successful poll, served as "desk" in /api/state
 String lastPollResult = "none";
+int brightness = BL_DEFAULT;   // 5..100 percent, saved in NVS
+bool rebootPending = false;
+uint32_t rebootAtMs = 0;
 bool pollStarted = false;
 uint32_t lastPollMs = 0;
 
@@ -66,6 +78,27 @@ struct Shown {
     uint8_t stale;
 };
 Shown shown = {false, 0, false, 0, 0};
+char shownUrl[32] = "";        // URL drawn on the status page; part of the redraw key
+
+void applyBrightness(int percent) {
+    brightness = percent;
+    ledcWrite(BL_CHANNEL, percent * 255 / 100);
+}
+
+void saveBrightness(int percent) {
+    Preferences prefs;
+    prefs.begin("desk", false);
+    prefs.putInt("bri", percent);
+    prefs.end();
+}
+
+int loadBrightness() {
+    Preferences prefs;
+    prefs.begin("desk", true);
+    int v = prefs.getInt("bri", BL_DEFAULT);
+    prefs.end();
+    return clampBrightness(v);
+}
 
 uint8_t staleMask(const DeskData& d, uint32_t sincePollS) {
     uint8_t m = 0;
@@ -81,7 +114,7 @@ void setLed(bool alarm) {
     digitalWrite(PIN_LED_B, HIGH);
 }
 
-void handleRoot() {
+void handleStatus() {
     char buf[384];
     snprintf(buf, sizeof buf,
              "DeskPanel firmware %s\nIP: %s\nLast poll: %s\nPi reachable: %s\n"
@@ -127,6 +160,7 @@ void pollDesk(uint32_t now) {
                 // Bump the redraw key only when what is drawn changes; *Age fields are ignored.
                 if (!sameShown(live, incoming)) dataSeq++;
                 live = incoming;   // whole copy only after a clean parse
+                lastDeskBody = body;
                 ok = true;
                 lastPollResult = "ok";
             } else {
@@ -159,15 +193,67 @@ void handleTouch(uint32_t now) {
     touchWasDown = down;
 }
 
+// The URL changes only on a new Wi-Fi address (reconnect), so it is part of the redraw key.
+void currentUrl(char* buf, size_t n) {
+    snprintf(buf, n, "http://%s/", WiFi.localIP().toString().c_str());
+}
+
 void redrawIfChanged(uint32_t now) {
     uint32_t sincePollS = (uint32_t)(now - lastOkMs) / 1000;
     uint8_t stale = staleMask(live, sincePollS);
+    char url[sizeof shownUrl];
+    currentUrl(url, sizeof url);
     if (shown.valid && shown.page == pager.page && shown.pi == piReachable &&
-        shown.seq == dataSeq && shown.stale == stale) {
+        shown.seq == dataSeq && shown.stale == stale && strcmp(shownUrl, url) == 0) {
         return;
     }
-    drawPage(tft, pager.page, live, sincePollS, piReachable);
+    drawPage(tft, pager.page, live, sincePollS, piReachable, url);
     shown = {true, pager.page, piReachable, dataSeq, stale};
+    strcpy(shownUrl, url);
+}
+
+// /api/state body: the scalar fields, then the last good /desk body verbatim (already JSON).
+void buildStateJson(String& out, uint32_t now) {
+    char head[384];
+    snprintf(head, sizeof head,
+             "{\"page\":%d,\"brightness\":%d,\"pi_reachable\":%s,\"alarm\":%s,\"fw\":\"%s\","
+             "\"ip\":\"%s\",\"uptime_s\":%lu,\"free_heap\":%u,\"since_poll_s\":%lu,\"desk\":",
+             pager.page, brightness, piReachable ? "true" : "false",
+             alarmOf(live, piReachable) ? "true" : "false", FW_VERSION,
+             WiFi.localIP().toString().c_str(), (unsigned long)(now / 1000),
+             (unsigned)ESP.getFreeHeap(), (unsigned long)((uint32_t)(now - lastOkMs) / 1000));
+    out = head;
+    out += lastDeskBody.length() ? lastDeskBody : String("null");
+    out += "}";
+}
+
+void setupRemote() {
+    RemoteHooks rh;
+    rh.getStateJson = [](String& out) { buildStateJson(out, millis()); };
+    rh.setPage = [](int n) {
+        uint32_t now = millis();
+        pager.setPage(n, now);
+        redrawIfChanged(now);   // redraw at once, not on the next loop pass
+    };
+    rh.nextPage = []() {
+        uint32_t now = millis();
+        pager.setPage((pager.page + 1) % 3, now);
+        redrawIfChanged(now);
+    };
+    rh.prevPage = []() {
+        uint32_t now = millis();
+        pager.setPage((pager.page + 2) % 3, now);
+        redrawIfChanged(now);
+    };
+    rh.setBrightness = [](int v) {
+        applyBrightness(v);
+        saveBrightness(v);
+    };
+    rh.reboot = []() {
+        rebootAtMs = millis() + REBOOT_DELAY_MS;
+        rebootPending = true;
+    };
+    remoteBegin(server, rh);
 }
 
 }  // namespace
@@ -178,7 +264,10 @@ void setup() {
     pinMode(PIN_LED_B, OUTPUT);
     setLed(false);
 
-    tft.init();
+    tft.init();                             // TFT_eSPI switches the backlight on here
+    ledcSetup(BL_CHANNEL, BL_FREQ_HZ, 8);   // then LEDC takes over GPIO 21 for dimming
+    ledcAttachPin(TFT_BL, BL_CHANNEL);
+    applyBrightness(loadBrightness());
     tft.setRotation(1);
     tft.fillScreen(TFT_BLACK);
 
@@ -201,14 +290,22 @@ void setup() {
     }
 
     httpUpdater.setup(&server);            // POST /update: multipart OTA for scripts/flash.py
-    server.on("/", HTTP_GET, handleRoot);
+    server.on("/status", HTTP_GET, handleStatus);
+    setupRemote();                         // GET /, /api/state, POST /api/page|brightness|reboot
     server.begin();
+
+    // Show the address so the user can open the web remote; the first page follows the splash.
+    char url[sizeof shownUrl];
+    currentUrl(url, sizeof url);
+    drawSplash(tft, FW_VERSION, url);
+    delay(5000);
 }
 
 void loop() {
     uint32_t now = millis();
 
     server.handleClient();
+    if (rebootPending && (int32_t)(now - rebootAtMs) >= 0) ESP.restart();
     wifiWatchdog(now);
 
     if (!pollStarted || (uint32_t)(now - lastPollMs) >= POLL_MS) pollDesk(now);

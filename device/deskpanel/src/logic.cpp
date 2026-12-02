@@ -60,6 +60,18 @@ bool sameShown(const DeskData& a, const DeskData& b) {
     return true;
 }
 
+int clampBrightness(int v) {
+    if (v < 5) return 5;
+    if (v > 100) return 100;
+    return v;
+}
+
+void Pager::setPage(int p, uint32_t nowMs) {
+    if (p < 0 || p > 2) return;
+    page = p;
+    lastChangeMs = nowMs;
+}
+
 void Pager::onTap(uint32_t nowMs) {
     page = (page + 1) % 3;
     lastChangeMs = nowMs;

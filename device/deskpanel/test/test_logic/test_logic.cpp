@@ -128,6 +128,26 @@ void test_same_uses_displayed_values_for_pi() {
     TEST_ASSERT_TRUE(sameShown(a, b));
 }
 
+void test_pager_set_page() {
+    Pager p;
+    p.setPage(2, 500);
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+    TEST_ASSERT_EQUAL_UINT32(500, p.lastChangeMs);
+    p.setPage(3, 900);                        // out of range: ignored
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+    TEST_ASSERT_EQUAL_UINT32(500, p.lastChangeMs);
+    p.setPage(-1, 950);                       // out of range: ignored
+    TEST_ASSERT_EQUAL_INT(2, p.page);
+    TEST_ASSERT_EQUAL_UINT32(500, p.lastChangeMs);
+}
+
+void test_clamp_brightness() {
+    TEST_ASSERT_EQUAL_INT(5, clampBrightness(-5));
+    TEST_ASSERT_EQUAL_INT(5, clampBrightness(0));
+    TEST_ASSERT_EQUAL_INT(50, clampBrightness(50));
+    TEST_ASSERT_EQUAL_INT(100, clampBrightness(150));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_pct_level_thresholds);
@@ -141,5 +161,7 @@ int main(int, char**) {
     RUN_TEST(test_pager_alarm_jumps_to_status);
     RUN_TEST(test_pager_millis_wrap);
     RUN_TEST(test_pager_millis_wrap_not_yet);
+    RUN_TEST(test_pager_set_page);
+    RUN_TEST(test_clamp_brightness);
     return UNITY_END();
 }
