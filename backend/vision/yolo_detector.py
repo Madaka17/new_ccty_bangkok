@@ -101,8 +101,8 @@ class VehicleDetectorYOLO11x:
             'passed_since': 0,
         }
         self.night_mode = False
-        inv_gamma = 1.0 / 0.60
-        self._gamma_table = np.array([((i / 255.0) ** inv_gamma) * 255 for i in range(256)]).astype("uint8")
+        # Exponent below 1 lifts shadows (64 -> 111); the old 1/0.60 exponent darkened them (64 -> 25)
+        self._gamma_table = np.array([((i / 255.0) ** 0.60) * 255 for i in range(256)]).astype("uint8")
         self._clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
 
     def load_models(self):
