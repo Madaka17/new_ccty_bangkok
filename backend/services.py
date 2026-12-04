@@ -25,7 +25,7 @@ from backend.traffic.flood_route import FloodRouter, gather, sensor_spots
 from backend.traffic.guidance_service import GuidanceService
 from backend.traffic.road_service import road_risk
 from backend.traffic.traffic_service import traffic
-from backend.vision.camera_health import CameraHealth
+from backend.vision.camera_health import CameraHealth, pick_live_camera
 from backend.vision.count_workers import CountManager
 from backend.vision.doh_cameras import doh_cameras
 from backend.vision.flood_cam_service import FloodCamWatch
@@ -144,12 +144,24 @@ user_reports = UserReports()
 # Corridor dispersal guidance rebuilt every minute from the live Longdo lines + camera counts
 guidance = GuidanceService(traffic, incidents=incidents, bma=bma_scanner, cameras=lambda: cameras_data)
 
-# Start detector on initial Bangkok camera (Default: first BMA camera)
-if cameras_data:
-    init_cam = cameras_data[0]
-    stream_url = init_cam.get("hls_url") or init_cam.get("vdourl")
-    if stream_url:
-        detector.start_stream(stream_url, init_cam)
+def _start_live_camera():
+    """Start the live AI on the first camera that answers (cameras_bkk.json's first one is permanently broken).
+    Runs in a background thread from start(): camera_health.get() blocks while it probes the streams."""
+    if not cameras_data or detector is None:
+        return
+    try:
+        status = (camera_health.get() or {}).get("items", {})
+    except Exception as e:  # noqa: BLE001 - no probe result: fall back to the first camera with a stream
+        log.info(f"live camera: health check failed ({e}), using the first camera with a stream")
+        status = {}
+    cam = pick_live_camera(cameras_data, status)
+    if cam is None:
+        return
+    # someone may have opened a camera from the page while the probe ran: then leave it alone
+    if getattr(detector, "current_stream_url", None):
+        return
+    log.info(f"live camera starts on {cam.get('camid')} ({'online' if status.get(str(cam.get('camid'))) == 'online' else 'no answer yet'})")
+    detector.start_stream(cam.get("hls_url") or cam.get("vdourl"), cam)
 
 # When this process started: the health check's uptime
 SERVER_START = time.time()
@@ -255,6 +267,7 @@ def start():
     # Started here, not at import, so importing this module has no side effects
     survey.start()
     camera_health.start()
+    threading.Thread(target=_start_live_camera, daemon=True, name="live-camera-start").start()
     if worker_url():
         threading.Thread(target=_retry_yolo_loop, daemon=True, name="yolo-retry").start()
     traffic.start()

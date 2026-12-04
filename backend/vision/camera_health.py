@@ -49,3 +49,13 @@ class CameraHealth:
                     self._status = dict(zip((camid for camid, _ in cams), pool.map(self._probe, (url for _, url in cams))))
                 self._checked = time.time()
             return {"checked_at": int(self._checked), "items": dict(self._status)}
+
+
+def pick_live_camera(cameras, status):
+    """The camera the live AI starts on: the first with a stream that answers (status is the "items" map from get(),
+    camid -> "online"/"offline"); if none answers, the first with a stream at all. None when no camera has a stream."""
+    with_stream = [c for c in cameras if c.get("hls_url") or c.get("vdourl")]
+    for c in with_stream:
+        if status.get(str(c["camid"])) == "online":
+            return c
+    return with_stream[0] if with_stream else None
