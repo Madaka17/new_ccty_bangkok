@@ -71,6 +71,8 @@ INTERVAL = int(os.getenv("FLOOD_CAM_INTERVAL", "300"))           # seconds betwe
 WET_INTERVAL = int(os.getenv("FLOOD_CAM_WET_INTERVAL", "300"))   # ... of a camera that had water, to see it drain
 WORKERS = int(os.getenv("FLOOD_CAM_WORKERS", "4"))               # grids asked at once, so a full round fits in INTERVAL
 MAX_PER_HOUR = int(os.getenv("FLOOD_CAM_MAX_PER_HOUR", "1500"))  # a full round is ~70 screen calls + confirms, 12 an hour
+# seconds between batches: the hourly budget spread over the hour (40/h -> 90 s), not spent in one burst
+PACE_S = 3600 / MAX_PER_HOUR if MAX_PER_HOUR > 0 else 0
 GRID = 3
 TILES = GRID * GRID
 TILE_W, TILE_H = 352, 288      # the BMA frame size
@@ -308,6 +310,7 @@ class FloodCamWatch:
         self._force = set()    # camids to check now whatever their turn (check_all)
         self._inflight = set() # camids a worker is checking now, so no other worker takes them too
         self._budget = HourlyBudget(MAX_PER_HOUR)   # vision calls in the last hour
+        self._next_take = 0.0  # earliest time the next batch may go out (PACE_S apart)
         self._save_lock = threading.Lock()
         self._lock = threading.Lock()
         self.last_error = None
@@ -419,11 +422,16 @@ class FloodCamWatch:
         """The next grid of due cameras, marked in flight for this worker. A camera waiting for its second look
         (a candidate) is taken alone, so it goes straight to the single-frame confirm."""
         with self._lock:
-            self._expire_candidates(time.time())
+            now = time.time()
+            self._expire_candidates(now)
+            if now < self._next_take:
+                return []
             due = self._due()
             cands = [c for c in due if (self._state.get(c) or {}).get("candidate")]
             batch = cands[:1] or due[:TILES]
             self._inflight.update(batch)
+            if batch:
+                self._next_take = now + PACE_S
         return batch
 
     def _expire_candidates(self, now):
