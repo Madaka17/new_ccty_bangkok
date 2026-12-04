@@ -27,6 +27,7 @@ round (cameras working out of all, per website) and a DOWN or BACK line for ever
 """
 import json
 import os
+import random
 import socket
 import sys
 import threading
@@ -325,7 +326,8 @@ def dead_sources(previous, min_cameras=DEAD_MIN_CAMERAS):
 
 def check_round(port, previous=None):
     """previous: last round's cameras. A source that was down on every camera last round gets only
-    DEAD_SAMPLE cameras pulled first; the rest are pulled only if one of those works, else they stay down."""
+    DEAD_SAMPLE cameras pulled first, picked at random each round; the rest are pulled only if one of
+    those works, else they stay down."""
     t0 = time.time()
     base = f"http://127.0.0.1:{port}"
     sites = check_sites(port)
@@ -361,11 +363,12 @@ def check_round(port, previous=None):
     by_source = defaultdict(list)
     for job in jobs:
         by_source[job[1]["source"]].append(job)
-    later = {src: by_source[src][DEAD_SAMPLE:] for src in dead if src in by_source}
-    first = [j for src, js in by_source.items() for j in (js[:DEAD_SAMPLE] if src in later else js)]
+    samples = {src: random.sample(by_source[src], min(DEAD_SAMPLE, len(by_source[src]))) for src in dead if src in by_source}
+    later = {src: [j for j in by_source[src] if j not in samples[src]] for src in samples}
+    first = [j for src, js in by_source.items() for j in (samples[src] if src in samples else js)]
     with ThreadPoolExecutor(WORKERS) as pool:
         results.update(pool.map(one, interleave(first)))
-        back = [j for src, js in later.items() if any(results[c]["state"] == "ok" for c, *_ in by_source[src][:DEAD_SAMPLE])
+        back = [j for src, js in later.items() if any(results[c]["state"] == "ok" for c, *_ in samples[src])
                 for j in js]
         results.update(pool.map(one, interleave(back)))
     probed = len(first) + len(back)

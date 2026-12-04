@@ -1,6 +1,7 @@
 """launch/camera_status.py: a website down on every camera last round gets only a few cameras pulled."""
 import importlib.util
 import os
+import random
 import time
 
 _spec = importlib.util.spec_from_file_location(
@@ -40,11 +41,43 @@ def test_dead_website_gets_a_sample_only(monkeypatch):
     assert sum("not pulled" in r["reason"] for r in flood) == 30 - cs.DEAD_SAMPLE
 
 
+def _first_sample(monkeypatch):
+    """Make the random sample of a dead website its first DEAD_SAMPLE cameras (flood-0..2), so a test can say which ones."""
+    monkeypatch.setattr(cs.random, "sample", lambda pop, k: list(pop)[:k])
+
+
 def test_website_back_gets_every_camera_pulled(monkeypatch):
+    _first_sample(monkeypatch)
     working = {"https://flood/0.jpg", "https://flood/17.jpg", "https://doh/1.jpg"}
     data, pulled = _round(monkeypatch, working, _all_down())
     assert len(pulled) == 31
     assert data["cameras"]["flood-17"]["state"] == "ok" and data["cameras"]["flood-5"]["reason"] == "HTTP 500"
+
+
+def test_sample_all_broken_pulls_only_the_sample(monkeypatch):
+    _first_sample(monkeypatch)
+    working = {f"https://flood/{i}.jpg" for i in range(3, 30)} | {"https://doh/1.jpg"}
+    data, pulled = _round(monkeypatch, working, _all_down())
+    flood_pulled = [u for u in pulled if u.startswith("https://flood/")]
+    assert len(flood_pulled) == cs.DEAD_SAMPLE
+    assert data["cameras"]["flood-20"]["state"] == "down" and "not pulled" in data["cameras"]["flood-20"]["reason"]
+
+
+def test_dead_website_is_not_stuck_on_the_same_cameras(monkeypatch):
+    # flood-0..2 are broken for good; the rest work. The sample is random, so over a few rounds
+    # some sample must hit a working camera and the whole website gets pulled and marked ok.
+    random.seed(0)
+    working = {f"https://flood/{i}.jpg" for i in range(3, 30)} | {"https://doh/1.jpg"}
+    prev, recovered = _all_down(), None
+    for _ in range(20):
+        data, pulled = _round(monkeypatch, working, prev)
+        if len(pulled) == 31:
+            recovered = data
+            break
+        prev = data["cameras"]
+    assert recovered is not None, "website stayed all-down on the same first cameras every round"
+    flood_ok = [r for c, r in recovered["cameras"].items() if c.startswith("flood-") and r["state"] == "ok"]
+    assert len(flood_ok) == 27
 
 
 def test_first_round_pulls_everything(monkeypatch):
