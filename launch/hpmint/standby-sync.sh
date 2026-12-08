@@ -80,6 +80,8 @@ install -m 600 "$CODE_SRC/.env" "$DST/.env" || fail "copying .env failed"
 
 # 6. Data and instances: copied without --delete.
 mkdir -p "$DST/data_smartstreet" "$DST/instances/production"
+# Stale SQLite journal files from an earlier failover run would be replayed onto the new snapshot.
+rm -f "$DST"/instances/production/*-wal "$DST"/instances/production/*-shm
 rsync -a "$DATA_SRC/" "$DST/data_smartstreet/" >>"$LOG" 2>&1 || fail "data rsync failed (exit $?)"
 rsync -a "$CODE_SRC/instances/production/" "$DST/instances/production/" >>"$LOG" 2>&1 \
     || fail "instances rsync failed (exit $?)"

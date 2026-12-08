@@ -122,6 +122,15 @@ echo "stale snapshot" > "$DST/instances/production/old_snapshot.json"
 bash "$SYNC" --src "$SRC" --dst "$DST" >/dev/null 2>&1
 check "(f) instances/production not deleted" "$([ -f "$DST/instances/production/old_snapshot.json" ] && echo yes || echo no)"
 
+# (i) Stale SQLite -wal and -shm files (left by a failover run) must go, so the
+#     new snapshot .db is never replayed against an old journal.
+echo "stale wal" > "$DST/instances/production/vehicle_counts.db-wal"
+echo "stale shm" > "$DST/instances/production/vehicle_counts.db-shm"
+bash "$SYNC" --src "$SRC" --dst "$DST" >/dev/null 2>&1
+check "(i) stale -wal removed" "$([ ! -e "$DST/instances/production/vehicle_counts.db-wal" ] && echo yes || echo no)"
+check "(i) stale -shm removed" "$([ ! -e "$DST/instances/production/vehicle_counts.db-shm" ] && echo yes || echo no)"
+check "(i) snapshot db still copied" "$(cmp -s "$SRC/new_ccty_bangkok/instances/production/vehicle_counts.db" "$DST/instances/production/vehicle_counts.db" && echo yes || echo no)"
+
 # (g) A running standby unit refuses the sync, leaves the target alone and alerts.
 SRC="$tmp/src-g"; DST="$tmp/dst-g"
 make_source "$SRC"; make_target "$DST"
