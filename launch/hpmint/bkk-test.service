@@ -37,9 +37,10 @@ ExecStartPre=/usr/bin/mkdir -p /srv/bkk/test/instances/test/data
 ExecStart=/srv/bkk/venv/bin/python server.py
 Restart=always
 RestartSec=5
-# A leak slows the server at 1.5 GB and restarts it at 2 GB instead of freezing the laptop.
-MemoryHigh=1500M
-MemoryMax=2G
+# A leak slows the server at 2 GB and restarts it at 2500 MB instead of freezing the laptop.
+# failover-up stops bkk-test, so the standby never runs beside it. Docker uses about 1.8 GB of 7.2 GB.
+MemoryHigh=2G
+MemoryMax=2500M
 MemorySwapMax=0
 
 [Install]
