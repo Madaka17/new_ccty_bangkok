@@ -21,13 +21,17 @@ check() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export BKK_HOME="$tmp/bkk" BIN_DIR="$tmp/bin" SKIP_VENV=1 OWNER="$(id -un)"
-mkdir -p "$BIN_DIR"
+export UNIT_DIR="$tmp/units" SKIP_NODE=1 SKIP_SYSTEMD=1
+mkdir -p "$BIN_DIR" "$UNIT_DIR"
 
 bash "$INSTALL" >/dev/null 2>&1
 rc1=$?
 topic1="$(cat "$BKK_HOME/secrets/ntfy-topic" 2>/dev/null)"
 
 check "first run exits 0" "$([ "$rc1" = 0 ] && echo yes || echo no)"
+check "test unit copied to unit dir" "$([ -f "$UNIT_DIR/bkk-test.service" ] && echo yes || echo no)"
+check "install does not enable any unit" "$(grep -q 'systemctl enable' "$INSTALL" && echo no || echo yes)"
+check "node step can be skipped" "$(grep -q 'SKIP_NODE' "$INSTALL" && echo yes || echo no)"
 for d in test standby secrets logs; do
     check "folder $d exists" "$([ -d "$BKK_HOME/$d" ] && echo yes || echo no)"
 done

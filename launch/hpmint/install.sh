@@ -10,6 +10,9 @@
 #   OWNER       default $SUDO_USER
 #   SKIP_VENV   set to 1 to skip building the Python venv
 #   REQ_FILE    default /srv/nas/pi-backup/new_ccty_bangkok/requirements.txt
+#   UNIT_DIR    default /etc/systemd/system
+#   SKIP_NODE   set to 1 to skip the Node.js step
+#   SKIP_SYSTEMD set to 1 to skip daemon-reload
 set -eu
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +21,9 @@ BIN_DIR="${BIN_DIR:-/usr/local/bin}"
 OWNER="${OWNER:-${SUDO_USER:-user}}"
 SKIP_VENV="${SKIP_VENV:-0}"
 REQ_FILE="${REQ_FILE:-/srv/nas/pi-backup/new_ccty_bangkok/requirements.txt}"
+UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
+SKIP_NODE="${SKIP_NODE:-0}"
+SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"
 VENV="$BKK_HOME/venv"
 OWNER_SPEC="$OWNER"
 OWNER_GROUP="$(id -gn "$OWNER" 2>/dev/null || true)"
@@ -56,6 +62,29 @@ fi
 mkdir -p "$BIN_DIR"
 install -m 755 "$HERE/notify.sh" "$BIN_DIR/bkk-notify"
 log "helper installed at $BIN_DIR/bkk-notify"
+
+# 3b. Test server unit. Copied every run; never enabled, so it does not
+#     start at boot. Start it by hand: sudo systemctl start bkk-test
+mkdir -p "$UNIT_DIR"
+install -m 644 "$HERE/bkk-test.service" "$UNIT_DIR/bkk-test.service"
+if [ "$SKIP_SYSTEMD" = 1 ]; then
+    log "unit copied to $UNIT_DIR (systemd reload skipped)"
+else
+    systemctl daemon-reload
+    log "unit installed (not enabled): bkk-test"
+fi
+
+# 3c. Node.js LTS, only when node is missing. Used by build_web.sh.
+if [ "$SKIP_NODE" = 1 ]; then
+    log "node step skipped (SKIP_NODE=1)"
+elif command -v node >/dev/null 2>&1; then
+    log "node already present: $(node --version)"
+else
+    log "installing Node.js 22 from NodeSource"
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt-get install -y nodejs
+    log "node installed: $(node --version)"
+fi
 
 # 4. Python venv with CPU torch, then the repo requirements. Built only
 #    when missing. Slow: run with nohup and poll the log.
