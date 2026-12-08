@@ -1,0 +1,12 @@
+# Nightly cold copy of the Pi's site onto the standby folder. Started by standby-sync.timer at 05:30,
+# after pi-backup (04:00). Logs to /srv/bkk/logs/standby-sync.log and sends a push alert on failure.
+[Unit]
+Description=Nightly sync of the standby copy from the Pi mirror
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=user
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/standby-sync

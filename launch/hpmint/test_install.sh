@@ -30,7 +30,12 @@ topic1="$(cat "$BKK_HOME/secrets/ntfy-topic" 2>/dev/null)"
 
 check "first run exits 0" "$([ "$rc1" = 0 ] && echo yes || echo no)"
 check "test unit copied to unit dir" "$([ -f "$UNIT_DIR/bkk-test.service" ] && echo yes || echo no)"
-check "install does not enable any unit" "$(grep -q 'systemctl enable' "$INSTALL" && echo no || echo yes)"
+check "install enables only the standby sync timer" "$([ -z "$(grep 'systemctl enable' "$INSTALL" | grep -v 'standby-sync.timer')" ] && echo yes || echo no)"
+for u in bkk-standby.service bkk-standby-enviro.service standby-sync.service standby-sync.timer; do
+    check "standby unit $u copied to unit dir" "$([ -f "$UNIT_DIR/$u" ] && echo yes || echo no)"
+done
+check "standby sync command installed" "$([ -x "$BIN_DIR/standby-sync" ] && echo yes || echo no)"
+check "standby server units are never enabled" "$(grep -q 'systemctl enable.*bkk-standby' "$INSTALL" && echo no || echo yes)"
 check "node step can be skipped" "$(grep -q 'SKIP_NODE' "$INSTALL" && echo yes || echo no)"
 for d in test standby secrets logs; do
     check "folder $d exists" "$([ -d "$BKK_HOME/$d" ] && echo yes || echo no)"

@@ -1,0 +1,29 @@
+# BKK StreetSmart STANDBY server on HP Mint (:8000). A cold copy of the Pi's production site in
+# /srv/bkk/standby, refreshed nightly by standby-sync.timer. It runs only when a person fails over
+# (Task 5). Installed, not enabled and not started: never start it while the Pi serves the site.
+[Unit]
+Description=BKK StreetSmart standby server (:8000, failover only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=user
+WorkingDirectory=/srv/bkk/standby
+# .env is read by server.py (python-dotenv, never overriding), so the values below win over it.
+Environment=PORT=8000
+Environment=INSTANCE_DIR=/srv/bkk/standby/instances/production
+# Statistics and evidence pictures, copied from the NAS mirror by standby-sync.sh
+Environment=BMA_DATA_DIR=/srv/bkk/standby/data_smartstreet
+Environment=YOLO_ALLOWED=0
+Environment=OPENCV_FFMPEG_LOGLEVEL=-8
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/bkk/venv/bin/python server.py
+Restart=always
+RestartSec=5
+# A leak slows the server down at 2 GB and restarts it at 3 GB instead of freezing the laptop.
+MemoryHigh=2G
+MemoryMax=3G
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

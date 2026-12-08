@@ -74,6 +74,21 @@ else
     log "unit installed (not enabled): bkk-test"
 fi
 
+# 3d. Standby units and nightly sync. The standby servers are copied but
+#     never enabled or started: a failover starts them by hand (Task 5).
+#     Only the sync timer is enabled.
+install -m 755 "$HERE/standby-sync.sh" "$BIN_DIR/standby-sync"
+for u in bkk-standby.service bkk-standby-enviro.service standby-sync.service standby-sync.timer; do
+    install -m 644 "$HERE/$u" "$UNIT_DIR/$u"
+done
+if [ "$SKIP_SYSTEMD" = 1 ]; then
+    log "standby units copied (systemd reload and timer skipped)"
+else
+    systemctl daemon-reload
+    systemctl enable --now standby-sync.timer
+    log "standby units installed (not enabled): bkk-standby, bkk-standby-enviro; timer enabled: standby-sync"
+fi
+
 # 3c. Node.js LTS, only when node is missing. Used by build_web.sh.
 if [ "$SKIP_NODE" = 1 ]; then
     log "node step skipped (SKIP_NODE=1)"
@@ -100,6 +115,23 @@ else
         --index-url https://download.pytorch.org/whl/cpu
     as_owner "$VENV/bin/pip" install -r "$REQ_FILE"
     log "venv ready"
+fi
+
+# 4b. ENVIRO venv for the standby copy, from ENVIRO's own requirements.
+#     Built only when missing. Slow: run with nohup and poll the log.
+ENVIRO_REQ="${ENVIRO_REQ:-/srv/nas/pi-backup/new_ccty_bangkok/ENVIRO/requirements.txt}"
+ENVIRO_VENV="$BKK_HOME/standby/ENVIRO/.venv"
+if [ "$SKIP_VENV" = 1 ]; then
+    log "ENVIRO venv step skipped (SKIP_VENV=1)"
+elif [ -x "$ENVIRO_VENV/bin/python" ]; then
+    log "ENVIRO venv already present"
+else
+    log "building ENVIRO venv at $ENVIRO_VENV"
+    as_owner mkdir -p "$BKK_HOME/standby/ENVIRO"
+    as_owner python3.12 -m venv "$ENVIRO_VENV"
+    as_owner "$ENVIRO_VENV/bin/pip" install --upgrade pip
+    as_owner "$ENVIRO_VENV/bin/pip" install -r "$ENVIRO_REQ"
+    log "ENVIRO venv ready"
 fi
 
 log "done"
