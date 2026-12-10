@@ -237,3 +237,29 @@ def test_format_usage_nulls():
 )
 def test_token_ok(header, expected, ok):
     assert token_ok(header, expected) is ok
+
+
+def test_hosts_constant():
+    assert desk.HOSTS == (
+        ("hp", "http://192.168.1.127:9101/stats"),
+        ("rpi", "http://192.168.1.109:9101/stats"),
+    )
+
+
+def test_trim_host_keeps_numeric_cpu_ram_vram_rounded():
+    raw = {"cpu": 12.345, "ram": 40, "vram": 10.06, "ram_used_mb": 100, "gpu": 3, "uptime_s": 9}
+    assert desk.trim_host(raw) == {"cpu": 12.3, "ram": 40.0, "vram": 10.1}
+
+
+def test_trim_host_drops_missing_non_numeric_and_non_finite():
+    raw = {"cpu": "12", "ram": None, "vram": True, "gpu": 1}
+    assert desk.trim_host(raw) == {}
+    assert desk.trim_host({"cpu": float("nan"), "ram": float("inf")}) == {}
+
+
+def test_trim_host_no_vram_key_for_pi():
+    assert desk.trim_host({"cpu": 3.0, "ram": 50.0, "temp_c": 48.2}) == {"cpu": 3.0, "ram": 50.0}
+
+
+def test_trim_host_skips_huge_int():
+    assert desk.trim_host({"cpu": 10**400, "ram": 5}) == {"ram": 5.0}

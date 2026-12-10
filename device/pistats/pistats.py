@@ -5,9 +5,10 @@ Samples CPU, RAM, temperature and uptime once per second and serves the latest
 values as JSON at GET /stats. Stdlib only, so it runs on the Pi system Python.
 
 Desk panel (ESP32 screen): GET /desk returns one JSON with the Claude usage the PC
-posted (POST /usage), the PC stats it posted (POST /pc), the service status and the
-Pi stats. Both POSTs share the token in X-Desk-Token. A background thread refreshes
-the service status every 60 s.
+posted (POST /usage), the PC stats it posted (POST /pc), the service status, the
+Pi stats and "hosts" (cpu/ram/vram of the hp and rpi LAN machines). Both POSTs share
+the token in X-Desk-Token. Background threads refresh the service status every 60 s
+and the hosts every 10 s.
 
 The Pi 4 has no power sensor: "watts" is an estimate from CPU load
 (idle about 2.7 W, about 6.4 W at full load, plus about 1.0 W for the USB SSD).
@@ -31,12 +32,14 @@ from desk import (
     MAX_USAGE_BODY,
     SITES,
     UNITS,
+    HOSTS,
     build_status,
     format_usage,
     parse_docker_ps,
     parse_systemctl,
     site_ok,
     token_ok,
+    trim_host,
     validate_pc,
     validate_usage,
 )
@@ -207,6 +210,25 @@ def http_code(url: str, timeout: float = 8) -> int | None:
         return None
 
 
+def http_json(url: str, timeout: float = 3) -> object:
+    """GET a URL and parse its JSON body; raises OSError on a network error, ValueError on bad JSON."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with _OPENER.open(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def fetch_hosts(get_json: Callable[[str], object] = http_json) -> dict:
+    """Stats of the other LAN machines; a host that fails or answers non-JSON-object maps to None."""
+    out: dict = {}
+    for name, url in HOSTS:
+        try:
+            data = get_json(url)
+            out[name] = (trim_host(data) or None) if isinstance(data, dict) else None
+        except Exception:  # one bad host (HTTPException, odd JSON, ...) must not affect the other
+            out[name] = None
+    return out
+
+
 def check_status(
     run: Callable = subprocess.run,
     get_code: Callable[[str], int | None] = http_code,
@@ -255,6 +277,11 @@ class DeskState:
         self._usage: tuple[dict, float] | None = None
         self._status: tuple[dict, float] | None = None
         self._pc: tuple[dict, float] | None = None
+        self._hosts: tuple[dict, float] | None = None
+
+    def set_hosts(self, hosts: dict) -> None:
+        with self._lock:
+            self._hosts = (hosts, self._clock())
 
     def set_usage(self, posted: dict) -> None:
         with self._lock:
@@ -270,7 +297,7 @@ class DeskState:
 
     def snapshot(self, now: datetime, pi: dict | None) -> dict:
         with self._lock:
-            usage, status, pc = self._usage, self._status, self._pc
+            usage, status, pc, hosts = self._usage, self._status, self._pc, self._hosts
             t = self._clock()
 
         def age(received: float) -> int:
@@ -282,7 +309,14 @@ class DeskState:
             usage_out = format_usage(posted, posted["age_s"] + age(received), now)
         status_out = None if status is None else {**status[0], "age_s": age(status[1])}
         pc_out = None if pc is None else {**pc[0], "age_s": age(pc[1])}
-        return {"usage": usage_out, "status": status_out, "pc": pc_out, "pi": pi}
+        hosts_out = None
+        if hosts is not None:
+            host_stats, received = hosts
+            hosts_out = {
+                name: None if stats is None else {**stats, "age_s": age(received)}
+                for name, stats in host_stats.items()
+            }
+        return {"usage": usage_out, "status": status_out, "pc": pc_out, "pi": pi, "hosts": hosts_out}
 
 
 def make_handler(sampler: Sampler, desk: DeskState | None = None, token: str = ""):
@@ -372,6 +406,7 @@ def main() -> None:
     threading.Thread(target=sampler.run, daemon=True).start()
     desk_state = DeskState()
     threading.Thread(target=run_every, args=(60, check_status, desk_state.set_status), daemon=True).start()
+    threading.Thread(target=run_every, args=(10, fetch_hosts, desk_state.set_hosts), daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sampler, desk_state, token))
     print(f"[pistats] serving /stats and /desk on :{args.port}", flush=True)
     server.serve_forever()

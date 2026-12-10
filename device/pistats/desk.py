@@ -188,6 +188,30 @@ def format_usage(posted: dict, age_s: int, now: datetime) -> dict:
     }
 
 
+HOSTS = (
+    ("hp", "http://192.168.1.127:9101/stats"),
+    ("rpi", "http://192.168.1.109:9101/stats"),
+)
+HOST_KEYS = ("cpu", "ram", "vram")
+
+
+def trim_host(raw: dict) -> dict:
+    """Keep only the numeric cpu, ram and vram of another machine's stats, rounded to 1 decimal."""
+    out = {}
+    for key in HOST_KEYS:
+        value = raw.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        try:
+            number = float(value)
+        except OverflowError:  # a huge JSON int
+            continue
+        if not math.isfinite(number):
+            continue
+        out[key] = round(number, 1)
+    return out
+
+
 def token_ok(header: str | None, expected: str) -> bool:
     if not expected or header is None:
         return False

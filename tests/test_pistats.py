@@ -461,3 +461,82 @@ def test_http_code_does_not_follow_redirects():
 def test_http_code_network_error_is_none():
     # Port 1 on loopback refuses the connection: a network error, not an HTTP code.
     assert http_code("http://127.0.0.1:1/", timeout=2) is None
+
+
+# ---- other LAN machines: fetch_hosts and GET /desk "hosts" ----
+
+fetch_hosts = pistats.fetch_hosts
+
+
+def test_fetch_hosts_one_fails_other_kept():
+    def get_json(url):
+        if "192.168.1.127" in url:
+            raise OSError("unreachable")
+        return {"cpu": 5.0, "ram": 20.0, "temp_c": 40.0}
+
+    assert fetch_hosts(get_json=get_json) == {"hp": None, "rpi": {"cpu": 5.0, "ram": 20.0}}
+
+
+@pytest.mark.parametrize("exc", [ValueError("bad json"), OSError("timeout")])
+def test_fetch_hosts_error_maps_to_none(exc):
+    def get_json(url):
+        raise exc
+
+    assert fetch_hosts(get_json=get_json) == {"hp": None, "rpi": None}
+
+
+def test_fetch_hosts_non_dict_is_none():
+    assert fetch_hosts(get_json=lambda url: [1, 2]) == {"hp": None, "rpi": None}
+
+
+def test_fetch_hosts_asks_each_host_url():
+    seen = []
+
+    def get_json(url):
+        seen.append(url)
+        return {"cpu": 1.0}
+
+    fetch_hosts(get_json=get_json)
+    assert seen == [url for _, url in pistats.HOSTS]
+
+
+def test_http_json_refused_is_oserror():
+    with pytest.raises(OSError):
+        pistats.http_json("http://127.0.0.1:1/stats", timeout=2)
+
+
+def test_snapshot_hosts_none_before_set():
+    state = DeskState(clock=FakeClock(0.0))
+    assert state.snapshot(AT, None)["hosts"] is None
+
+
+def test_snapshot_hosts_with_age_after_set():
+    clock = FakeClock(0.0)
+    state = DeskState(clock=clock)
+    state.set_hosts({"hp": {"cpu": 5.0}, "rpi": None})
+    clock.t = 15.0
+    assert state.snapshot(AT, None)["hosts"] == {"hp": {"cpu": 5.0, "age_s": 15}, "rpi": None}
+
+
+def test_desk_hosts_key_over_http():
+    state = DeskState()
+    state.set_hosts({"hp": {"cpu": 5.0, "ram": 20.0, "vram": 1.0}, "rpi": None})
+    server = _serve_desk(FullSampler(None), state)
+    try:
+        data = json.loads(_raw(server, "GET", "/desk")[1])
+        assert data["hosts"]["hp"]["vram"] == 1.0
+        assert data["hosts"]["hp"]["age_s"] == 0
+        assert data["hosts"]["rpi"] is None
+    finally:
+        server.shutdown()
+
+
+def test_fetch_hosts_http_exception_and_empty_host_are_none():
+    import http.client
+
+    def get_json(url):
+        if "127" in url:
+            raise http.client.BadStatusLine("x")
+        return {"disk": 5}
+
+    assert pistats.fetch_hosts(get_json=get_json) == {"hp": None, "rpi": None}
