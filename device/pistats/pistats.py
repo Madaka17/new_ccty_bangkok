@@ -15,6 +15,7 @@ The Pi 4 has no power sensor: "watts" is an estimate from CPU load
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -41,9 +42,10 @@ from desk import (
 )
 
 USER_AGENT = "deskpanel/1.0"
-IDLE_W = 2.7
-LOAD_W = 3.7
-SSD_W = 1.0
+# Acer TravelMate P414-51G (i5-8265U, internal SATA SSD): estimate, no power sensor
+IDLE_W = 6.0
+LOAD_W = 19.0
+SSD_W = 0.0
 MAX_AGE_S = 5.0
 
 
@@ -86,6 +88,22 @@ def estimate_watts(cpu: float) -> float:
     return round(IDLE_W + LOAD_W * cpu / 100.0 + SSD_W, 1)
 
 
+def find_temp_path(base: str = "/sys/class/thermal") -> str:
+    """CPU package sensor (x86_pkg_temp) when present, else thermal_zone0 (the Pi)."""
+    import glob, os
+    for zone in sorted(glob.glob(os.path.join(base, "thermal_zone*"))):
+        try:
+            with open(os.path.join(zone, "type")) as f:
+                if f.read().strip() == "x86_pkg_temp":
+                    return os.path.join(zone, "temp")
+        except OSError:
+            pass
+    return os.path.join(base, "thermal_zone0", "temp")
+
+
+TEMP_PATH = find_temp_path()
+
+
 def is_fresh(sample_ts: float | None, now: float) -> bool:
     """True when a sample exists and is at most MAX_AGE_S old (monotonic seconds)."""
     return sample_ts is not None and now - sample_ts <= MAX_AGE_S
@@ -96,12 +114,27 @@ def _read(path: str) -> str:
         return f.read()
 
 
+DISK_PATH = "/mnt/ssd"  # the USB SSD that holds the device files
+GB = 1_000_000_000  # decimal gigabytes, as drive labels show them
+
+
+def disk_percent(used_bytes: int, total_bytes: int) -> float:
+    return round(100.0 * used_bytes / total_bytes, 1) if total_bytes else 0.0
+
+
+def disk_usage(path: str) -> tuple[int, int]:
+    """Return (used_bytes, total_bytes) of the filesystem at path."""
+    usage = shutil.disk_usage(path)
+    return usage.used, usage.total
+
+
 class Sampler:
     """Background thread that keeps the latest stats dict."""
 
-    def __init__(self, read=None, clock=time.monotonic) -> None:
+    def __init__(self, read=None, clock=time.monotonic, read_disk=None) -> None:
         self._read = read or _read
         self._clock = clock
+        self._read_disk = read_disk or disk_usage
         self._lock = threading.Lock()
         self._latest: dict = {}
         self._ts: float | None = None
@@ -113,10 +146,14 @@ class Sampler:
         self._prev = cur
         used_mb, total_mb = parse_meminfo(self._read("/proc/meminfo"))
         try:
-            temp_c = round(int(self._read("/sys/class/thermal/thermal_zone0/temp")) / 1000.0, 1)
+            temp_c = round(int(self._read(TEMP_PATH)) / 1000.0, 1)
         except (OSError, ValueError):
             temp_c = None  # no sensor reading: the screen shows "--", never a fake 0
         uptime_s = int(float(self._read("/proc/uptime").split()[0]))
+        try:
+            disk = self._read_disk(DISK_PATH)
+        except OSError:
+            disk = None  # no disk reading: null keys, never a fake 0
         stats = {
             "cpu": cpu,
             "ram": round(100.0 * used_mb / total_mb, 1) if total_mb else 0.0,
@@ -126,6 +163,9 @@ class Sampler:
             "watts": estimate_watts(cpu),
             "watts_est": True,
             "uptime_s": uptime_s,
+            "disk": None if disk is None else disk_percent(*disk),
+            "disk_used_gb": None if disk is None else round(disk[0] / GB, 1),
+            "disk_total_gb": None if disk is None else round(disk[1] / GB, 1),
         }
         with self._lock:
             self._latest = stats

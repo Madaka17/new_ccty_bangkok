@@ -19,7 +19,6 @@ UNITS = (
     ("bkk-monitor-web", "mon-web"),
     ("bkk-monitor-collector", "mon-collect"),
     ("bkk-camera-status", "camera"),
-    ("line-bot", "line-bot"),
     ("cloudflared", "tunnel"),
     ("view-port-agent", "viewport"),
     ("pistats", "pistats"),
