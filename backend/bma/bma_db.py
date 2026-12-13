@@ -126,6 +126,8 @@ class BmaDatabase:
 
         with self.lock:
             conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            # Online and frozen cameras replace the latest figures (a frozen one sends zeros); offline keeps the last
+            # real ones. Only online scans add to the accumulators and the history.
             conn.execute("""
                 INSERT INTO bma_latest (
                     camid, camera_code, title, road, district, latitude, longitude,
@@ -142,15 +144,15 @@ class BmaDatabase:
                     district = excluded.district,
                     latitude = excluded.latitude,
                     longitude = excluded.longitude,
-                    cars = CASE WHEN excluded.status = 'online' THEN excluded.cars ELSE bma_latest.cars END,
-                    motorcycles = CASE WHEN excluded.status = 'online' THEN excluded.motorcycles ELSE bma_latest.motorcycles END,
-                    trucks = CASE WHEN excluded.status = 'online' THEN excluded.trucks ELSE bma_latest.trucks END,
-                    total = CASE WHEN excluded.status = 'online' THEN excluded.total ELSE bma_latest.total END,
-                    level = CASE WHEN excluded.status = 'online' THEN excluded.level ELSE bma_latest.level END,
+                    cars = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.cars ELSE bma_latest.cars END,
+                    motorcycles = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.motorcycles ELSE bma_latest.motorcycles END,
+                    trucks = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.trucks ELSE bma_latest.trucks END,
+                    total = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.total ELSE bma_latest.total END,
+                    level = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.level ELSE bma_latest.level END,
                     status = excluded.status,
                     latency_ms = excluded.latency_ms,
                     ts = excluded.ts,
-                    detections = CASE WHEN excluded.status = 'online' THEN excluded.detections ELSE bma_latest.detections END,
+                    detections = CASE WHEN excluded.status IN ('online', 'frozen') THEN excluded.detections ELSE bma_latest.detections END,
                     acc_cars = bma_latest.acc_cars + CASE WHEN excluded.status = 'online' THEN excluded.cars ELSE 0 END,
                     acc_motorcycles = bma_latest.acc_motorcycles + CASE WHEN excluded.status = 'online' THEN excluded.motorcycles ELSE 0 END,
                     acc_trucks = bma_latest.acc_trucks + CASE WHEN excluded.status = 'online' THEN excluded.trucks ELSE 0 END,

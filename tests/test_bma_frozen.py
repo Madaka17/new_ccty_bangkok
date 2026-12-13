@@ -1,4 +1,5 @@
 """Frozen BMA cameras: a camera that sends the same picture FROZEN_AFTER scans in a row adds nothing to the counts."""
+import sqlite3
 import threading
 import time
 
@@ -6,6 +7,8 @@ import cv2
 import numpy as np
 
 from backend.bma import bma_service
+from backend.bma.bma_archive import CycleArchiver
+from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_service import BmaScanner, counted_cameras, frame_streak
 
 
@@ -112,3 +115,18 @@ def test_scan_marks_frozen_after_three_same_frames(tmp_path, monkeypatch):
     assert db.calls[-1]["status"] == "online"
     assert db.calls[-1]["cars"] == 2
     assert detector.calls == 4
+
+
+def test_frozen_write_clears_latest_counts_but_not_accumulates(tmp_path):
+    db_path = str(tmp_path / "counts.db")
+    db = BmaDatabase(db_path)
+    CycleArchiver(db, data_dir=str(tmp_path / "archive"), cycle_minutes=60)   # adds the acc_* columns, as in production
+    cam = {"camid": "c1", "camera_code": "X1", "title": "t", "road": "r", "district": "d",
+           "latitude": 13.7, "longitude": 100.5}
+    db.update_camera_count(cam, 4, 2, 1, 7, "heavy", "online", 120.0, [])
+    db.update_camera_count(cam, 0, 0, 0, 0, "free", "frozen", 0.0, [])
+
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("SELECT total, level, status, acc_total, acc_scans FROM bma_latest WHERE camid = 'c1'").fetchone()
+    conn.close()
+    assert row == (0, "free", "frozen", 7, 1)   # latest shows zero; the online scan stays in the accumulators

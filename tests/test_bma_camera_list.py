@@ -230,6 +230,29 @@ def test_refresh_waits_for_running_scan():
     assert len(runs) == 1                       # not due again for REFRESH_SECONDS
 
 
+def test_failed_refresh_retries_after_an_hour(monkeypatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(bma_service.time, "time", lambda: now[0])
+    s = _scanner([], _Db())
+    s.fetch_enabled = True
+    s.is_scanning = False
+    runs = []
+
+    def failing_refresh():
+        runs.append(1)
+        return False                            # the page was down, rate-limited or not the list
+
+    s.refresh_camera_list = failing_refresh
+    last = s._refresh_tick(None)
+    assert len(runs) == 1
+    now[0] += 30 * 60
+    last = s._refresh_tick(last)
+    assert len(runs) == 1                       # 30 minutes later: not due yet
+    now[0] += 31 * 60                           # 61 minutes after the failure
+    s._refresh_tick(last)
+    assert len(runs) == 2                       # due again, not a day later
+
+
 def test_corrupt_live_file_falls_back_to_config(tmp_path, monkeypatch):
     live = tmp_path / "cameras_bma.json"
     live.write_text("{not json", encoding="utf-8")

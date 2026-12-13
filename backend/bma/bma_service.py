@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from backend.bma import bma_site
-from backend.bma.bma_camera_list import REFRESH_SECONDS, merge_cameras, parse_locations
+from backend.bma.bma_camera_list import REFRESH_SECONDS, RETRY_SECONDS, merge_cameras, parse_locations
 from backend.bma.bma_archive import CycleArchiver
 from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_session import BmaSession
@@ -294,12 +294,14 @@ class BmaScanner:
 
     def _refresh_tick(self, last_refresh):
         """One pass of the camera list schedule: refresh when due and no scan is running (a running scan could
-        recreate a row the refresh pruned). Returns the new last_refresh; it is stamped only when a refresh ran."""
+        recreate a row the refresh pruned). Returns the new last_refresh; it is stamped only when a refresh ran.
+        A failed refresh is stamped so that the next try comes after RETRY_SECONDS, not after a whole day."""
         due = last_refresh is None or time.time() - last_refresh >= REFRESH_SECONDS
         if not (self.fetch_enabled and due and not self.is_scanning):
             return last_refresh
-        self.refresh_camera_list()
-        return time.time()
+        if self.refresh_camera_list():
+            return time.time()
+        return time.time() - REFRESH_SECONDS + RETRY_SECONDS
 
     def _scan_tick(self, last_start):
         """One pass of the scheduler: start a cycle if one is due. Returns the new last_start."""

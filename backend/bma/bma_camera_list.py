@@ -12,6 +12,7 @@ from backend.core.geo import haversine_km
 
 MIN_CAMERAS = 300             # a page with fewer rows is a broken or changed page: keep the old list
 REFRESH_SECONDS = 86400       # the list is read again every 24 hours
+RETRY_SECONDS = 3600          # after a failed read (down, rate-limited, wrong page) the next try is in an hour
 BKK_BOX = (13.4, 100.2, 14.2, 101.0)   # lat min, lng min, lat max, lng max
 NEAR_KM = 1.5                 # a new camera takes the district of an old camera this close
 
