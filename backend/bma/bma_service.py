@@ -204,16 +204,19 @@ class BmaScanner:
                 for (x1, y1, x2, y2), cf, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
 
     def _load_cameras(self):
-        path = LIVE_CAMERAS_FILE if os.path.exists(LIVE_CAMERAS_FILE) else self.cameras_file
-        if os.path.exists(path):
+        """The refreshed live list when it can be read, else the list in config/."""
+        for path in (LIVE_CAMERAS_FILE, self.cameras_file):
+            if not os.path.exists(path):
+                continue
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self.cameras = data.get("items", [])
-                    self.total_cameras = len(self.cameras)
-                    log.info(f"Loaded {len(self.cameras)} BMA cameras")
+                self.cameras = data.get("items", [])
+                self.total_cameras = len(self.cameras)
+                log.info(f"Loaded {len(self.cameras)} BMA cameras from {path}")
+                return
             except Exception as e:
-                log.warning(f"Error loading cameras: {e}")
+                log.warning(f"Error loading cameras from {path}: {e}")
 
     def refresh_camera_list(self):
         """Read the camera list from the bmatraffic home page and, when it looks whole, make it the scanner's list.
@@ -285,11 +288,18 @@ class BmaScanner:
         last_start = 0.0
         last_refresh = None
         while True:
-            if self.fetch_enabled and (last_refresh is None or time.time() - last_refresh >= REFRESH_SECONDS):
-                last_refresh = time.time()
-                self.refresh_camera_list()
+            last_refresh = self._refresh_tick(last_refresh)
             last_start = self._scan_tick(last_start)
             time.sleep(5)
+
+    def _refresh_tick(self, last_refresh):
+        """One pass of the camera list schedule: refresh when due and no scan is running (a running scan could
+        recreate a row the refresh pruned). Returns the new last_refresh; it is stamped only when a refresh ran."""
+        due = last_refresh is None or time.time() - last_refresh >= REFRESH_SECONDS
+        if not (self.fetch_enabled and due and not self.is_scanning):
+            return last_refresh
+        self.refresh_camera_list()
+        return time.time()
 
     def _scan_tick(self, last_start):
         """One pass of the scheduler: start a cycle if one is due. Returns the new last_start."""

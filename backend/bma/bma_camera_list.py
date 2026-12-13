@@ -67,15 +67,16 @@ def camera_code_from_title(title):
     return m.group(1) if m else ""
 
 
-def _position(fresh, old_cam, twins):
-    """(latitude, longitude) from the page when valid, else the old camera's, else a twin's, else (None, None)."""
+def _position(fresh, old_cam, twins, old_twins):
+    """(latitude, longitude) from the page when valid, else the old camera's with the same camid, else a fresh
+    twin's (same title), else an old twin's, else (None, None)."""
     if valid_coord(fresh["latitude"], fresh["longitude"]):
         return fresh["latitude"], fresh["longitude"]
     if old_cam and valid_coord(old_cam.get("latitude"), old_cam.get("longitude")):
         return old_cam["latitude"], old_cam["longitude"]
-    twin = twins.get(fresh["title"])
-    if twin:
-        return twin
+    for found in (twins, old_twins):
+        if fresh["title"] in found:
+            return found[fresh["title"]]
     return None, None
 
 
@@ -93,6 +94,15 @@ def _district_near(lat, lng, old):
     return best
 
 
+def _twins_by_title(cams):
+    """The first valid position of each title among cams."""
+    found = {}
+    for cam in cams:
+        if valid_coord(cam.get("latitude"), cam.get("longitude")):
+            found.setdefault(cam["title"], (cam["latitude"], cam["longitude"]))
+    return found
+
+
 def merge_cameras(old, fresh):
     """The new camera list, or None when the page has fewer than MIN_CAMERAS cameras.
     One camera per fresh camid, in fresh order: cameras that left the page are dropped."""
@@ -102,14 +112,12 @@ def merge_cameras(old, fresh):
     for cam in fresh:
         by_id.setdefault(str(cam["camid"]), cam)
     old_by_id = {str(c.get("camid")): c for c in old}
-    twins = {}
-    for cam in by_id.values():
-        if valid_coord(cam["latitude"], cam["longitude"]):
-            twins.setdefault(cam["title"], (cam["latitude"], cam["longitude"]))
+    twins = _twins_by_title(by_id.values())
+    old_twins = _twins_by_title(old)
 
     merged = []
     for camid, cam in by_id.items():
-        lat, lng = _position(cam, old_by_id.get(camid), twins)
+        lat, lng = _position(cam, old_by_id.get(camid), twins, old_twins)
         fields = {"title": cam["title"], "road": cam["road"], "direction": cam["direction"],
                   "ip_camera": cam["ip_camera"], "latitude": lat, "longitude": lng}
         if camid in old_by_id:

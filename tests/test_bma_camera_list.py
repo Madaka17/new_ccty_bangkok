@@ -108,6 +108,15 @@ def test_bad_longitude_borrows_twin():
     assert (merged["1712"]["latitude"], merged["1712"]["longitude"]) == (13.73233, 100.53033)
 
 
+def test_bad_longitude_borrows_old_twin():
+    fresh = _fresh()
+    fresh.append({"camid": "1712", "title": "แนวถนนพระราม 4/4", "road": "แนวถนนพระราม 4/4", "direction": "",
+                  "latitude": 13.73237, "longitude": 13.73237, "ip_camera": "10.0.0.2"})
+    old = [_cam("1713", title="แนวถนนพระราม 4/4", lat=13.73233, lng=100.53033)]
+    merged = {c["camid"]: c for c in merge_cameras(old, fresh)}
+    assert (merged["1712"]["latitude"], merged["1712"]["longitude"]) == (13.73233, 100.53033)
+
+
 def test_bad_coordinate_without_twin_is_none():
     fresh = _fresh()
     fresh.append({"camid": "9999", "title": "ไม่มีคู่", "road": "ไม่มีคู่", "direction": "",
@@ -197,3 +206,39 @@ def test_refresh_short_page_changes_nothing(tmp_path, monkeypatch):
     assert [c["camid"] for c in s.cameras] == ["A", "B"]
     assert db.pruned is None
     assert not live.exists()
+
+
+def test_refresh_waits_for_running_scan():
+    s = _scanner([], _Db())
+    s.fetch_enabled = True
+    s.is_scanning = True
+    runs = []
+
+    def fake_refresh():
+        runs.append(1)
+        return True
+
+    s.refresh_camera_list = fake_refresh
+    last = s._refresh_tick(None)
+    assert last is None and runs == []          # due, but a scan is running: not run, not stamped
+
+    s.is_scanning = False
+    last = s._refresh_tick(last)
+    assert len(runs) == 1 and last is not None  # the next pass runs it and stamps the time
+
+    s._refresh_tick(last)
+    assert len(runs) == 1                       # not due again for REFRESH_SECONDS
+
+
+def test_corrupt_live_file_falls_back_to_config(tmp_path, monkeypatch):
+    live = tmp_path / "cameras_bma.json"
+    live.write_text("{not json", encoding="utf-8")
+    config = tmp_path / "cameras_config.json"
+    config.write_text(json.dumps({"items": [_cam("A"), _cam("B")]}), encoding="utf-8")
+    monkeypatch.setattr(bma_service, "LIVE_CAMERAS_FILE", str(live))
+    s = _scanner([], _Db())
+    s.cameras_file = str(config)
+    s.total_cameras = 0
+    s._load_cameras()
+    assert [c["camid"] for c in s.cameras] == ["A", "B"]
+    assert s.total_cameras == 2
