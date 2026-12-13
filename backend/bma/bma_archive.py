@@ -56,6 +56,16 @@ def _period_keys(dt):
     return dt.strftime("%Y-%m-%d"), _week_key(dt), dt.strftime("%Y-%m")
 
 
+def _period_dt(start, end, cycle_seconds):
+    """Local time halfway through the cycle that ran from `start` to `end`.
+
+    A cycle normally lasts `cycle_seconds`. After a long outage `start` can be days old,
+    so only the last `cycle_seconds` before `end` count as the cycle's own time.
+    """
+    begin = max(start or 0, end - cycle_seconds)
+    return datetime.fromtimestamp((begin + end) / 2)
+
+
 class CycleArchiver:
     """Owns the cycle schedule and every CSV under DATA_DIR. Shares the scanner's SQLite file."""
 
@@ -184,7 +194,8 @@ class CycleArchiver:
             return {"status": "empty", "cycle_start": start, "cycle_end": now}
 
         end_dt = datetime.fromtimestamp(now)
-        date_s, week_s, month_s = _period_keys(end_dt)
+        key_dt = _period_dt(start, now, self.cycle_seconds)
+        date_s, week_s, month_s = _period_keys(key_dt)
         rows = []
         for c in cams:
             rows.append({
@@ -218,8 +229,8 @@ class CycleArchiver:
             conn.commit()
             conn.close()
 
-        files = self.write_cycle_files(rows, end_dt)
-        self.write_period_files(end_dt)
+        files = self.write_cycle_files(rows, key_dt)
+        self.write_period_files(key_dt)
         self.last_archive = {"ts": now, "cycle_start": start, "cameras": len(rows), **tot, "files": files}
         self.last_error = None
         log.info(f"archived {len(rows)} cameras, {tot['total']} vehicles -> {self.data_dir}")
@@ -307,7 +318,8 @@ class CycleArchiver:
         for r in rows:
             by_end.setdefault(r["cycle_end"], []).append(r)
         for end, items in sorted(by_end.items()):
-            self.write_cycle_files(items, datetime.fromtimestamp(end))
+            key_dt = _period_dt(items[0]["cycle_start"], end, self.cycle_seconds)
+            self.write_cycle_files(items, key_dt)
         for key in sorted({(r["date"], r["week"], r["month"]) for r in rows}):
             self.write_period_files(datetime.strptime(key[0], "%Y-%m-%d"))
         return len(rows)
