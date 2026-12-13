@@ -439,7 +439,15 @@ class IncidentManager:
         except (OSError, ValueError) as e:
             log.warning(f"could not read {self.recent_file}: {e}")
             return
-        self.longdo_recent = merge_recent(saved, [], set(), time.time())
+        if not isinstance(saved, list):
+            log.warning(f"ignoring {self.recent_file}: expected a list, got {type(saved).__name__}")
+            return
+        # Keep only items that have an id and a numeric cleared_ts, so a hand-edited file cannot stop the start
+        good = [i for i in saved if isinstance(i, dict) and 'id' in i
+                and isinstance(i.get('cleared_ts'), (int, float)) and not isinstance(i.get('cleared_ts'), bool)]
+        if len(good) < len(saved):
+            log.warning(f"dropped {len(saved) - len(good)} malformed item(s) from {self.recent_file}")
+        self.longdo_recent = merge_recent(good, [], set(), time.time())
 
     def _save_recent(self, recent):
         """Write the ended Longdo events to disk; a failed write only costs history after a restart."""

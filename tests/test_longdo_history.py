@@ -90,3 +90,14 @@ def test_history_survives_restart(monkeypatch, tmp_path):
 
     m2 = _manager(monkeypatch, tmp_path)   # a restart on the same snapshot folder
     assert [i['id'] for i in m2.recent_longdo()] == ['longdo-1']
+
+
+def test_bad_shape_file_does_not_stop_start(monkeypatch, tmp_path):
+    valid = _item(1, 3600)
+    cases = [({}, []),
+             ([1], []),
+             ([valid, {'id': 'longdo-2', 'title': 'no cleared_ts'}], [valid])]
+    for saved, expected in cases:
+        (tmp_path / 'longdo_recent.json').write_text(json.dumps(saved), encoding='utf-8')
+        m = _manager(monkeypatch, tmp_path)
+        assert m.longdo_recent == expected
