@@ -62,6 +62,7 @@ INDEX_LEVELS = (("critical", 70), ("flood", 50), ("watch", 30), ("normal", 0))
 # Share of the room above today's base that each factor can fill (they add up to 1, so 100 means every factor at its worst)
 WEIGHTS = {"dam": 0.30, "rain": 0.35, "medium": 0.10, "basin": 0.15, "rising": 0.10}
 RAIN_FULL_3D = 120      # mm in 3 days that counts as the worst rain
+FILLING_NET_PCT = 1.0   # net inflow, % of normal storage per day, that counts as a dam still filling
 MEDIUM_FULL_N = 5       # full medium reservoirs that count as the worst
 CHANCES = ("high", "medium", "low")
 
@@ -268,17 +269,30 @@ def province_middles(rain_points):
     return {p: (a[0] / a[2], a[1] / a[2]) for p, a in acc.items()}
 
 
+def filling(dam):
+    """A large dam is still filling when its net inflow is at least FILLING_NET_PCT of normal storage a day."""
+    return dam["net"] >= FILLING_NET_PCT / 100 * dam["normal"]
+
+
+def wet(p, d):
+    """The province is wet on day d: rain of the 3 days up to d reaches half of RAIN_FULL_3D, or 2+ rivers are rising."""
+    return sum(p["rain7"][max(0, d - 3):d]) >= RAIN_FULL_3D / 2 or p["counts"].get("rising", 0) >= 2
+
+
 def day_index(p, d, full_basins):
     """Flood risk index 0-100 of province p on day d (1..DAYS). It starts from today's situation (NOW_BASE, the
     floor of that band) and the factors fill a share of the room left up to 100, so a province already in crisis
     still moves with the rain and its dams instead of sitting at 100:
-        dam     its fullest large dam that day, from 80% (nothing) to 100% of normal storage (all)
+        dam     its fullest large dam that day, from 80% (nothing) to 100% of normal storage (all),
+                counting only dams that are filling or a province that is wet that day (a full dam
+                in dry weather spills nothing new)
         rain    the rain of the 3 days up to that day, up to RAIN_FULL_3D mm
         medium  full medium reservoirs, up to MEDIUM_FULL_N
         basin   a large dam over 100% that day in the basin of one of its high gauges
         rising  rivers rising now (first 3 days only)"""
     base = NOW_BASE.get(p["now"], 10)
-    pcts = [x["days"][d - 1] for x in p["dams"]]
+    w = wet(p, d)
+    pcts = [x["days"][d - 1] for x in p["dams"] if w or filling(x)]
     f = {
         "dam": min(1.0, max(0.0, (max(pcts) - 80) / 20)) if pcts else 0.0,
         "rain": min(1.0, sum(p["rain7"][max(0, d - 3):d]) / RAIN_FULL_3D),
@@ -296,11 +310,14 @@ def level_of(idx):
 def reasons(p):
     """Short plain-Thai reasons behind a province's 7-day index."""
     why = []
-    if any(d["full_day"] == 0 for d in p["dams"]):
+    # dams count only while filling, or on every dam when the province is wet on some day
+    any_wet = any(wet(p, d) for d in range(1, DAYS + 1))
+    dams = [x for x in p["dams"] if any_wet or filling(x)]
+    if any(d["full_day"] == 0 for d in dams):
         why.append("เขื่อนใหญ่เต็มแล้ว")
-    elif any(d["full_day"] for d in p["dams"]):
+    elif any(d["full_day"] for d in dams):
         why.append("เขื่อนใหญ่จะเต็มใน 7 วัน")
-    elif any(d["pct_7d"] >= FULL_WARN_PCT for d in p["dams"]):
+    elif any(d["pct_7d"] >= FULL_WARN_PCT for d in dams):
         why.append("เขื่อนใหญ่ใกล้เต็ม")
     if p["medium_full"] >= 3:
         why.append(f"อ่างเก็บน้ำกลางเต็ม {p['medium_full']} แห่ง")
@@ -317,8 +334,8 @@ def reasons(p):
 def build_provinces(today, dams, medium, rain):
     """today: province_flood provinces; dams: projected large dams; medium: medium reservoirs;
     rain: {province: [mm x7]}. Returns provinces with a daily index for the next DAYS days, worst first."""
-    # basins with a large dam over 100% on each day
-    full_basins = [{x["basin"] for x in dams if x["basin"] and x["days"][d] >= FULL_PCT} for d in range(DAYS)]
+    # basins with a filling large dam over 100% on each day
+    full_basins = [{x["basin"] for x in dams if x["basin"] and filling(x) and x["days"][d] >= FULL_PCT} for d in range(DAYS)]
     by = {p["province"]: p for p in today}
     names = set(by) | {d["province"] for d in dams if d["province"]} | {m["province"] for m in medium if m["province"]}
     out = []
