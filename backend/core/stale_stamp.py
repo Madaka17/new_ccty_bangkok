@@ -16,22 +16,18 @@ from datetime import datetime, timedelta, timezone
 
 from PIL import Image, ImageDraw, ImageFont
 
+from backend.core import instance
+
 SNAPSHOT_STALE_MINUTES = int(os.getenv("SNAPSHOT_STALE_MINUTES", "15"))   # the scanner revisits a camera every ~4 min
 BKK_TZ = timezone(timedelta(hours=7))
 MONTH_TH = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค.")
-FONT_CANDIDATES = (
-    "C:\\Windows\\Fonts\\tahoma.ttf",
-    "C:\\Windows\\Fonts\\leelawad.ttf",
-    "/System/Library/Fonts/Supplemental/Tahoma.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
-)
 RED = (220, 38, 38)
 _fonts = {}
 
 
 def _font(size):
     if size not in _fonts:
-        path = next((p for p in FONT_CANDIDATES if os.path.exists(p)), None)
+        path = instance.thai_font()
         _fonts[size] = ImageFont.truetype(path, size) if path else None
     return _fonts[size]
 
