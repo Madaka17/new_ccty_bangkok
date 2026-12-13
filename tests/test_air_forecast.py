@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from backend.water.air_forecast import AirForecast, bkk_average, build
+from backend.water.air_forecast import AirForecast, bkk_average, build, relabel
 
 BKK = timezone(timedelta(hours=7))
 
@@ -84,3 +84,14 @@ def test_retry_sooner_after_failure():
     fc = AirForecast()
     assert fc._delay(False) == 300
     assert fc._delay(True) == 3600
+
+
+def test_labels_move_after_midnight():
+    # built at 23:30 on the 13th, read at 00:10 on the 14th
+    model = hourly(datetime(2026, 12, 13, 0), [10] * 24 + [20] * 24 + [30] * 24)
+    result = build(model, None, datetime(2026, 12, 13, 23, 30))
+    out = relabel(result, date(2026, 12, 14))
+    assert [d["date"] for d in out["days"]] == ["2026-12-14", "2026-12-15"]
+    assert [d["label"] for d in out["days"]] == ["วันนี้", "พรุ่งนี้"]
+    # the cached result is not changed
+    assert [d["label"] for d in result["days"]] == ["วันนี้", "พรุ่งนี้", "มะรืนนี้"]

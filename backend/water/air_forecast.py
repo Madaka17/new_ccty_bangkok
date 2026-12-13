@@ -8,7 +8,7 @@ import json
 import threading
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from backend.water.air_service import LEVELS, _pm25_band, air
 from backend.core.log import get_logger
@@ -85,6 +85,20 @@ def build(model, station_avg, now):
     return {"updated_at": int(time.time()), "ratio": round(ratio, 3), "hours": hours, "days": days}
 
 
+def relabel(result, today):
+    """Copy of a cached outlook for the date `today`: past days dropped, labels counted from today.
+
+    The cached result is built hourly, so after midnight its "today" can be yesterday.
+    The input is left unchanged.
+    """
+    days = []
+    for d in result["days"]:
+        offset = (date.fromisoformat(d["date"]) - today).days
+        if 0 <= offset < len(DAY_LABELS):
+            days.append({**d, "label": DAY_LABELS[offset]})
+    return {**result, "days": days}
+
+
 def bkk_average(items):
     """Mean PM2.5 of the Bangkok stations (same set as the page headline), or None."""
     vals = [i["pm25"] for i in items if i.get("province") == "กรุงเทพมหานคร" and i.get("pm25") is not None]
@@ -133,7 +147,9 @@ class AirForecast:
         if r is None:
             return None
         t = now() if callable(now) else now
-        return r if t - r["updated_at"] <= MAX_AGE_SECONDS else None
+        if t - r["updated_at"] > MAX_AGE_SECONDS:
+            return None
+        return relabel(r, datetime.now(BKK_TZ).date())
 
 
 air_forecast = AirForecast()
