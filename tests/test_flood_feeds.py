@@ -272,3 +272,23 @@ def test_traffy_water_status_keeps_water_now_reports_only():
 ])
 def test_all_night_and_along_road_floods_are_live_water(text, kind):
     assert flood_feeds.report_kind(text) == kind
+
+
+def _map_feature_with_type(ticket_id, category, when=None, text="ท่อระบายน้ำอุดตันหน้าซอย"):
+    when = when or datetime(2026, 9, 21, 21, 0)
+    return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [100.6, 13.67]},
+            "properties": {"ticket_id": ticket_id, "description": text, "timestamp": when.strftime("%Y-%m-%d %H:%M:%S"),
+                           "type": category, "state": "รอรับเรื่อง",
+                           "address": "แขวงบางนาเหนือ เขตบางนา กรุงเทพมหานคร", "photo_url": None}}
+
+
+def test_traffy_map_feed_reads_type_as_category():
+    items = parse_traffy(traffy_map_results([
+        _map_feature_with_type("2026-TYPE1", "น้ำท่วม"),
+        _map_feature_with_type("2026-TYPE2", None),
+    ]), now=NOW)
+    assert [i["id"] for i in items] == ["2026-TYPE1"]
+
+
+def test_traffy_map_url_is_the_new_feed():
+    assert flood_feeds.TRAFFY_MAP_URL.startswith("https://api.traffy.in.th/postgrest/rpc/get_bkk_geojson_feed")

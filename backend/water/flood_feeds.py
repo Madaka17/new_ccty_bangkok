@@ -37,8 +37,9 @@ TRAFFY_REFRESH = 300
 TRAFFY_KEEP_HOURS = 6
 # The map API gives at most 300 tickets per query, newest first (over half a day of flood tickets), and
 # only filters, so ask for flood-type tickets and for tickets that name a flood. It leaves out tickets
-# that have no category yet (about half of the newest ones).
-TRAFFY_MAP_URL = "https://publicapi.traffy.in.th/teamchadchart-stat-api/geojson/v2"
+# that have no category yet (about half of the newest ones). The old publicapi teamchadchart-stat-api map API
+# was retired (404 since at least 2026-12-10); Traffy's own site reads this feed.
+TRAFFY_MAP_URL = "https://api.traffy.in.th/postgrest/rpc/get_bkk_geojson_feed"
 TRAFFY_MAP_QUERIES = ({"problem_type": "น้ำท่วม"}, {"text": "ท่วม"}, {"text": "น้ำขัง"})
 FLOOD_WORDS = re.compile(r"น้ำท่วม|ท่วมขัง|น้ำขัง|น้ำรอการระบาย|น้ำไม่ระบาย|ระบายน้ำไม่ทัน")
 # Words that say the water is on the spot now (or comes every time), and words of what only follows a flood
@@ -228,8 +229,11 @@ def traffy_map_results(features):
             ts = datetime.strptime(p.get("timestamp") or "", "%Y-%m-%d %H:%M:%S").replace(tzinfo=BKK_TZ)
         except ValueError:
             continue
+        kinds = p.get("problem_type_fondue")
+        if not (isinstance(kinds, list) and kinds):
+            kinds = [p["type"]] if isinstance(p.get("type"), str) and p.get("type") else []
         out.append({"ticket_id": p.get("ticket_id"), "description": p.get("description"), "timestamp": ts.isoformat(),
-                    "problem_type_abdul": p.get("problem_type_fondue") or [], "address": p.get("address"),
+                    "problem_type_abdul": kinds, "address": p.get("address"),
                     "coords": (f.get("geometry") or {}).get("coordinates"), "state": p.get("state"),
                     "photo_url": p.get("photo_url")})
     return out
