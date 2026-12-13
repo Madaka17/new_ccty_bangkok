@@ -186,6 +186,19 @@ class BmaDatabase:
             conn.close()
             return [dict(r) for r in rows]
 
+    def prune_latest(self, keep):
+        """Delete the latest figures of the cameras not in keep (they left the camera list). The history stays.
+        Returns how many were deleted."""
+        with self.lock:
+            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            try:
+                gone = [r[0] for r in conn.execute("SELECT camid FROM bma_latest") if r[0] not in keep]
+                conn.executemany("DELETE FROM bma_latest WHERE camid = ?", [(c,) for c in gone])
+                conn.commit()
+                return len(gone)
+            finally:
+                conn.close()
+
     def get_camera_latest(self, camid):
         with self.lock:
             conn = sqlite3.connect(self.db_path, check_same_thread=False)

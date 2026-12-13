@@ -8,6 +8,7 @@ import time
 import json
 import threading
 import hashlib
+import requests
 from datetime import datetime
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +17,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from backend.bma import bma_site
+from backend.bma.bma_camera_list import REFRESH_SECONDS, merge_cameras, parse_locations
 from backend.bma.bma_archive import CycleArchiver
 from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_session import BmaSession
@@ -25,6 +27,7 @@ from backend.vision.yolo_switch import YoloOff
 from backend.core.instance import BASE_DIR, model_path  # project root
 from backend.core.instance import thai_font
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
+from backend.core.atomic_file import write_json_atomic
 from backend.core.log import get_logger
 
 log = get_logger("BMA Scanner")
@@ -60,6 +63,8 @@ def save_raw_frame(camid, jpeg):
 
 
 CAMERAS_FILE = os.path.join(BASE_DIR, "config", "cameras_bma.json")
+# The list refreshed from the bmatraffic home page (bma_camera_list); kept out of config/ because git pull runs there
+LIVE_CAMERAS_FILE = os.path.join(DATA_DIR, "cameras_bma.json")
 
 # get_analytics is polled by every dashboard visitor; the build takes ~0.1-0.3 s under the DB lock
 ANALYTICS_TTL = 30  # seconds
@@ -199,15 +204,43 @@ class BmaScanner:
                 for (x1, y1, x2, y2), cf, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
 
     def _load_cameras(self):
-        if os.path.exists(self.cameras_file):
+        path = LIVE_CAMERAS_FILE if os.path.exists(LIVE_CAMERAS_FILE) else self.cameras_file
+        if os.path.exists(path):
             try:
-                with open(self.cameras_file, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self.cameras = data.get("items", [])
                     self.total_cameras = len(self.cameras)
                     log.info(f"Loaded {len(self.cameras)} BMA cameras")
             except Exception as e:
                 log.warning(f"Error loading cameras: {e}")
+
+    def refresh_camera_list(self):
+        """Read the camera list from the bmatraffic home page and, when it looks whole, make it the scanner's list.
+        True when the list was replaced; any failure keeps the old list."""
+        try:
+            r = requests.get(bma_site.base(), headers={"User-Agent": bma_site.USER_AGENT}, timeout=30)
+            fresh = parse_locations(r.content.decode("utf-8", errors="replace"))
+            merged = merge_cameras(self.cameras, fresh)
+            if merged is None:
+                log.warning(f"Camera list refresh skipped: only {len(fresh)} cameras on the home page")
+                return False
+            new_ids = {c["camid"] for c in merged}
+            old_ids = {str(c.get("camid")) for c in self.cameras}
+            write_json_atomic(LIVE_CAMERAS_FILE, {
+                "total": len(merged), "source": bma_site.base(),
+                "updated_at": datetime.now().isoformat(timespec="seconds"), "items": merged,
+            }, ensure_ascii=False, indent=1)
+            with self.lock:
+                self.cameras[:] = merged
+                self.total_cameras = len(merged)
+            self.db.prune_latest(new_ids)
+            log.info(f"Camera list refreshed: {len(merged)} cameras, +{len(new_ids - old_ids)} "
+                     f"-{len(old_ids - new_ids)}")
+            return True
+        except Exception as e:
+            log.warning(f"Camera list refresh failed: {e}")
+            return False
 
     def start_scan(self):
         if not self.fetch_enabled:
@@ -250,7 +283,11 @@ class BmaScanner:
         (a plain sleep between cycles skipped a whole turn after a long cycle: twice the time between frames)."""
         time.sleep(3.0) # wait for server start
         last_start = 0.0
+        last_refresh = None
         while True:
+            if self.fetch_enabled and (last_refresh is None or time.time() - last_refresh >= REFRESH_SECONDS):
+                last_refresh = time.time()
+                self.refresh_camera_list()
             last_start = self._scan_tick(last_start)
             time.sleep(5)
 
