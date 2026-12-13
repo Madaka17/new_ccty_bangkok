@@ -22,6 +22,7 @@ import urllib.request
 import cv2
 
 from backend.core import local_llm
+from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
 from backend.core.gemini import gemini_client, gemini_key
 from backend.water.bkk_districts import in_bangkok
@@ -160,6 +161,19 @@ def _settle_incidents(parsed, now):
             active.append(item)
     return everywhere, active, recent
 
+
+def merge_recent(old, new, active_ids, now, hours=24):
+    """Merge the ended Longdo events kept from earlier refreshes with the ones from the latest feed page.
+
+    The feed holds only its 20 newest events, so an event that ended earlier can drop off it. Items are keyed by id
+    and `new` wins. Events older than `hours` or active again (their id in `active_ids`) are dropped. Newest first.
+    """
+    cutoff = now - hours * 3600
+    by_id = {i['id']: i for i in old}
+    by_id.update({i['id']: i for i in new})
+    kept = [i for i in by_id.values() if i['cleared_ts'] >= cutoff and i['id'] not in active_ids]
+    return sorted(kept, key=lambda i: -i['cleared_ts'])
+
 SYSTEM_PROMPT = (
     "You review a single frame from a Bangkok traffic CCTV camera. Our tracker flagged either a vehicle that has been "
     "standing still while other traffic keeps moving, or two vehicles that stopped abruptly while touching each other. "
@@ -193,6 +207,8 @@ class IncidentManager:
         self.longdo = []
         self.longdo_updated = 0
         self.longdo_recent = []                 # Longdo events that ended within the last 24 h
+        self.recent_file = os.path.join(snapshot_dir, "longdo_recent.json")
+        self._load_recent()
         self.longdo_floods = []                 # Longdo flooded-road reports, active or ended < FLOOD_RECENT_HOURS
         self.longdo_floods_national = []        # the same in every province, for province_flood.py
         self.national_incidents = []            # active Longdo accidents and breakdowns in every province
@@ -401,6 +417,10 @@ class IncidentManager:
             parsed.append((item, e))
         everywhere, out, recent = _settle_incidents(parsed, now)
         with self.lock:
+            old_recent = self.longdo_recent
+        recent = merge_recent(old_recent, recent, {i['id'] for i in everywhere}, time.time())
+        self._save_recent(recent)
+        with self.lock:
             self.longdo = out
             self.longdo_recent = recent
             self.longdo_floods = sorted(floods, key=lambda f: -(f['ts'] or 0))
@@ -408,6 +428,25 @@ class IncidentManager:
             self.national_incidents = everywhere
             self.closures = closures
             self.longdo_updated = int(time.time())
+
+    def _load_recent(self):
+        """Reload the ended Longdo events saved by the last run, keeping only those within 24 h."""
+        if not os.path.exists(self.recent_file):
+            return
+        try:
+            with open(self.recent_file, encoding='utf-8') as f:
+                saved = json.load(f)
+        except (OSError, ValueError) as e:
+            log.warning(f"could not read {self.recent_file}: {e}")
+            return
+        self.longdo_recent = merge_recent(saved, [], set(), time.time())
+
+    def _save_recent(self, recent):
+        """Write the ended Longdo events to disk; a failed write only costs history after a restart."""
+        try:
+            write_json_atomic(self.recent_file, recent, ensure_ascii=False)
+        except Exception as e:
+            log.warning(f"could not save the Longdo history: {e}")
 
     @staticmethod
     def _closure_item(e, etype, icon, title, desc, now):
