@@ -73,6 +73,7 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
               "Chrome/124.0.0.0 Safari/537.36")
 BMA_WATER_TTL = 120          # the gauges report every 5 minutes
 BMA_STALE_MINUTES = 60       # a gauge whose last reading is older than this counts as offline
+BMA_NO_READING_M = -90.0     # a wl_in at or below this is a dead gauge (BMA sends -99), not a reading
 CANAL_HIGH_GAP_M = 0.2       # water within this many metres of the lower bank = near overflow
 CANAL_MATCH_KM = 0.15        # a ThaiWater canal station this close to a BMA gauge is the same gauge
 
@@ -267,6 +268,8 @@ def _load_bma_canals():
     rows = []
     for b in stations:
         wl = _num(b.get("wl_in"))
+        if wl is not None and wl <= BMA_NO_READING_M:
+            wl = None
         banks = [x for x in (_num(b.get("left_bank")), _num(b.get("right_bank"))) if x is not None]
         bank, bed = (min(banks) if banks else None), _num(b.get("bed_bank"))
         warn, crit = _num(b.get("warning")), _num(b.get("critical"))

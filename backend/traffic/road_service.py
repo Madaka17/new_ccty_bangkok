@@ -164,6 +164,9 @@ class RoadRisk:
         out = []
         for key, kind in (("river", "river"), ("canals", "canal")):
             for g in s.get(key) or []:
+                # a stale river reading or an offline canal is not a live level: it stays out of the risk
+                if g.get("stale") or g.get("level") in ("offline", "stale"):
+                    continue
                 if g.get("lat") and g.get("lng"):
                     out.append({**g, "kind": kind})
         return out

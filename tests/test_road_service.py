@@ -265,3 +265,17 @@ def test_build_joins_sensors_rain_and_gauges_per_road():
 
 def test_build_without_sources_is_empty():
     assert RoadRisk().build() == []
+
+def test_road_skips_stale_and_offline_gauges():
+    water = types.SimpleNamespace(get_summary=lambda: {
+        "river": [
+            {"name": "เจ้าพระยา-เก่า", "lat": 13.6, "lng": 100.7, "stale": True, "level": "stale"},
+            {"name": "เจ้าพระยา-สด", "lat": 13.61, "lng": 100.71, "stale": False, "level": "normal"},
+        ],
+        "canals": [
+            {"name": "คลองตาย", "lat": 13.62, "lng": 100.72, "level": "offline"},
+        ],
+    })
+    gauges = RoadRisk(water=water)._gauges()
+    assert [g["name"] for g in gauges] == ["เจ้าพระยา-สด"]
+
