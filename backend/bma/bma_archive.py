@@ -318,8 +318,8 @@ class CycleArchiver:
         for r in rows:
             by_end.setdefault(r["cycle_end"], []).append(r)
         for end, items in sorted(by_end.items()):
-            key_dt = _period_dt(items[0]["cycle_start"], end, self.cycle_seconds)
-            self.write_cycle_files(items, key_dt)
+            # Use the stored date, the same one the period files use, so old rows stay together
+            self.write_cycle_files(items, datetime.strptime(items[0]["date"], "%Y-%m-%d"))
         for key in sorted({(r["date"], r["week"], r["month"]) for r in rows}):
             self.write_period_files(datetime.strptime(key[0], "%Y-%m-%d"))
         return len(rows)

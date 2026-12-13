@@ -1,4 +1,5 @@
 """An hourly cycle is filed under the day, week and month it counted, not the day it was archived."""
+import csv
 import os
 import sqlite3
 from datetime import datetime
@@ -61,3 +62,26 @@ def test_archive_rows_use_period_date(tmp_path, monkeypatch):
     assert archive_ids == ["CYC-20261214-000001"]
     assert os.path.isfile(os.path.join(data_dir, "daily", "2026-12-13", "summary.csv"))
     assert not os.path.exists(os.path.join(data_dir, "daily", "2026-12-14"))
+
+
+def test_rebuild_files_by_stored_date(tmp_path):
+    db = BmaDatabase(db_path=str(tmp_path / "bma.db"))
+    data_dir = str(tmp_path / "data")
+    archiver = CycleArchiver(db, data_dir=data_dir, cycle_minutes=60)
+
+    # An old-style row: archived after midnight, so its stored date is the end day
+    conn = sqlite3.connect(db.db_path)
+    conn.execute("INSERT INTO bma_cycles (cycle_start, cycle_end, date, week, month, camid, camera_code, title, road, "
+                 "district, scans, cars, motorcycles, trucks, total, level) VALUES (?, ?, '2026-12-14', '2026-W51', "
+                 "'2026-12', 'cam1', '', 'Test cam', 'Test road', '', 1, 3, 0, 0, 3, 'free')",
+                 (int(ts(2026, 12, 13, 23, 0, 1)), int(ts(2026, 12, 14, 0, 0, 1))))
+    conn.commit()
+    conn.close()
+
+    assert archiver.rebuild_files() == 1
+
+    assert os.path.isfile(os.path.join(data_dir, "daily", "2026-12-14", "Test road.csv"))
+    assert not os.path.exists(os.path.join(data_dir, "daily", "2026-12-13"))
+    with open(os.path.join(data_dir, "daily", "2026-12-14", "summary.csv"), encoding="utf-8-sig") as f:
+        summary = list(csv.reader(f))
+    assert summary[1][:2] == ["2026-12-14", "Test road"]
