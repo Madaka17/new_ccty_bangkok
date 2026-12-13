@@ -18,6 +18,7 @@ import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from backend.core.log import get_logger
+from backend.core.tls import extra_ca_context
 
 log = get_logger("Air")
 
@@ -88,7 +89,7 @@ def _get(url, body=None):
     req = urllib.request.Request(url, data=data, method="POST" if data else "GET",
                                  headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json",
                                           "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=30, context=extra_ca_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

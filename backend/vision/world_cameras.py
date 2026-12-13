@@ -29,7 +29,6 @@ import json
 from backend.core.atomic_file import write_json_atomic
 import os
 import re
-import ssl
 import threading
 import time
 import urllib.parse
@@ -37,7 +36,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from backend.core import thai_regions
-from backend.core.instance import BASE_DIR, DATA_DIR
+from backend.core.tls import extra_ca_context
+from backend.core.instance import DATA_DIR
 from backend.core.log import get_logger
 
 log = get_logger("World cameras")
@@ -88,22 +88,9 @@ SOURCES = {
 }
 
 
-# Intermediate certificates some camera hosts forget to send. Windows fetches a missing one by itself (AIA),
-# OpenSSL on Linux (the Raspberry Pi) does not: udoncity.go.th sends only its leaf, issued by Certum DV TLS G2 R39 CA.
-EXTRA_CA_DIR = os.path.join(BASE_DIR, "config", "certs")
-_ctx = None
-
-
 def _ssl_context():
-    """System trust store plus the bundled intermediates in config/certs (built once)."""
-    global _ctx
-    if _ctx is None:
-        ctx = ssl.create_default_context()
-        for name in sorted(os.listdir(EXTRA_CA_DIR)) if os.path.isdir(EXTRA_CA_DIR) else []:
-            if name.endswith(".pem"):
-                ctx.load_verify_locations(cafile=os.path.join(EXTRA_CA_DIR, name))
-        _ctx = ctx
-    return _ctx
+    """System trust store plus the bundled intermediates in config/certs (see backend.core.tls)."""
+    return extra_ca_context()
 
 
 def _get(url, data=None, headers=None):
