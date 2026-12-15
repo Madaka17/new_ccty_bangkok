@@ -122,3 +122,30 @@ def test_bma_scan_status_missing_uses_floor(monkeypatch):
     assert cs.bma_states(8000)["BMA-403"][0] is False
     _bma_server(monkeypatch, OSError("scanner not answering"), 5)
     assert cs.bma_states(8000)["BMA-403"][0] is True
+
+
+def test_fetch_verifies_with_the_bundled_intermediate_certs(monkeypatch):
+    """udoncity.go.th omits an intermediate cert: fetch must use extra_ca_context, not the bare default."""
+    from backend.core.tls import extra_ca_context
+
+    seen = {}
+
+    class _Resp:
+        headers = type("H", (), {"get_content_type": lambda self: "text/html"})()
+
+        def read(self, limit=None):
+            return b"ok"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(req, timeout=None, **kwargs):
+        seen.update(kwargs)
+        return _Resp()
+
+    monkeypatch.setattr(cs.urllib.request, "urlopen", fake_urlopen)
+    cs.fetch("https://example.test/x")
+    assert seen.get("context") is extra_ca_context()

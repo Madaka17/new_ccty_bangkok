@@ -42,6 +42,7 @@ from datetime import datetime
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from backend.vision import doh_cameras as doh, world_cameras as wc  # noqa: E402 - the source URLs live there
+from backend.core.tls import extra_ca_context  # noqa: E402 - udoncity.go.th omits an intermediate cert
 
 TIMEOUT = 10
 WORKERS = 48
@@ -113,7 +114,7 @@ def fetch(url, body=None, headers=None, limit=65536, timeout=TIMEOUT):
     """(content type, first `limit` bytes) of a 200 answer; Down / HostDown otherwise."""
     req = urllib.request.Request(url, data=body, headers={"User-Agent": USER_AGENT, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=extra_ca_context()) as r:
             return r.headers.get_content_type(), r.read(limit)
     except urllib.error.HTTPError as e:
         raise Down(f"HTTP {e.code}") from None
