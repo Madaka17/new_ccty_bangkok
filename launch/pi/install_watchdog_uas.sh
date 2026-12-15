@@ -20,20 +20,34 @@ grub_edit() {
 }
 
 # Appends the UAS quirk to GRUB_CMDLINE_LINUX in $GRUB_FILE. Idempotent: a second run changes nothing.
+# True when a real GRUB_CMDLINE_LINUX= line (not a comment, not GRUB_CMDLINE_LINUX_DEFAULT) carries the token.
+grub_has_token() {
+    grep -qE '^GRUB_CMDLINE_LINUX="[^"]*usb-storage\.quirks=152d:0578:u[^"]*"' "$GRUB_FILE"
+}
+
 add_grub_quirk() {
-    if grep -qF "$UAS_TOKEN" "$GRUB_FILE"; then
-        echo "GRUB: $UAS_TOKEN already present in $GRUB_FILE"
+    if grub_has_token; then
+        echo "GRUB: $UAS_TOKEN already on GRUB_CMDLINE_LINUX in $GRUB_FILE"
         return 0
     fi
-    local backup="${GRUB_FILE}.bak-$(date +%F)"
+    local backup="${GRUB_FILE}.bak-$(date +%Y%m%d-%H%M%S)"
+    if [[ -e "$backup" ]]; then
+        backup="${backup}-$$"
+    fi
     cp -p "$GRUB_FILE" "$backup"
     echo "GRUB: backed up $GRUB_FILE to $backup"
     if grep -q '^GRUB_CMDLINE_LINUX=' "$GRUB_FILE"; then
-        # non-empty value: append the token inside the quotes; then empty/blank value: token alone
-        grub_edit "s|^(GRUB_CMDLINE_LINUX=\")([^\"]*[^\" ])\"|\1\2 ${UAS_TOKEN}\"|"
+        # non-empty value (trailing blanks trimmed): token appended inside the quotes; then empty/blank value: token alone
+        grub_edit "s|^(GRUB_CMDLINE_LINUX=\")([^\"]*[^\" ])[ ]*\"|\1\2 ${UAS_TOKEN}\"|"
         grub_edit "s|^(GRUB_CMDLINE_LINUX=\")[ ]*\"|\1${UAS_TOKEN}\"|"
     else
         echo "GRUB_CMDLINE_LINUX=\"${UAS_TOKEN}\"" >> "$GRUB_FILE"
+    fi
+    if ! grub_has_token; then
+        cp -p "$backup" "$GRUB_FILE"
+        echo "GRUB: could not add $UAS_TOKEN: GRUB_CMDLINE_LINUX is not a plain double-quoted line in $GRUB_FILE." >&2
+        echo "GRUB: file restored from $backup; fix the line by hand and rerun." >&2
+        return 1
     fi
     echo "GRUB: added $UAS_TOKEN"
 }
@@ -59,10 +73,11 @@ main() {
 
     echo "== state dir (root writes, group bkk reads; never a tree bkk can write)"
     install -d -o root -g bkk -m 0750 "$STATE_DIR"
-    # The monitor (launch/monitor) reads these through the repo; root never writes through these links.
-    mkdir -p launch/watchdog/state
-    ln -sfn "$STATE_DIR/watchdog.log" launch/watchdog/state/watchdog.log
-    ln -sfn "$STATE_DIR/heartbeat" launch/watchdog/state/heartbeat
+    # The monitor (launch/monitor) reads these through the repo. They are made as bkk, so root never creates
+    # anything inside the bkk-writable repo tree.
+    runuser -u bkk -- mkdir -p launch/watchdog/state
+    runuser -u bkk -- ln -sfn /var/lib/bkk-watchdog/watchdog.log launch/watchdog/state/watchdog.log
+    runuser -u bkk -- ln -sfn /var/lib/bkk-watchdog/heartbeat launch/watchdog/state/heartbeat
 
     echo "== systemd units"
     install -o root -g root -m 644 "$REPO_PI/bkk-watchdog.service" /etc/systemd/system/bkk-watchdog.service
@@ -79,7 +94,7 @@ main() {
     echo
     echo "Installed:"
     echo "  /usr/local/sbin/bkk-watchdog (from $REPO_PI/bkk-watchdog.sh)"
-    echo "  watchdog state: $STATE_DIR (root 0750, group bkk reads); symlinks in launch/watchdog/state/ for the monitor"
+    echo "  watchdog state: $STATE_DIR (root 0750, group bkk reads); the monitor reads it through repo symlinks"
     echo "  /etc/systemd/system/bkk-watchdog.service and bkk-watchdog.timer (timer enabled)"
     echo "  /etc/modprobe.d/disable-uas-jms578.conf and the GRUB cmdline token"
     echo

@@ -75,7 +75,7 @@ stack_dump() {
     [ -x "$PYSPY" ] || return 0
     mkdir -p "$DUMPS"
     file="$DUMPS/$label-$(date '+%Y%m%d-%H%M%S').txt"
-    timeout 60 "$PYSPY" dump --pid "$pid" > "$file" 2>&1
+    timeout -k 5 60 "$PYSPY" dump --pid "$pid" > "$file" 2>&1
     share_dir "$DUMPS"
     share "$file"
     # keep only the newest DUMPS_KEEP dumps
@@ -126,6 +126,12 @@ main() {
     share "$STATE_DIR/heartbeat"
     touch "$LOG"
     share "$LOG"
+
+    # Without a working checker nothing may be restarted: a missing curl would look like every server down.
+    if ! command -v "$CURL" >/dev/null 2>&1; then
+        log "watchdog: curl not found, no checks"
+        return 0
+    fi
 
     check_server 8000 production bkk-production
     check_server 5050 enviro bkk-enviro
