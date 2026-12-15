@@ -204,3 +204,15 @@ def test_installer_sourcing_does_not_run_main():
     res = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=60)
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "sourced"
+
+
+def test_default_state_dir_is_root_only_var_lib():
+    # root writes the state files, so the default must not sit in a tree the bkk user can write (symlink attack)
+    text = WATCHDOG.read_text()
+    assert 'STATE_DIR="${STATE_DIR:-/var/lib/bkk-watchdog}"' in text
+    assert "/mnt/ssd" not in text
+
+
+def test_rig_never_writes_to_var_lib(rig):
+    assert not str(rig.state).startswith("/var/lib")
+    assert rig.env["STATE_DIR"] == str(rig.state)

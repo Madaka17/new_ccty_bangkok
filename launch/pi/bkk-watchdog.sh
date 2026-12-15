@@ -5,10 +5,12 @@
 # it asks the page on 127.0.0.1. Two failed checks in a row (no answer, or a 5xx) take a py-spy stack dump of the
 # hung process and restart its unit. A unit that is not active (stopped on purpose) is left alone, and so is a unit
 # that became active less than GRACE_SECONDS ago. Log: STATE_DIR/watchdog.log (format parsed by
-# launch/monitor/monitor_watchdog.py). Env overrides are for tests only; the timer uses the defaults.
+# launch/monitor/monitor_watchdog.py). State lives in /var/lib/bkk-watchdog (root 0750, group bkk reads): root
+# writes it, so it must not sit in a tree the bkk user can write (symlink attack). The monitor reads it through
+# symlinks in launch/watchdog/state. Env overrides are for tests only; the timer uses the defaults.
 set -u
 
-STATE_DIR="${STATE_DIR:-/mnt/ssd/new_ccty_bangkok/launch/watchdog/state}"
+STATE_DIR="${STATE_DIR:-/var/lib/bkk-watchdog}"
 CURL="${CURL:-curl}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
 PYSPY="${PYSPY:-/opt/bkk-watchdog/bin/py-spy}"

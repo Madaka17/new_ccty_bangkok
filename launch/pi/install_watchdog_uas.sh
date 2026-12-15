@@ -7,6 +7,7 @@
 set -euo pipefail
 
 REPO_PI="launch/pi"
+STATE_DIR="/var/lib/bkk-watchdog"
 GRUB_FILE="${GRUB_FILE:-/etc/default/grub}"
 UAS_TOKEN="usb-storage.quirks=152d:0578:u"
 
@@ -56,6 +57,13 @@ main() {
     echo "== watchdog script"
     install -o root -g root -m 755 "$REPO_PI/bkk-watchdog.sh" /usr/local/sbin/bkk-watchdog
 
+    echo "== state dir (root writes, group bkk reads; never a tree bkk can write)"
+    install -d -o root -g bkk -m 0750 "$STATE_DIR"
+    # The monitor (launch/monitor) reads these through the repo; root never writes through these links.
+    mkdir -p launch/watchdog/state
+    ln -sfn "$STATE_DIR/watchdog.log" launch/watchdog/state/watchdog.log
+    ln -sfn "$STATE_DIR/heartbeat" launch/watchdog/state/heartbeat
+
     echo "== systemd units"
     install -o root -g root -m 644 "$REPO_PI/bkk-watchdog.service" /etc/systemd/system/bkk-watchdog.service
     install -o root -g root -m 644 "$REPO_PI/bkk-watchdog.timer" /etc/systemd/system/bkk-watchdog.timer
@@ -71,6 +79,7 @@ main() {
     echo
     echo "Installed:"
     echo "  /usr/local/sbin/bkk-watchdog (from $REPO_PI/bkk-watchdog.sh)"
+    echo "  watchdog state: $STATE_DIR (root 0750, group bkk reads); symlinks in launch/watchdog/state/ for the monitor"
     echo "  /etc/systemd/system/bkk-watchdog.service and bkk-watchdog.timer (timer enabled)"
     echo "  /etc/modprobe.d/disable-uas-jms578.conf and the GRUB cmdline token"
     echo
