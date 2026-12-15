@@ -162,15 +162,16 @@ _EXPIRED_TH = "ยังไม่ยืนยัน: ตรวจซ้ำไม
 def _parse(text):
     """The JSON object in a reply. A small local model (qwen3.5-4b) sometimes answers the screen with the bare
     tile list, [{"tile": 1, ...}, ...], instead of {"tiles": [...]}; that list is taken as the tiles."""
+    decoder = json.JSONDecoder()
     obj, arr = text.find("{"), text.find("[")
     if arr >= 0 and (obj < 0 or arr < obj):
-        end = text.rfind("]")
-        if end > arr:
-            tiles = json.loads(text[arr:end + 1])
-            if isinstance(tiles, list):
-                return {"tiles": tiles}
-    start, end = obj, text.rfind("}")
-    return json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+        tiles, _ = decoder.raw_decode(text, arr)  # the first JSON value only; text after it is ignored
+        if isinstance(tiles, list):
+            return {"tiles": tiles}
+    if obj < 0:
+        return {}
+    value, _ = decoder.raw_decode(text, obj)
+    return value
 
 
 def _verdict(v):
