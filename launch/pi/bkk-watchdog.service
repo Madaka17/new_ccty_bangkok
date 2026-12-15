@@ -1,0 +1,10 @@
+# Linux watchdog for the BKK servers on the Acer: restarts bkk-production (:8000) and bkk-enviro (:5050) when they
+# hang (two failed checks in a row, with a py-spy stack dump first). Runs /usr/local/sbin/bkk-watchdog as root.
+# bkk-watchdog.timer starts it every 2 minutes. Installed by install_watchdog_uas.sh (run once with sudo).
+[Unit]
+Description=BKK StreetSmart watchdog (restarts hung production/enviro servers)
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/sbin/bkk-watchdog
