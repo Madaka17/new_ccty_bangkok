@@ -73,7 +73,6 @@ TRAFFY_SEVERE = 8
 # The flood agent's overall level at warning / critical, while its report is this fresh
 AGENT_MAX_AGE = 2 * 3600
 BMA_EVENT_KINDS = ("accident", "fire", "tree")
-BMA_EVENT_HOURS = 2
 DISK_MIN_GB = 5.0
 HISTORY_KEEP = 200
 # A system condition must hold this long before it alerts (the vision API hits short rate limits all day)

@@ -60,7 +60,6 @@ class VehicleDetectorYOLO11x:
         # Fonts
         self.font = None
         self.font_bold = None
-        self.font_title = None
         self._init_fonts()
 
         # State
@@ -147,16 +146,13 @@ class VehicleDetectorYOLO11x:
             try:
                 self.font = ImageFont.truetype(chosen, 15)
                 self.font_bold = ImageFont.truetype(chosen, 17)
-                self.font_title = ImageFont.truetype(chosen, 20)
             except Exception as e:
                 log.warning(f"Font load warning: {e}")
                 self.font = ImageFont.load_default()
                 self.font_bold = self.font
-                self.font_title = self.font
         else:
             self.font = ImageFont.load_default()
             self.font_bold = self.font
-            self.font_title = self.font
 
     # Inference resolution (640 native resolution prevents GPU overload and TDR timeout)
     IMGSZ = int(os.getenv('AI_IMGSZ', '640'))
@@ -378,16 +374,6 @@ class VehicleDetectorYOLO11x:
             self.thread.start()
             log.info(f"Started detection thread for {self.current_cam_info.get('title', stream_url)}")
 
-    def stop_stream(self):
-        with self.lock:
-            self.is_running = False
-            if self.stop_event:
-                self.stop_event.set()
-            thread = self.thread
-            self.thread = None
-            self.latest_stats['active'] = False
-        if thread and thread.is_alive():
-            thread.join(timeout=2.0)
 
     def _process_loop(self, stream_url, cam_info, stop_event):
         log_ai_worker.info(f"Processing stream at target {self.target_fps} FPS...")

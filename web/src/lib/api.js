@@ -45,34 +45,6 @@ export async function fetchLongdoCameras() {
       if (data.items && data.items.length) return data.items;
     }
   } catch {}
-  try {
-    const res = await fetch('https://traffic.longdo.com/camera.json');
-    if (res.ok) {
-      const data = await res.json();
-      const items = data.item || [];
-      if (items.length > 0) {
-        return items.map((it) => {
-          const title = (it.title || '').trim();
-          const m = title.match(/^\(([^)]+)\)/);
-          const prov = m ? m[1].replace('จ.', '').trim() : '';
-          return {
-            camid: it.camid || '',
-            title: title,
-            short_title: title.replace(/^\([^)]+\)\s*/, ''),
-            province: prov || 'กรุงเทพมหานคร',
-            organization: it.organization || 'Longdo Traffic',
-            hls_url: it.hls_url || '',
-            vdourl: it.vdourl || '',
-            imgurl: it.imgurl || '',
-            latitude: parseFloat(it.latitude) || 0,
-            longitude: parseFloat(it.longitude) || 0,
-            geocode: it.geocode || '',
-            lastupdate: it.lastupdate || '',
-          };
-        });
-      }
-    }
-  } catch {}
   return fetchCameras();
 }
 
@@ -241,12 +213,6 @@ export async function fetchRscCameraRisk({ limit, district } = {}) {
   if (limit) q.set('limit', limit);
   if (district) q.set('district', district);
   return fetchJson(`/api/rsc/camera_risk?${q}`, 'rsc risk failed');
-}
-
-export async function fetchRscPoints(camid, radius) {
-  const q = new URLSearchParams({ camid });
-  if (radius) q.set('radius', radius);
-  return fetchJson(`/api/rsc/points?${q}`, 'rsc points failed');
 }
 
 export async function triggerRscRebuild() {
