@@ -18,6 +18,15 @@
   --font-body:'IBM Plex Sans Thai','Noto Sans Thai',system-ui,sans-serif;
   --font-mono:'IBM Plex Mono',ui-monospace,'SFMono-Regular',monospace;
   --radius-s:6px; --radius-m:10px; --radius-l:16px;
+  /* Text colours and overlay grounds that used to be written into rules; .embed remaps them for the site's light and dark look. */
+  --ok-text:#5fe05f; --crit-text:#ff8f8f; --extreme-text:#ffb8b8;
+  --crit-callout-text:#f2c9c9; --extreme-callout-text:#f0c4c4;
+  --wave-p-text:#bcdcff; --wave-p-accent:#63a4ee; --wave-passed-text:#ffb3b3; --wave-passed-accent:#ff4d4d;
+  --loc-text:#facc15; --override-text:#fff; --ink-note:#8a94a6; --on-primary:#ffffff;
+  --pop-bg:#000e1c; --node-label-bg:#000e1cdd;
+  --overlay-bg:rgba(10,13,18,.92); --overlay-bg-strong:rgba(10,13,18,.94); --attrib-bg:rgba(10,13,18,.75);
+  --legend-bg:rgba(6,9,14,.92);
+  --seq-lo:#141b26; --seq-hi:#63a4ee;
 }
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
@@ -118,11 +127,11 @@ table{border-collapse:collapse;width:100%;}
 
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:99px;font-size:14px;font-weight:600;white-space:nowrap;}
 .badge svg{flex:none;width:14px;height:14px;}
-.badge.good{background:var(--status-good-soft);color:#5fe05f;}
+.badge.good{background:var(--status-good-soft);color:var(--ok-text);}
 .badge.watch{background:var(--status-watch-soft);color:var(--status-watch);}
 .badge.warn{background:var(--status-warn-soft);color:var(--status-warn);}
-.badge.critical{background:var(--status-critical-soft);color:#ff8f8f;}
-.badge.extreme{background:var(--status-extreme-soft);color:#ffb8b8;}
+.badge.critical{background:var(--status-critical-soft);color:var(--crit-text);}
+.badge.extreme{background:var(--status-extreme-soft);color:var(--extreme-text);}
 .badge.info{background:var(--status-info-soft);color:var(--status-info);}
 .badge.neutral{background:var(--surface-3);color:var(--ink-secondary);}
 .badge .dot{width:6px;height:6px;}
@@ -149,7 +158,7 @@ table.data-table.kv-stack td:last-child{font-size:17.5px;line-height:1.4;word-br
 .legend-swatch.ring{width:12px;height:12px;border-radius:50%;background:none;border:2px solid;box-sizing:border-box;}
 .legend-swatch.ring.dashed{border-style:dashed;}
 
-.tip{position:fixed;pointer-events:none;z-index:60;background:#000e1c;border:1px solid var(--border-strong);color:var(--ink-primary);font-size:15px;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:0;transform:translateY(4px);transition:opacity .1s,transform .1s;max-width:240px;line-height:1.4;}
+.tip{position:fixed;pointer-events:none;z-index:60;background:var(--pop-bg);border:1px solid var(--border-strong);color:var(--ink-primary);font-size:15px;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4);opacity:0;transform:translateY(4px);transition:opacity .1s,transform .1s;max-width:240px;line-height:1.4;}
 .tip.show{opacity:1;transform:translateY(0);}
 .tip .tt{font-family:var(--font-mono);color:var(--ink-primary);font-weight:600;}
 .tip .ts{color:var(--ink-muted);}
@@ -208,7 +217,7 @@ select.field, input.field{background:var(--surface-2);border:1px solid var(--bor
   padding:8px 10px;border-radius:var(--radius-s);font-family:inherit;font-size:13.5px;}
 .loc-popover-status{font-size:12.5px;color:var(--ink-muted);line-height:1.4;}
 .loc-popover-status.set{color:var(--status-good);}
-.loc-popover-clear{background:none;border:none;color:#ff8f8f;font-size:12.5px;cursor:pointer;text-decoration:underline;font-family:inherit;padding:0;text-align:left;}
+.loc-popover-clear{background:none;border:none;color:var(--crit-text);font-size:12.5px;cursor:pointer;text-decoration:underline;font-family:inherit;padding:0;text-align:left;}
 
 .callout{display:flex;gap:12px;padding:14px 16px;border-radius:var(--radius-m);border:1px solid var(--border-strong);background:var(--surface-2);font-size:21px;color:var(--ink-secondary);}
 .callout #userCountdown{font-size:28px;}
@@ -220,20 +229,20 @@ select.field, input.field{background:var(--surface-2);border:1px solid var(--bor
 .wave-countdown-callout[hidden]{display:none;}
 .wave-countdown-callout #userCountdown{font-size:34px;}
 .wave-countdown-callout svg{width:26px;height:26px;}
-.callout.critical{border-color:rgba(208,59,59,.4);background:var(--status-critical-soft);color:#f2c9c9;}
-.callout.critical svg{color:#ff8f8f;}
+.callout.critical{border-color:rgba(208,59,59,.4);background:var(--status-critical-soft);color:var(--crit-callout-text);}
+.callout.critical svg{color:var(--crit-text);}
 /* Two-stage warning: blue blink while the (faster, less-destructive) P-wave
    is still inbound toward the user's pin -- an early heads-up -- then red
    blink once P has swept past the pin, since S (the stronger, damaging
    wave this callout counts down to) is now imminent. Matches how the rest
    of the app already signals "act now" (see quakeMarkerBlink). */
-.callout.wave-p-coming{border-color:rgba(99,164,238,.55);background:rgba(99,164,238,.12);color:#bcdcff;animation:wavePComingBlink 1.2s step-start infinite;}
-.callout.wave-p-coming svg{color:#63a4ee;}
-.callout.wave-p-coming b{color:#63a4ee;}
+.callout.wave-p-coming{border-color:rgba(99,164,238,.55);background:rgba(99,164,238,.12);color:var(--wave-p-text);animation:wavePComingBlink 1.2s step-start infinite;}
+.callout.wave-p-coming svg{color:var(--wave-p-accent);}
+.callout.wave-p-coming b{color:var(--wave-p-accent);}
 @keyframes wavePComingBlink{0%,100%{opacity:1;}50%{opacity:.55;}}
-.callout.wave-p-passed{border-color:rgba(208,59,59,.55);background:var(--status-critical-soft);color:#ffb3b3;animation:wavePPassedBlink 1s step-start infinite;}
-.callout.wave-p-passed svg{color:#ff4d4d;}
-.callout.wave-p-passed b{color:#ff4d4d;}
+.callout.wave-p-passed{border-color:rgba(208,59,59,.55);background:var(--status-critical-soft);color:var(--wave-passed-text);animation:wavePPassedBlink 1s step-start infinite;}
+.callout.wave-p-passed svg{color:var(--wave-passed-accent);}
+.callout.wave-p-passed b{color:var(--wave-passed-accent);}
 @keyframes wavePPassedBlink{0%,100%{opacity:1;}50%{opacity:.55;}}
 /* "แผ่นดินไหวตอนนี้" cards (paintNowCards), in the right panel while no simulated event is shown */
 .now-cards{display:flex;flex-direction:column;gap:12px;}
@@ -252,8 +261,8 @@ select.field, input.field{background:var(--surface-2);border:1px solid var(--bor
 .now-mag{flex:none;min-width:50px;text-align:center;border-radius:6px;padding:2px 6px;font-weight:700;color:#0a0d12;}
 .now-card details summary{cursor:pointer;font-weight:600;color:var(--ink-primary);}
 .now-card ul{margin:4px 0 8px;padding-left:20px;}
-.callout.extreme{border-color:rgba(128,0,0,.6);background:var(--status-extreme-soft);color:#f0c4c4;}
-.callout.extreme svg{color:#ffb8b8;}
+.callout.extreme{border-color:rgba(128,0,0,.6);background:var(--status-extreme-soft);color:var(--extreme-callout-text);}
+.callout.extreme svg{color:var(--extreme-text);}
 .callout b{color:var(--ink-primary);}
 
 .list-clean{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;}
@@ -316,18 +325,18 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .map-legend-bar{position:absolute;left:0;right:0;bottom:0;z-index:500;
   display:flex;flex-wrap:wrap;align-items:center;gap:5px 14px;
   padding:8px 12px;font-size:13.5px;color:var(--ink-secondary);
-  background:linear-gradient(0deg,rgba(6,9,14,.92) 0%,rgba(6,9,14,.92) 70%,rgba(6,9,14,0) 100%);
+  background:linear-gradient(0deg,var(--legend-bg) 0%,var(--legend-bg) 70%,rgba(6,9,14,0) 100%);
   border-bottom-left-radius:var(--radius-m);border-bottom-right-radius:var(--radius-m);
   pointer-events:none;}
-.leaflet-popup-content-wrapper{background:#000e1c;color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:8px;}
-.leaflet-popup-tip{background:#000e1c;border:1px solid var(--border-strong);}
+.leaflet-popup-content-wrapper{background:var(--pop-bg);color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:8px;}
+.leaflet-popup-tip{background:var(--pop-bg);border:1px solid var(--border-strong);}
 .leaflet-popup-content{font-family:var(--font-body);font-size:16px;margin:9px 12px;}
 .leaflet-popup-content b{font-family:var(--font-mono);}
 .leaflet-container a.leaflet-popup-close-button{color:var(--ink-muted);}
-.node-map-label{background:#000e1cdd;color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:5px;font-family:var(--font-mono);font-size:12px;padding:1px 6px;box-shadow:none;}
+.node-map-label{background:var(--node-label-bg);color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:5px;font-family:var(--font-mono);font-size:12px;padding:1px 6px;box-shadow:none;}
 .node-map-label::before{border-top-color:var(--border-strong);}
 .leaflet-control-zoom a{background:var(--surface-2) !important;color:var(--ink-primary) !important;border-color:var(--border-strong) !important;}
-.leaflet-control-attribution{background:rgba(10,13,18,.75) !important;color:var(--ink-faint) !important;}
+.leaflet-control-attribution{background:var(--attrib-bg) !important;color:var(--ink-faint) !important;}
 .leaflet-control-attribution a{color:var(--ink-secondary) !important;}
 .osm-dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.92) saturate(0.7);}
 .leaflet-control-layers{background:var(--surface-2) !important;color:var(--ink-primary) !important;border:1px solid var(--border-strong) !important;border-radius:8px !important;}
@@ -335,7 +344,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .leaflet-control-layers label{font-size:16px;color:var(--ink-primary) !important;}
 .leaflet-control-layers-separator{border-color:var(--border-strong) !important;}
 
-.quake-ticker{position:absolute;top:180px;right:10px;z-index:500;background:rgba(10,13,18,.92);border:1px solid var(--border-strong);border-radius:var(--radius-m);padding:9px 12px;max-width:220px;box-shadow:0 6px 18px rgba(0,0,0,.4);}
+.quake-ticker{position:absolute;top:180px;right:10px;z-index:500;background:var(--overlay-bg);border:1px solid var(--border-strong);border-radius:var(--radius-m);padding:9px 12px;max-width:220px;box-shadow:0 6px 18px rgba(0,0,0,.4);}
 .quake-ticker .tk-label{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted);display:flex;align-items:center;gap:5px;}
 .quake-ticker .tk-mag{font-family:var(--font-display);font-size:24px;font-weight:700;margin-top:2px;}
 .quake-ticker .tk-place{font-size:14px;color:var(--ink-secondary);margin-top:1px;line-height:1.3;}
@@ -350,7 +359,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
    is specifically the latest REAL event from the external USGS/EMSC/GEOFON/
    TMD feeds -- this card is ENVIRO's own currently-active event. */
 .active-event-card{position:absolute;top:10px;right:10px;z-index:520;width:222px;
-  background:rgba(10,13,18,.94);border:1px solid var(--status-critical);border-radius:var(--radius-m);
+  background:var(--overlay-bg-strong);border:1px solid var(--status-critical);border-radius:var(--radius-m);
   padding:10px 12px 11px;box-shadow:0 6px 18px rgba(0,0,0,.45);}
 .active-event-card .aec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
 .active-event-card .aec-title{display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--status-critical);}
@@ -375,7 +384,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .loc-advice-card.themed{background:var(--loc-bg,var(--surface-2));}
 .loc-advice-card svg{width:24px;height:24px;flex:none;color:var(--card-fg,var(--accent-strong));margin-top:2px;}
 .loc-advice-card .loc-title{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-muted);margin-bottom:4px;}
-.loc-advice-card .loc-text{font-size:18px;font-weight:600;line-height:1.5;color:#facc15;}
+.loc-advice-card .loc-text{font-size:18px;font-weight:600;line-height:1.5;color:var(--loc-text);}
 
 .override-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;}
 .override-btn{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;
@@ -386,9 +395,9 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .override-btn.active{background:var(--status-critical);border-color:var(--status-critical);color:#fff;}
 .override-banner{margin-top:12px;border:2px solid var(--status-critical);background:rgba(208,59,59,.16);
   border-radius:var(--radius-m);padding:14px 16px;}
-.override-banner .ob-label{display:flex;align-items:center;gap:5px;font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:#ff8f8f;margin-bottom:4px;font-weight:700;}
+.override-banner .ob-label{display:flex;align-items:center;gap:5px;font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--crit-text);margin-bottom:4px;font-weight:700;}
 .override-banner .ob-label svg{width:14px;height:14px;flex:none;}
-.override-banner .ob-text{font-size:17px;font-weight:700;color:#fff;line-height:1.5;}
+.override-banner .ob-text{font-size:17px;font-weight:700;color:var(--override-text);line-height:1.5;}
 
 
 .quake-pulse{border-radius:50%;background:var(--status-critical);box-shadow:0 0 0 0 rgba(208,59,59,.6);animation:quakePulse 2s infinite;}
@@ -413,39 +422,81 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .login-card h1{font-size:25px;}
 .login-card .sub{font-size:16px;color:var(--ink-muted);}
 .login-card input{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink-primary);padding:11px 12px;border-radius:var(--radius-s);font-size:18px;font-family:inherit;width:100%;}
-.login-error{font-size:15.5px;color:#ff8f8f;min-height:16px;}
+.login-error{font-size:15.5px;color:var(--crit-text);min-height:16px;}
 .login-demo{font-size:14px;color:var(--ink-faint);border-top:1px solid var(--border);padding-top:12px;}
 .login-demo code{font-family:var(--font-mono);background:var(--surface-2);padding:1px 5px;border-radius:4px;}
-.conn-banner{display:none;background:var(--status-critical-soft);color:#ff8f8f;font-size:15.5px;padding:8px 20px;text-align:center;}
+.conn-banner{display:none;background:var(--status-critical-soft);color:var(--crit-text);font-size:15.5px;padding:8px 20px;text-align:center;}
 .conn-banner.show{display:block;}
 .critical-ack-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;background:var(--status-extreme);color:#fff;font-size:17px;font-weight:600;padding:10px 20px;animation:quakeMarkerBlink 1.4s ease-in-out infinite;}
 .critical-ack-bar[hidden]{display:none;}
 .critical-ack-bar .btn{background:#fff;color:var(--status-extreme);border-color:#fff;flex:none;}
 
 /* ---------- embedded in BKK StreetSmart (html.embed, set in <head> when framed) ----------
-   Same look as that site's "hf" theme (web/src/index.css): near-black page, cards with a 2px cream
-   outline and a hard offset shadow, yellow pill for the active tab and primary button, Prompt text
-   and Mitr headings. The side rail becomes a row of tabs above the page; the site's own header
+   Takes the site's own look (web/src/index.css): the cream and forest tokens in light, the green
+   dark ones in .embed.dark, which the head script sets from the site's dark switch. Cards get the
+   site's 1px border and soft shadow, tabs are its segmented switch, buttons are pills, headings use
+   its display serif. The side rail becomes a row of tabs above the page; the site's own header
    already names the page, so ENVIRO's title and logo are hidden. */
 .embed{
-  --bg:#0a0c11; --plane:#0a0c11;
-  --surface-1:#121620; --surface-2:#1a1f2b; --surface-3:#222836;
-  --border:#2e3544; --border-strong:#3d4556;
-  --chart-surface:#121620; --grid:#2e3544; --axis:#3d4556;
-  --ink-primary:#f3f1ea; --ink-secondary:#cbd5e1; --ink-muted:#94a3b8; --ink-faint:#64748b;
-  --font-display:'Mitr','Prompt',system-ui,sans-serif;
-  --font-body:'Prompt',system-ui,sans-serif;
-  --radius-s:8px; --radius-m:10px; --radius-l:16px;
-  --hf-line:#e8e3d6; --hf-yellow:#ffd21e; --hf-on-yellow:#1a1a1a;
+  --bg:#fffaf0; --plane:#fffaf0;
+  --surface-1:#ffffff; --surface-2:#f6f1e4; --surface-3:#ece6d4;
+  --border:#e8e1cf; --border-strong:#b4bfb8;
+  --chart-surface:#ffffff; --grid:#e8e1cf; --axis:#b4bfb8;
+  --ink-primary:#052812; --ink-secondary:#1d3a26; --ink-muted:#5d7365; --ink-faint:#4f6657;
+  --accent:#24582a; --accent-strong:#1c4521; --accent-soft:rgba(36,88,42,.12); --accent-soft-2:rgba(36,88,42,.06);
+  --status-good:#13692c; --status-good-soft:rgba(26,127,55,.12);
+  --status-watch:#8a5a00; --status-watch-soft:rgba(202,138,4,.14);
+  --status-warn:#b4431b; --status-warn-soft:rgba(180,67,27,.12);
+  --status-critical:#cf222e; --status-critical-soft:rgba(207,34,46,.10);
+  --status-extreme:#800000; --status-extreme-soft:rgba(128,0,0,.10);
+  --status-info:#0550ae; --status-info-soft:rgba(5,80,174,.10);
+  --ok-text:#13692c; --crit-text:#b3141f; --extreme-text:#800000;
+  --crit-callout-text:#7a1116; --extreme-callout-text:#5c0000;
+  --wave-p-text:#0a3069; --wave-p-accent:#0550ae; --wave-passed-text:#8a1111; --wave-passed-accent:#b3141f;
+  --loc-text:#854d0e; --override-text:#5c0a0a; --ink-note:#5d7365; --on-primary:#ffffff;
+  --pop-bg:#ffffff; --node-label-bg:rgba(255,255,255,.92);
+  --overlay-bg:rgba(255,255,255,.92); --overlay-bg-strong:rgba(255,255,255,.94); --attrib-bg:rgba(255,255,255,.75);
+  --legend-bg:rgba(255,250,240,.92);
+  --seq-lo:#fffaf0; --seq-hi:#0550ae; --heat-text:var(--ink-primary);
+  --card-shadow:0 1px 2px rgba(5,40,18,.04), 0 8px 24px -14px rgba(5,40,18,.16);
+  --font-display:'Fraunces','Noto Serif Thai',ui-serif,Georgia,serif;
+  --font-body:'Noto Sans Thai Looped',ui-sans-serif,system-ui,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,'SFMono-Regular',monospace;
+  --radius-s:8px; --radius-m:10px; --radius-l:14px;
+}
+.embed.dark{
+  --bg:#0b1a10; --plane:#0b1a10;
+  --surface-1:#11241a; --surface-2:#183022; --surface-3:#1f3b2a;
+  --border:#22392b; --border-strong:#33503e;
+  --chart-surface:#11241a; --grid:#22392b; --axis:#33503e;
+  --ink-primary:#f6f1e4; --ink-secondary:#d5dcd3; --ink-muted:#b4bfb8; --ink-faint:#8fa096;
+  --accent:#7dbe87; --accent-strong:#9fd3a6; --accent-soft:rgba(125,190,135,.16); --accent-soft-2:rgba(125,190,135,.08);
+  --status-good:#56d364; --status-good-soft:rgba(86,211,100,.12);
+  --status-watch:#facc15; --status-watch-soft:rgba(250,204,21,.12);
+  --status-warn:#ec835a; --status-warn-soft:rgba(236,131,90,.15);
+  --status-critical:#f85149; --status-critical-soft:rgba(248,81,73,.14);
+  --status-extreme:#800000; --status-extreme-soft:rgba(128,0,0,.45);
+  --status-info:#63a4ee; --status-info-soft:rgba(99,164,238,.15);
+  --ok-text:#56d364; --crit-text:#ff7b72; --extreme-text:#ffb8b8;
+  --crit-callout-text:#f2c9c9; --extreme-callout-text:#f0c4c4;
+  --wave-p-text:#bcdcff; --wave-p-accent:#63a4ee; --wave-passed-text:#ffb3b3; --wave-passed-accent:#ff7b72;
+  --loc-text:#facc15; --override-text:#ffffff; --ink-note:#8fa096; --on-primary:#052812;
+  --pop-bg:#11241a; --node-label-bg:rgba(17,36,26,.92);
+  --overlay-bg:rgba(11,26,16,.92); --overlay-bg-strong:rgba(11,26,16,.94); --attrib-bg:rgba(11,26,16,.75);
+  --legend-bg:rgba(11,26,16,.92);
+  --seq-lo:#11241a; --seq-hi:#63a4ee;
+  --card-shadow:none;
 }
 .embed body{background:transparent;font-size:16px;}
+.embed h1,.embed h2{font-weight:500;}
+.embed h3,.embed h4{font-family:var(--font-body);}
 .embed h1,.embed h2,.embed h3,.embed h4{letter-spacing:-.01em;}
-.embed :focus-visible{outline:2px solid var(--hf-yellow);outline-offset:2px;}
+.embed :focus-visible{outline:2px solid var(--accent-strong);outline-offset:2px;}
 
 .embed .app{display:flex;flex-direction:column;gap:14px;height:100vh;padding:2px 8px 0 2px;}
 .embed .app[hidden]{display:none;}
 .embed .main{display:contents;}
-.embed .rail{order:1;flex:none;flex-direction:row;align-items:center;padding:8px;background:var(--surface-1);border:2px solid var(--hf-line);border-radius:16px;box-shadow:4px 4px 0 #000;overflow:visible;}
+.embed .rail{order:1;flex:none;flex-direction:row;align-items:center;padding:8px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-l);box-shadow:var(--card-shadow);overflow:visible;}
 .embed .conn-banner,.embed .critical-ack-bar{order:2;border-radius:12px;}
 .embed .topbar{order:3;flex:none;background:transparent;border:none;padding:0;gap:10px;}
 .embed .content{order:4;flex:1;min-height:0;padding:4px 8px 40px 2px;}
@@ -454,13 +505,13 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 
 .embed .nav{flex-direction:row;flex-wrap:wrap;gap:6px;min-width:0;}
 .embed .grid > *{min-width:0;}
-.embed .nav-item{width:auto;justify-content:flex-start;gap:10px;padding:6px 16px 6px 6px;border-radius:999px;border:2px solid transparent;}
-.embed .nav-item svg{width:32px;height:32px;padding:7px;border-radius:9px;background:var(--surface-3);color:var(--ink-muted);}
-.embed .nav-item .nav-label{display:block;font-size:15px;}
+.embed .nav-item{width:auto;justify-content:flex-start;gap:10px;padding:6px 14px 6px 6px;border-radius:10px;border:1px solid transparent;color:var(--ink-muted);}
+.embed .nav-item svg{width:32px;height:32px;padding:7px;border-radius:8px;background:var(--surface-2);color:var(--ink-muted);}
+.embed .nav-item .nav-label{display:block;font-size:15px;font-weight:600;}
 .embed .nav-item .nav-idx{display:none;}
-.embed .nav-item:hover{background:var(--surface-2);}
-.embed .nav-item.active{background:var(--hf-yellow);border-color:#000;color:var(--hf-on-yellow);box-shadow:2px 2px 0 #000;}
-.embed .nav-item.active svg{background:transparent;border:2px solid #000;padding:5px;color:var(--hf-on-yellow);}
+.embed .nav-item:hover{background:var(--surface-2);color:var(--ink-primary);}
+.embed .nav-item.active{background:var(--accent);border-color:var(--accent);color:var(--on-primary);}
+.embed .nav-item.active svg{background:color-mix(in srgb,var(--on-primary) 15%,transparent);color:var(--on-primary);}
 @media (max-width:900px){
   .embed .nav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;}
   .embed .nav-item{flex:none;}
@@ -472,12 +523,12 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .embed .rail-foot{flex-direction:row;align-items:center;gap:14px;border:none;padding:0;margin-left:auto;}
 .embed .rail-user{display:block;padding:0;font-size:13px;}
 .embed .rail-user b{display:inline;font-size:14px;margin-right:6px;}
-.embed .rail-logout{font-size:14px;text-decoration:none;color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:8px;padding:5px 12px;}
+.embed .rail-logout{font-size:14px;text-decoration:none;color:var(--ink-primary);border:1px solid var(--border-strong);border-radius:999px;padding:5px 12px;}
 .embed .rail-logout:hover{background:var(--surface-2);}
 .embed .rail-status{padding:0;}
 .embed .rail-status-text{display:block;font-size:13px;}
 
-.embed .panel,.embed .stat-tile,.embed .login-card{background:var(--surface-1);border:2px solid var(--hf-line);border-radius:16px;box-shadow:4px 4px 0 #000;}
+.embed .panel,.embed .stat-tile,.embed .login-card{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-l);box-shadow:var(--card-shadow);}
 .embed .panel .panel,.embed .panel .stat-tile{border:1px solid var(--border-strong);box-shadow:none;}
 .embed .view-head h2{font-size:22px;}
 .embed .view-head .desc{font-size:15px;}
@@ -487,15 +538,14 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .embed .stat-tile .value{font-size:28px;}
 .embed .callout{font-size:17px;}
 
-.embed .btn{font-size:15px;padding:8px 14px;border-radius:8px;border-color:var(--border-strong);background:var(--surface-1);}
+.embed .btn{font-size:15px;padding:8px 14px;border-radius:999px;border-color:var(--border-strong);background:var(--surface-1);color:var(--ink-primary);}
 .embed .btn:hover{background:var(--surface-2);}
-.embed .btn.primary{background:var(--hf-yellow);border:2px solid #000;color:var(--hf-on-yellow);box-shadow:2px 2px 0 #000;}
-.embed .btn.primary:hover{background:#f5c400;}
+.embed .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-primary);}
+.embed .btn.primary:hover{background:var(--accent-strong);}
 .embed select.field,.embed input.field,.embed .login-card input{background:var(--surface-1);border:1px solid var(--border-strong);border-radius:8px;font-size:15px;max-width:100%;}
 
-.embed .leaflet-popup-content-wrapper,.embed .leaflet-popup-tip,.embed .tip{background:var(--surface-1);border:2px solid var(--hf-line);}
-.embed .leaflet-popup-content-wrapper{border-radius:12px;box-shadow:3px 3px 0 #000;}
-.embed .toast{background:var(--surface-1);border:2px solid var(--hf-line);border-radius:12px;box-shadow:4px 4px 0 #000;}
+.embed .leaflet-popup-content-wrapper{border-radius:var(--radius-l);box-shadow:var(--card-shadow);}
+.embed .toast{background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius-l);box-shadow:var(--card-shadow);}
 .embed .login-mask{background:var(--bg);}
 
 /* Situation page for the public: what to do comes before the map, the site's header already
@@ -505,7 +555,9 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .embed #locationGuidancePanel{order:-1;}
 .embed #mapEl{height:min(680px,65vh);}
 .legend-toggle{display:none;}
-.embed .legend-toggle{display:block;position:absolute;left:10px;bottom:10px;z-index:600;font:inherit;font-size:14px;color:var(--ink-primary);background:var(--surface-1);border:2px solid var(--hf-line);border-radius:999px;padding:5px 14px;box-shadow:2px 2px 0 #000;cursor:pointer;}
+.embed .legend-toggle{display:block;position:absolute;left:10px;bottom:10px;z-index:600;font:inherit;font-size:14px;color:var(--ink-primary);background:var(--surface-1);border:1px solid var(--border-strong);border-radius:999px;padding:5px 14px;box-shadow:var(--card-shadow);cursor:pointer;}
+/* The site's light ground has no dark tiles to invert: show the map as the tile server draws it. */
+.embed:not(.dark) .osm-dark-tiles,.embed:not(.dark) .leaflet-control-layers-toggle{filter:none;}
 .embed .map-wrap:not(.legend-open) .map-legend-bar{display:none;}
 .embed .map-legend-bar{padding-bottom:52px;}
 @media (max-width:600px){.embed .topbar-chip:has(#clock){display:none;}}
@@ -515,3 +567,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .embed.guest #topSimulateScenario,.embed.guest #topSimulateSpeed,.embed.guest #topSimulateBtn{display:none;}
 .embed.guest .nav-item[data-view="stations"]{display:none;}
 .embed.guest .rail-user,.embed.guest .rail-logout{display:none;}
+/* Level chips take their fill from the server as var(--status-*). The bright dark-mode fills need black
+   text; the extreme level is dark red, so it keeps white. */
+.embed.dark .ladder-chip{color:#000;}
+.embed.dark .ladder-chip[style*="status-extreme"]{color:#fff;}

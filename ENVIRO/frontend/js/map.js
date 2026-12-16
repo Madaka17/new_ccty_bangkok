@@ -78,7 +78,7 @@ async function loadWorldLayers(){
       faultsData.faults.forEach(f=>{
         if(f.points.length < 2) return;
         L.polyline(f.points, {renderer, color:'#9085e9', weight:1, opacity:.55})
-          .bindPopup(`<b>${f.name || 'ไม่ระบุชื่อ (Unnamed)'}</b>${f.slip_type? '<br>ประเภท: '+f.slip_type:''}<br><span style="color:#8a94a6;">GEM GAF-DB</span>`)
+          .bindPopup(`<b>${f.name || 'ไม่ระบุชื่อ (Unnamed)'}</b>${f.slip_type? '<br>ประเภท: '+f.slip_type:''}<br><span style="color:var(--ink-note);">GEM GAF-DB</span>`)
           .addTo(worldFaultLayer);
       });
       const hint = document.getElementById('worldFaultHint');
@@ -176,7 +176,7 @@ async function refreshWorldQuakes(){
       (q.is_recent? ` <span style="color:var(--status-critical);font-weight:600;">● กำลัง active / เพิ่งเกิด</span>` : '')+
       `<br>แหล่งข้อมูล: ${q.source}${q.source==='TMD'?' (กรมอุตุนิยมวิทยา — เครือข่ายในประเทศไทย)':q.regional?' (ภูมิภาคเอเชียตะวันออกเฉียงใต้)':' (เหตุการณ์สำคัญทั่วโลก)'}<br>`+
       `ความลึก ${q.depth_km!=null? Math.round(q.depth_km)+' กม.':'—'} · ${q.time_ms? new Date(q.time_ms).toLocaleString('th-TH'):'—'}`+
-      (q.url? `<br><a href="${q.url}" target="_blank" rel="noopener" style="color:#63a4ee;">ดูรายละเอียด</a>` : '')+
+      (q.url? `<br><a href="${q.url}" target="_blank" rel="noopener" style="color:var(--status-info);">ดูรายละเอียด</a>` : '')+
       // Only makes sense with a real origin time to count travel-time from --
       // a handful of real feed rows come through with time_ms missing.
       (q.time_ms!=null? `<br><button type="button" class="btn" style="margin-top:6px;padding:5px 10px;font-size:13.5px;width:100%;" `+
@@ -301,10 +301,10 @@ function renderLevelGuidance(ev, rawEv){
 // isn't covered by the doc, so it keeps its own idle-state text.
 const SAFETY_URGENCY = {
   0: {bg:'var(--surface-2)', fg:'var(--ink-muted)', text:'โหมดเฝ้าระวังปกติ — ไม่ต้องดำเนินการเพิ่มเติม แต่ควรทราบตำแหน่งที่กำบังใกล้ตัวไว้เสมอ'},
-  1: {bg:'var(--status-good-soft)', fg:'#5fe05f', text:'ตรวจพบเหตุการณ์แผ่นดินไหว แต่ไม่คาดว่าจะมีผลกระทบ ณ ตำแหน่งของคุณ ระบบกำลังติดตามและตรวจสอบข้อมูล'},
+  1: {bg:'var(--status-good-soft)', fg:'var(--ok-text)', text:'ตรวจพบเหตุการณ์แผ่นดินไหว แต่ไม่คาดว่าจะมีผลกระทบ ณ ตำแหน่งของคุณ ระบบกำลังติดตามและตรวจสอบข้อมูล'},
   2: {bg:'var(--status-info-soft)', fg:'var(--status-info)', text:'คุณอาจรู้สึกแรงสั่นสะเทือนเล็กน้อย อยู่ห่างจากกระจก ชั้นวาง และสิ่งของที่อาจตก พร้อมติดตามการอัปเดต'},
   3: {bg:'var(--status-watch-soft)', fg:'var(--status-watch)', text:'คาดว่าจะรู้สึกแรงสั่นชัดเจน หยุดกิจกรรมเสี่ยงและไปยังจุดกำบังที่ใกล้ที่สุด เตรียมหมอบ–กำบัง–ยึดจับ'},
   4: {bg:'var(--status-warn-soft)', fg:'var(--status-warn)', text:'แรงสั่นอาจก่อความเสียหาย หมอบ–กำบัง–ยึดจับทันที อย่าวิ่งออกจากอาคารและห้ามใช้ลิฟต์'},
-  5: {bg:'var(--status-critical-soft)', fg:'#ff8f8f', text:'คาดว่าแรงสั่นรุนแรงมาก ป้องกันศีรษะและลำคอทันที อยู่ในจุดกำบังจนหยุดสั่น และเตรียมรับอาฟเตอร์ช็อก'},
-  6: {bg:'var(--status-extreme-soft)', fg:'#ffb8b8', text:'ภาวะวิกฤต รักษาชีวิตเป็นอันดับแรก หมอบ–กำบัง–ยึดจับ ห้ามเคลื่อนย้ายจนแรงสั่นหยุด หลังจากนั้นออกจากอาคารที่เสียหายและปฏิบัติตามคำสั่งทางการ'},
+  5: {bg:'var(--status-critical-soft)', fg:'var(--crit-text)', text:'คาดว่าแรงสั่นรุนแรงมาก ป้องกันศีรษะและลำคอทันที อยู่ในจุดกำบังจนหยุดสั่น และเตรียมรับอาฟเตอร์ช็อก'},
+  6: {bg:'var(--status-extreme-soft)', fg:'var(--extreme-text)', text:'ภาวะวิกฤต รักษาชีวิตเป็นอันดับแรก หมอบ–กำบัง–ยึดจับ ห้ามเคลื่อนย้ายจนแรงสั่นหยุด หลังจากนั้นออกจากอาคารที่เสียหายและปฏิบัติตามคำสั่งทางการ'},
 };
