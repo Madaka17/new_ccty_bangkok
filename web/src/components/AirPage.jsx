@@ -27,7 +27,7 @@ export function LevelPill({ color, level, children }) {
 
 // Bangkok calendar day of a unix time, as 'YYYY-MM-DD'
 const bkkDay = (t) => new Date(t * 1000 + 7 * 3600 * 1000).toISOString().slice(0, 10);
-const DAY_TAGS = ['วันนี้', 'พรุ่งนี้', 'มะรืนนี้'];
+const DAY_TAGS = { '-1': 'เมื่อวาน', 0: 'วันนี้', 1: 'พรุ่งนี้', 2: 'มะรืนนี้' };
 
 export function OutlookChart({ hours, label = 'กราฟแนวโน้มฝุ่น 3 วันข้างหน้า' }) {
   const [hover, setHover] = useState(null);

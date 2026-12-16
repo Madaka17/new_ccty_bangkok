@@ -91,8 +91,8 @@ export default function RoadAirPage({ isActive }) {
                     className={`cursor-pointer w-full min-h-14 px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 ${FOCUS}`}
                   >
                     <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-slate-900 truncate">{r.name}</span>
-                      {r.district && <span className="block text-xs text-slate-600 truncate">{`เขต${r.district}`}</span>}
+                      <span className="block text-sm font-semibold text-slate-900">{r.name}</span>
+                      {r.district && <span className="block text-xs text-slate-600">{`เขต${r.district}`}</span>}
                       <span className="block text-xs text-slate-600">เฉลี่ย 24 ชม. {r.avg24 ?? '—'}</span>
                       <span className="block text-xs text-slate-600">
                         {r.chance != null ? `โอกาสเกินเกณฑ์ ${r.chance}%` : 'ยังบอกโอกาสไม่ได้'}
@@ -100,7 +100,9 @@ export default function RoadAirPage({ isActive }) {
                     </span>
                     <span className="shrink-0 flex flex-col items-end gap-1">
                       {now && <LevelPill color={now.color} level={now.level}>{now.label}</LevelPill>}
-                      <span className="text-lg font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">{r.now ?? '—'}</span>
+                      <span className="text-xs text-slate-600" title="ไมโครกรัมต่อลูกบาศก์เมตร">
+                        ตอนนี้ <span className="text-lg font-semibold tabular-nums text-slate-900">{r.now ?? '—'}</span>
+                      </span>
                     </span>
                   </button>
 
@@ -110,7 +112,7 @@ export default function RoadAirPage({ isActive }) {
                       {hours.length >= 2 && (
                         <div>
                           <p className="text-xs text-slate-600 mb-1">ย้อนหลัง 24 ชม. และคาดการณ์ 48 ชม. (ค่าเฉลี่ย 24 ชม.)</p>
-                          <OutlookChart hours={hours} label={`กราฟฝุ่นรายชั่วโมงของ${r.name}`} />
+                          <OutlookChart hours={hours} label={`กราฟฝุ่นเฉลี่ย 24 ชม. ของ${r.name}`} />
                         </div>
                       )}
                       {r.peak?.pm25 != null && (
@@ -119,7 +121,7 @@ export default function RoadAirPage({ isActive }) {
                       {r.yesterday != null && <p className="text-sm text-slate-700">เมื่อวานเวลานี้ {r.yesterday}</p>}
                       {r.nearest?.length > 0 && (
                         <div>
-                          <p className="text-xs text-slate-600">สถานีใกล้เคียง</p>
+                          <p className="text-xs text-slate-600">สถานีใกล้เคียง (ค่าเฉลี่ย 24 ชม.)</p>
                           <ul className="mt-1 flex flex-col gap-1 text-sm">
                             {r.nearest.map((s, i) => (
                               <li key={`${s.name}-${i}`} className="flex justify-between gap-3">
