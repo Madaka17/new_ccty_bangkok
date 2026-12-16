@@ -14,7 +14,7 @@ const SOURCE_LINE = 'ข้อมูล: กทม., กรมควบคุม
 // Level pill: the band colour is the fill; text is dark ink, or white on the darkest band, so it stays readable
 const textOn = (level) => (level === 'very_unhealthy' ? '#ffffff' : '#1a2228');
 
-function LevelPill({ color, level, children }) {
+export function LevelPill({ color, level, children }) {
   return (
     <span
       className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold leading-4 max-w-full text-center"
@@ -29,7 +29,7 @@ function LevelPill({ color, level, children }) {
 const bkkDay = (t) => new Date(t * 1000 + 7 * 3600 * 1000).toISOString().slice(0, 10);
 const DAY_TAGS = ['วันนี้', 'พรุ่งนี้', 'มะรืนนี้'];
 
-function OutlookChart({ hours }) {
+export function OutlookChart({ hours, label = 'กราฟแนวโน้มฝุ่น 3 วันข้างหน้า' }) {
   const [hover, setHover] = useState(null);
   const boxRef = useRef(null);
   const [W, setW] = useState(320);
@@ -92,7 +92,7 @@ function OutlookChart({ hours }) {
         viewBox={`0 0 ${W} ${H}`}
         className="block w-full touch-pan-y"
         role="img"
-        aria-label="กราฟแนวโน้มฝุ่น 3 วันข้างหน้า"
+        aria-label={label}
         onPointerMove={pick}
         onPointerDown={pick}
         onPointerLeave={() => setHover(null)}

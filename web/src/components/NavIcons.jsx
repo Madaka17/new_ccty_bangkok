@@ -25,6 +25,8 @@ const P = {
   enviro: 'M2.25 12h3.75l1.5-3 2.25 7.5 3.75-12 2.25 11.25 1.5-3.75h4.5',
   // flowing water (three waves): send a flood report
   report: 'M3 7q2.25-2 4.5 0t4.5 0 4.5 0 4.5 0M3 12q2.25-2 4.5 0t4.5 0 4.5 0 4.5 0M3 17q2.25-2 4.5 0t4.5 0 4.5 0 4.5 0',
+  // a road seen in perspective with its centre line: PM2.5 by road
+  roadair: 'M8.25 21L10 3M15.75 21L14 3M12 6v2.5m0 3v2.5m0 3v2.5',
 };
 
 export default function NavIcon({ name, className = 'w-5 h-5' }) {

@@ -386,6 +386,14 @@ export async function fetchAirForecast() {
   return res.json();
 }
 
+// PM2.5 by road (the road page); null until the server's first read (202)
+export async function fetchRoadAir() {
+  const res = await fetch('/api/air/roads');
+  if (res.status === 202) return null;
+  if (!res.ok) throw new Error('road_air');
+  return res.json();
+}
+
 // ---------------------------------------------------------------- เขตของฉัน (district page)
 
 // { districts: [50 names without เขต] }
