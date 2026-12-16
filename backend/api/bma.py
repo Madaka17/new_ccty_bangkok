@@ -5,6 +5,7 @@ import asyncio
 import io
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -19,6 +20,9 @@ from backend.services import bma_scanner, SAFE_ID
 from backend.core.log import get_logger
 
 log = get_logger("Live Snapshot Error")
+
+# Own pool: slow BMA fetches must not use up asyncio's default pool shared with flood reports and patrol buttons
+_LIVE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bma-live")
 
 router = APIRouter()
 
@@ -62,7 +66,7 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
     if live:
         try:
             jpeg_bytes, stats = await loop.run_in_executor(
-                None, lambda: bma_scanner.get_live_snapshot(camid, annotate=annotate)
+                _LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid, annotate=annotate)
             )
             if jpeg_bytes:
                 return Response(
@@ -89,7 +93,7 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
         return Response(status_code=404)
 
     try:
-        raw = await loop.run_in_executor(None, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=4.0))
+        raw = await loop.run_in_executor(_LIVE_POOL, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=4.0))
         if raw:
             return Response(content=raw, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
     except Exception:
@@ -122,7 +126,7 @@ async def stream_bma_camera(camid: str, fps: float = 2.0):
             t0 = time.time()
             try:
                 # The scanner's shared live frame: viewers of one camera do not each fetch and run YOLO
-                jpeg_bytes, _ = await loop.run_in_executor(None, lambda: bma_scanner.get_live_snapshot(camid))
+                jpeg_bytes, _ = await loop.run_in_executor(_LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid))
                 if jpeg_bytes:
                     last_frame = jpeg_bytes
                     yield (b'--frame\r\n'
@@ -151,7 +155,7 @@ async def get_bma_live_analysis(camid: str):
     loop = asyncio.get_running_loop()
     try:
         jpeg_bytes, stats = await loop.run_in_executor(
-            None, lambda: bma_scanner.get_live_snapshot(camid, annotate=True)
+            _LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid, annotate=True)
         )
         if stats:
             return {

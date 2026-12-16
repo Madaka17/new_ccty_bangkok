@@ -57,7 +57,9 @@ def test_five_threads_share_one_fetch(tmp_path, monkeypatch):
     for t in threads:
         t.join()
     assert session.calls == 1
-    assert out == [(b"frame", None)] * 5
+    assert len(out) == 5
+    assert sum(v == (b"frame", None) for v in out) >= 1
+    assert all(v in ((b"frame", None), (None, None)) for v in out)
 
 
 def test_fetch_again_after_ttl(tmp_path, monkeypatch):
@@ -93,7 +95,7 @@ def test_busy_refresh_serves_young_old_frame(tmp_path, monkeypatch):
     assert session.calls == 2
 
 
-def test_busy_refresh_waits_for_old_frame(tmp_path, monkeypatch):
+def test_busy_refresh_returns_none_at_once_when_old_frame_too_old(tmp_path, monkeypatch):
     clock = _fake_clock(monkeypatch)
     session = _Session(reply=b"old")
     s = _scanner(session, tmp_path, monkeypatch)
@@ -105,14 +107,12 @@ def test_busy_refresh_waits_for_old_frame(tmp_path, monkeypatch):
     refresh = threading.Thread(target=lambda: s.get_live_snapshot("1", annotate=False))
     refresh.start()
     assert session.entered.wait(5)
-    got = []
-    waiter = threading.Thread(target=lambda: got.append(s.get_live_snapshot("1", annotate=False)))
-    waiter.start()
-    time.sleep(0.2)
+    started = time.monotonic()
+    assert s.get_live_snapshot("1", annotate=False) == (None, None)
+    assert time.monotonic() - started < 1
     session.gate.set()
     refresh.join()
-    waiter.join()
-    assert got == [(b"new", None)]
+    assert s.get_live_snapshot("1", annotate=False) == (b"new", None)
     assert session.calls == 2
 
 
@@ -169,3 +169,56 @@ def test_count_vehicles_keeps_vehicles_only():
         {"class": "motorcycles", "name": "มอไซ", "conf": 0.5, "box": [9, 9, 10, 10]},
         {"class": "trucks", "name": "บรรทุก/บัส", "conf": 0.33, "box": [0, 0, 20, 20]},
     ]
+
+
+def test_stream_repeats_cached_frame_when_live_fetch_is_busy(tmp_path, monkeypatch):
+    """(None, None) from the shared live snapshot makes the stream repeat the cached first frame, and the fetch runs on bma-live."""
+    import asyncio
+    import importlib
+    import re
+    import sys
+    from unittest.mock import MagicMock
+
+    seen_threads = []
+
+    class _Scanner:
+        cameras = [{"camid": "1"}]
+
+        def get_live_snapshot(self, camid, annotate=True):
+            seen_threads.append(threading.current_thread().name)
+            return None, None
+
+    stub = types.ModuleType("backend.services")
+    stub.bma_scanner = _Scanner()
+    stub.SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
+    stub.__getattr__ = lambda attr: MagicMock(name=attr)
+    monkeypatch.setitem(sys.modules, "backend.services", stub)
+    sys.modules.pop("backend.api.bma", None)
+    try:
+        bma = importlib.import_module("backend.api.bma")
+        monkeypatch.setattr(bma, "DATA_DIR", str(tmp_path))
+        cache = tmp_path / "cache" / "bma_snapshots"
+        cache.mkdir(parents=True)
+        (cache / "1.jpg").write_bytes(b"cached")
+        monkeypatch.setattr(bma.stale_stamp, "stamp_file", lambda path: open(path, "rb").read())
+        real_sleep = asyncio.sleep
+
+        async def fast_sleep(_seconds):
+            await real_sleep(0)
+        monkeypatch.setattr(bma.asyncio, "sleep", fast_sleep)
+
+        async def take():
+            response = await bma.stream_bma_camera("1", fps=2.0)
+            body = response.body_iterator
+            chunks = [await body.__anext__() for _ in range(3)]
+            await body.aclose()
+            return chunks
+
+        chunks = asyncio.run(take())
+    finally:
+        sys.modules.pop("backend.api.bma", None)
+
+    assert len(chunks) == 3
+    assert all(b"cached" in c for c in chunks)
+    assert len(seen_threads) >= 2
+    assert all(name.startswith("bma-live") for name in seen_threads)

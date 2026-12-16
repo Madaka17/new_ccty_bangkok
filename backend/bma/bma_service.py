@@ -740,9 +740,10 @@ class BmaScanner:
             slot = self._live.setdefault((str(camid), annotate), {"lock": threading.Lock(), "at": float("-inf"), "value": (None, None)})
         lock = slot["lock"]
         if not lock.acquire(blocking=False):
+            # never wait: a slow BMA site would hold a thread of the shared pool for up to 45 s
             if time.monotonic() - slot["at"] < LIVE_MAX_AGE:
                 return slot["value"]
-            lock.acquire()
+            return None, None
         try:
             if time.monotonic() - slot["at"] < LIVE_TTL:   # the wait may have ended with a fresh frame
                 return slot["value"]
