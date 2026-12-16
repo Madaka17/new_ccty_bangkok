@@ -225,7 +225,7 @@ class UserReports:
         try:
             v = local_llm.json_object(text)
         except ValueError as e:
-            log.warning(f"check of {rid} unreadable: {str(text)[:120]}")
+            log.warning(f"check of {rid} unreadable: {type(e).__name__}, {len(text)} chars")   # no reply text: it can quote the note
             return "unreadable"
         level = str(v.get("level") or "none").lower()
         ok = v.get("fit") is True and (v.get("flood") is True or not row["has_photo"])

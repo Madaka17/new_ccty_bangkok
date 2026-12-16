@@ -143,3 +143,21 @@ def test_unreadable_reply_creates_a_pending_report_with_the_pending_message(repo
     result = reports.create(payload(note="น้ำท่วม"))
     assert result["status"] == "pending"
     assert result["message"] == "ได้รับแล้ว กำลังรอ AI ตรวจ จะขึ้นแผนที่เมื่อผ่าน"
+
+
+def test_unreadable_reply_text_is_not_written_to_the_log(reports, monkeypatch):
+    lines = []
+
+    class Log:
+        def warning(self, message):
+            lines.append(message)
+
+    monkeypatch.setattr(ur, "log", Log())
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: False)
+    rid = reports.create(payload(note="น้ำท่วม"))["id"]
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: "ติดต่อ 0812345678 ค่ะ")
+    assert reports._check(rid) == "unreadable"
+    output = "\n".join(lines)
+    assert "0812345678" not in output
+    assert "unreadable" in output
