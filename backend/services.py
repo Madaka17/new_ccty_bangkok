@@ -44,6 +44,7 @@ from backend.vision.yolo_switch import YoloSwitch, yolo_allowed
 from backend.water import north_flow, water_service
 from backend.water.air_forecast import air_forecast
 from backend.water.air_service import air
+from backend.water.road_air import road_air
 from backend.water.bkk_districts import BkkDistricts
 from backend.water.flood_feeds import hdms_floods, js100_floods, tmd_warnings, traffy_reports
 from backend.water.flood_service import flood_roads
@@ -276,6 +277,7 @@ def start():
     guidance.start()
     air.start()
     air_forecast.start()
+    road_air.start()
     nasa_feeds.start()
     flood_roads.start()
     flood_cams.start()
