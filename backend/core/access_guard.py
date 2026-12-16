@@ -45,6 +45,7 @@ from collections import deque
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from backend.core import security_log
 from backend.core.instance import DATA_DIR
@@ -349,10 +350,13 @@ async def _body_over(request: Request, limit: int) -> bool:
         except ValueError:
             return False
     body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > limit:
-            return True
+    try:
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > limit:
+                return True
+    except ClientDisconnect:
+        return True   # nobody is left to answer
     request._body = bytes(body)
     return False
 

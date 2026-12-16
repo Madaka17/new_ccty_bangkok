@@ -373,3 +373,25 @@ def test_bad_self_check_header_records_real_kind(monkeypatch):
     r = c.get("/.env", headers={access_guard.SELF_CHECK_HEADER: "0" * 32})
     assert r.status_code == 404
     assert [x[0] for x in fake.calls] == ["probe"]
+
+
+def test_upload_dropped_mid_stream_is_refused_quietly():
+    import asyncio
+    from starlette.requests import ClientDisconnect
+
+    class _Dropped:
+        headers = {}
+
+        async def stream(self):
+            yield b"partial"
+            raise ClientDisconnect()
+
+    assert asyncio.run(access_guard._body_over(_Dropped(), 1000)) is True
+
+
+def test_empty_chunked_body_reaches_handler(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/telemetry/view", content=iter([]),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "got": None}
