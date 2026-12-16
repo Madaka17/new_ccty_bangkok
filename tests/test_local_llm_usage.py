@@ -1,7 +1,47 @@
 """local_llm.note_cloud: Gemini and Claude replies are counted under the module that made the call."""
+import itertools
 from types import SimpleNamespace
 
+import pytest
+import requests
+
 from backend.core import local_llm
+
+ENV = ("LOCAL_LLM_API_KEY", "LOCAL_LLM_API_KEY_2", "VISION_LLM_API_KEY", "VISION_LLM_API_KEY_2", "LOCAL_LLM_URL")
+OK = b'{"choices":[{"message":{"content":"ok"}}]}'
+
+
+def _env(monkeypatch, **values):
+    for name in ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("LOCAL_LLM_URL", "http://gateway.test/v1")
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+
+def _answers(monkeypatch, *codes, body=OK):
+    """Each request gets the next status in codes (the last one repeats). Returns the Authorization headers sent."""
+    sent = []
+    replies = iter(codes)
+
+    def post(url, json=None, headers=None, timeout=None):
+        sent.append((headers or {}).get("Authorization"))
+        resp = requests.Response()
+        resp.status_code = next(replies, codes[-1])
+        resp._content = body
+        resp.headers["content-type"] = "application/json"
+        return resp
+    monkeypatch.setattr(local_llm.requests, "post", post)
+    return sent
+
+
+@pytest.fixture
+def llm(monkeypatch):
+    monkeypatch.setattr(local_llm, "_usage", local_llm.deque())
+    monkeypatch.setattr(local_llm, "_turn", itertools.count())
+    sleeps = []
+    monkeypatch.setattr(local_llm.time, "sleep", sleeps.append)
+    return sleeps
 
 
 def _mine():
@@ -50,3 +90,61 @@ def test_429_logs_which_limit_without_the_key(monkeypatch, capsys):
     assert "[LocalLLM] 429 for tests.x" in out and "max_parallel_requests: 3" in out
     assert "retry-after" in out and "x-ratelimit-remaining-requests" in out
     assert "3f2a9c1e" not in out and "sk-abc123" not in out
+
+
+def test_two_keys_alternate_between_calls(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1", LOCAL_LLM_API_KEY_2="k2")
+    sent = _answers(monkeypatch, 200)
+    client = local_llm.Client()
+    client.chat([{"role": "user", "content": "hi"}])
+    client.chat([{"role": "user", "content": "hi"}])
+    assert sent == ["Bearer k1", "Bearer k2"]
+
+
+def test_429_on_first_key_goes_to_the_other_without_waiting(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1", LOCAL_LLM_API_KEY_2="k2")
+    sent = _answers(monkeypatch, 429, 200)
+    assert local_llm.Client().chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert sent == ["Bearer k1", "Bearer k2"]
+    assert llm == []
+
+
+def test_403_on_first_key_goes_to_the_other(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1", LOCAL_LLM_API_KEY_2="k2")
+    sent = _answers(monkeypatch, 403, 200)
+    assert local_llm.Client().chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert sent == ["Bearer k1", "Bearer k2"]
+
+
+def test_one_key_403_is_not_retried(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+    sent = _answers(monkeypatch, 403)
+    with pytest.raises(requests.HTTPError):
+        local_llm.Client().chat([{"role": "user", "content": "hi"}])
+    assert len(sent) == 1
+
+
+def test_vision_with_own_key_does_not_inherit_local_second_key(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="l1", LOCAL_LLM_API_KEY_2="l2", VISION_LLM_API_KEY="v1")
+    assert local_llm.Client("VISION_LLM").api_keys == ["v1"]
+
+
+def test_vision_with_own_keys_uses_both(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="l1", LOCAL_LLM_API_KEY_2="l2",
+         VISION_LLM_API_KEY="v1", VISION_LLM_API_KEY_2="v2")
+    assert local_llm.Client("VISION_LLM").api_keys == ["v1", "v2"]
+
+
+def test_vision_without_own_key_inherits_both_local_keys(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="l1", LOCAL_LLM_API_KEY_2="l2")
+    assert local_llm.Client("VISION_LLM").api_keys == ["l1", "l2"]
+
+
+def test_nvapi_key_in_429_body_is_not_logged(monkeypatch, llm, capsys):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+    monkeypatch.setattr(local_llm, "RETRY_429", (0, 0))
+    _answers(monkeypatch, 429, body=b'{"error":{"message":"bad key nvapi-SECRET123abc and tm_live_XYZ789"}}')
+    with pytest.raises(requests.HTTPError):
+        local_llm.Client().chat([{"role": "user", "content": "hi"}])
+    out = capsys.readouterr().out
+    assert "SECRET123abc" not in out and "XYZ789" not in out and "<key>" in out
