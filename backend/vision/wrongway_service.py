@@ -29,22 +29,19 @@ import json
 from backend.core.atomic_file import write_json_atomic
 import os
 import queue
-import sqlite3
 import threading
 import time
-from datetime import datetime
 
 import cv2
 import numpy as np
 
-from backend.core import local_llm
 from backend.core.hourly_budget import HourlyBudget
 from backend.core.instance import DEFAULT_BMA_DATA_DIR
 from backend.core.instance import model_path  # weights/ first, then the project root
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import PatrolStore, archive_evidence, ask_cloud_vision, clean_cache_dir
+from backend.vision.patrol_common import Patrol, PatrolStore, archive_evidence, ask_cloud_vision
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -86,10 +83,6 @@ CLS_MAX_CROPS = int(os.getenv("WRONGWAY_MAX_CROPS", "24"))
 MAX_PER_HOUR = int(os.getenv("WRONGWAY_MAX_PER_HOUR", "120"))
 AGENT_MIN_CONF = 0.7
 WORKERS = int(os.getenv("WRONGWAY_WORKERS", "3"))
-AGENT_BACKOFF_S = 600
-RATE_BACKOFF_S = 60
-PENDING_RETRY_S = 300
-CACHE_KEEP_H = 48
 CROP_MARGIN = 0.5
 CROP_MIN_SIDE = 320
 VERDICT_TH = {"pending": "รอตรวจ", "wrong_way": "ขับย้อนศร", "ok": "ไม่ย้อนศร", "unclear": "มองไม่ชัด", "error": "ตรวจไม่สำเร็จ"}
@@ -182,7 +175,32 @@ class HeadingField:
         return out
 
 
-class WrongWayPatrol:
+class WrongWayPatrol(Patrol):
+    table, api, bad_verdict = "wrongway_checks", "/api/wrongway", "wrong_way"
+    today_verdicts = ("wrong_way", "ok")
+    verdict_th = VERDICT_TH
+    log = log
+
+    @property
+    def cache_dir(self):
+        return CACHE_DIR
+
+    @property
+    def archive_dir(self):
+        return ARCHIVE_DIR
+
+    @property
+    def gemini_model(self):
+        return AGENT_MODEL
+
+    @property
+    def cooldown(self):
+        return COOLDOWN
+
+    @property
+    def per_camera(self):
+        return PER_CAM
+
     def __init__(self, db_path, vision=None, scanner=None, load_models=True):
         """vision: IncidentManager-like object with .provider/.client. scanner: BmaScanner (for check_now)."""
         self.db_path = db_path
@@ -206,6 +224,7 @@ class WrongWayPatrol:
         self.det_names = {}
         self.cls = None
         self._det_lock = threading.Lock()
+        self._switched_off = not load_models   # YOLO off: no cloud calls on leftovers either
         if load_models:
             self.load_models()
         for _ in range(WORKERS):
@@ -234,18 +253,6 @@ class WrongWayPatrol:
         )""",
                                   "CREATE INDEX IF NOT EXISTS wrongway_checks_ts ON wrongway_checks(ts)", self.lock)
 
-    def _init_db(self):
-        self._store.init()
-
-    def _db(self):
-        return self._store.connect()
-
-    def _insert(self, row):
-        self._store.insert(row)
-
-    def _update(self, wid, **fields):
-        self._store.update(wid, **fields)
-
     @staticmethod
     def crop_path(wid):
         return os.path.join(CACHE_DIR, f"{safe_id(wid)}.jpg")
@@ -258,6 +265,10 @@ class WrongWayPatrol:
     def boxed_path(wid):
         """The frame with the red box only: what the cloud agent sees."""
         return os.path.join(CACHE_DIR, f"{safe_id(wid)}_box.jpg")
+
+    def evidence_path(self, wid):
+        """The picture a pending check still needs: the frame."""
+        return self.frame_path(wid)
 
     def load_models(self):
         """Load the heading classifier, falling back to the detector. No-op when a model is already loaded."""
@@ -290,8 +301,10 @@ class WrongWayPatrol:
         with self._det_lock:
             if self.cls is None and self.det is None:
                 self.cls, self.det, self.det_names = cls, det, det_names
+        self._switched_off = False
 
     def unload_models(self):
+        self._switched_off = True
         with self._det_lock:
             self.cls = None
             self.det = None
@@ -429,7 +442,7 @@ class WrongWayPatrol:
             self._insert((wid, int(now), camid, cam.get("title") or cam.get("short_title") or camid, cam.get("district"),
                           json.dumps(list(box)), HEADINGS[head], HEADINGS[known], round(conf, 3),
                           "pending", None, None, None, None))
-            self._queue.put((wid, camid, cam, crop, marked, boxed))
+            self._queue.put((wid, camid, cam, crop, marked, "auto", boxed))
             ids.append(wid)
         self._last_boxes[camid] = [c[4] for c in cands[:PER_CAM]]
         return ids
@@ -489,40 +502,10 @@ class WrongWayPatrol:
         return {"ok": True, "camid": str(camid), "captures": ids, "field": fl, "message": msg}
 
     # ------------------------------------------------------------ analysis
-    def _budget_ok(self, now):
-        if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S):
-            return False
-        return self._budget.allows(now)
-
-    def _agent_reason(self, now):
-        if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S):
-            return "AI ตรวจซ้ำพักชั่วคราว: " + self.agent_error["message"]
-        return "ใช้ AI ตรวจซ้ำครบโควตาชั่วโมงนี้แล้ว"
-
-    def _worker(self):
-        while True:
-            wid, camid, cam, crop, marked, boxed = self._queue.get()
-            try:
-                self._analyse(wid, camid, cam, crop, marked, boxed=boxed)
-            except Exception as e:  # noqa: BLE001
-                log.warning(f"check failed {wid}: {e}")
-                self._update(wid, verdict="error", note=str(e)[:200])
-            finally:
-                self._queue.task_done()
-
-    def _row(self, wid):
-        with self.lock:
-            conn = self._db()
-            row = conn.execute("SELECT * FROM wrongway_checks WHERE id = ?", (wid,)).fetchone()
-            conn.close()
-        return self._decorate(dict(row)) if row else None
-
     def _decorate(self, r):
-        r["verdict_th"] = VERDICT_TH.get(r["verdict"], r["verdict"])
+        r = super()._decorate(r)
         r["heading_th"] = HEADING_TH.get(r.get("heading"), r.get("heading"))
         r["expected_th"] = HEADING_TH.get(r.get("expected"), r.get("expected"))
-        r["box"] = json.loads(r["box"]) if r.get("box") else None
-        r["crop"], r["frame"] = f"/api/wrongway/{r['id']}/crop", f"/api/wrongway/{r['id']}/frame"
         return r
 
     def _analyse(self, wid, camid, cam, crop, marked, agent="auto", boxed=None):
@@ -550,18 +533,13 @@ class WrongWayPatrol:
             text = self._ask(jpeg, context)
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            if "429" in msg or "RATE_LIMIT" in msg:
-                self.agent_error = {"ts": now, "message": "เรียกใช้ถี่เกินไป", "for": RATE_BACKOFF_S}
-            elif any(k in msg for k in ("402", "401", "400", "RESOURCE_EXHAUSTED", "credits", "API key")):
-                short = "โควตา AI หมด" if ("402" in msg or "credits" in msg or "RESOURCE_EXHAUSTED" in msg) else "ตั้งค่า AI ไม่ถูกต้อง"
-                self.agent_error = {"ts": now, "message": short, "for": AGENT_BACKOFF_S}
+            self._note_agent_error(msg, now)
             log.warning(f"cloud agent error: {msg[:160]}")
             self._update(wid, verdict="pending", note=f"{local_note} · รอ AI ตรวจซ้ำ (AI ไม่ตอบ)")
             return
         self.agent_error = None
         self.last_check = int(now)
-        start, end = text.find("{"), text.rfind("}")
-        v = json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+        v = self._reply_json(text)
         wrong = bool(v.get("wrong_way"))
         conf = float(v.get("confidence", 0) or 0)
         note = (v.get("note_th") or "").strip()[:300]
@@ -611,8 +589,7 @@ class WrongWayPatrol:
         if agent != "local" and not self.provider():
             return {"ok": False, "error": "ไม่มี API key ของ Gemini/Claude"}
         camid = row["camid"]
-        cam = next((c for c in (self.scanner.cameras if self.scanner else []) if str(c.get("camid")) == camid), None) \
-            or {"camid": camid, "title": row["title"], "district": row["district"]}
+        cam = self._camera(camid, row)
         marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR)
         crop = cv2.imdecode(np.fromfile(crop_p, np.uint8), cv2.IMREAD_COLOR) if os.path.exists(crop_p) else marked
         box_p = self.boxed_path(wid)
@@ -624,40 +601,6 @@ class WrongWayPatrol:
             return {"ok": False, "error": str(e)[:200]}
         return {"ok": True, "item": self._row(wid)}
 
-    def _resume_pending(self):
-        """Every PENDING_RETRY_S, ask the cloud agent again about the checks it could not take (budget, rate
-        limit, no answer), newest first, while the hourly budget lasts."""
-        time.sleep(20)
-        while True:
-            if self.provider() and self._budget_ok(time.time()):
-                with self.lock:
-                    conn = self._db()
-                    ids = [r["id"] for r in conn.execute(
-                        "SELECT id FROM wrongway_checks WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
-                        (int(time.time() - CACHE_KEEP_H * 3600),))]
-                    conn.close()
-                for wid in ids:
-                    if not self._budget_ok(time.time()):
-                        break
-                    if os.path.exists(self.frame_path(wid)):
-                        self.reanalyse(wid, "auto")
-            time.sleep(PENDING_RETRY_S)
-
-    def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
-        with self.lock:
-            conn = self._db()
-            ids = [r["id"] for r in conn.execute(
-                "SELECT id FROM wrongway_checks WHERE ts >= ? AND verdict IN ('unclear','error','pending') ORDER BY ts DESC LIMIT ?",
-                (int(time.time() - hours * 3600), limit))]
-            conn.close()
-        ids = [w for w in ids if os.path.exists(self.frame_path(w))]
-
-        def run():
-            for wid in ids:
-                self.reanalyse(wid, agent)
-        threading.Thread(target=run, daemon=True).start()
-        return {"ok": True, "queued": len(ids), "agent": agent}
-
     def dismiss(self, wid):
         """A person looked and it is not a violation (parked car, turning vehicle): keep the row as 'ok'."""
         if not self._row(wid):
@@ -667,74 +610,22 @@ class WrongWayPatrol:
 
     # ------------------------------------------------------------ API
     def status(self):
-        now = time.time()
-        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            today = {r["verdict"]: r["n"] for r in conn.execute(
-                "SELECT verdict, COUNT(*) n FROM wrongway_checks WHERE ts >= ? GROUP BY verdict", (day0,))}
-            total = conn.execute("SELECT COUNT(*) FROM wrongway_checks WHERE verdict = 'wrong_way'").fetchone()[0]
-            conn.close()
+        s = super().status()
         learned = sum(1 for f in self.fields.values() if f.summary()["known"] > 0)
-        return {
-            "updated": int(now), "enabled": self.enabled(), "detector": self.model_name(),
-            "detector_path": CLS_PATH if self.cls is not None else DET_PATH, "agent": self.provider() or "off",
-            "agent_model": local_llm.vision.model if self.provider() == "qwen"
-            else AGENT_MODEL if self.provider() == "gemini"
-            else (os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5") if self.provider() else None),
-            "archive_dir": ARCHIVE_DIR, "archive_ok": os.path.isdir(os.path.dirname(ARCHIVE_DIR.rstrip("/\\"))),
-            "calls_last_hour": self._budget.used(now), "calls_per_hour_max": MAX_PER_HOUR, "queue": self._queue.qsize(),
-            "agent_error": (self.agent_error["message"] if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S) else None),
-            "last_check": self.last_check, "cooldown_s": COOLDOWN, "per_camera": PER_CAM, "min_votes": HEADING_MIN_VOTES,
-            "frames_seen": self.frames_seen, "cameras_seen": len(self.fields), "cameras_learned": learned,
-            "today": {"captures": sum(today.values()), "pending": today.get("pending", 0), "wrong_way": today.get("wrong_way", 0),
-                      "ok": today.get("ok", 0), "unclear": today.get("unclear", 0) + today.get("error", 0)},
-            "total_wrong_way": total,
-        }
+        s.update({"detector": self.model_name(), "detector_path": CLS_PATH if self.cls is not None else DET_PATH,
+                  "min_votes": HEADING_MIN_VOTES, "frames_seen": self.frames_seen, "cameras_seen": len(self.fields),
+                  "cameras_learned": learned})
+        return s
 
-    def recent(self, hours=24, verdict=None, camid=None, limit=200):
-        q, args = "SELECT * FROM wrongway_checks WHERE ts >= ?", [int(time.time() - hours * 3600)]
-        if verdict:
-            q += " AND verdict = ?"
-            args.append(verdict)
-        if camid:
-            q += " AND camid = ?"
-            args.append(str(camid))
-        q += " ORDER BY ts DESC LIMIT ?"
-        args.append(limit)
-        with self.lock:
-            conn = self._db()
-            rows = [self._decorate(dict(r)) for r in conn.execute(q, args)]
-            conn.close()
-        return {"updated": int(time.time()), "hours": hours, "items": rows}
+    def _camera_fields(self, cid, live):
+        fl = self.fields.get(cid)
+        fs = fl.summary() if fl else {"known": 0, "active": 0, "votes": 0}
+        return {"known": fs["known"], "active": fs["active"], "votes": fs["votes"]}
 
     def cameras(self):
-        """Every BMA camera with how much of its heading field is learned and today's results."""
-        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            stats = {}
-            for r in conn.execute("SELECT camid, verdict, COUNT(*) n, MAX(ts) last FROM wrongway_checks WHERE ts >= ? GROUP BY camid, verdict", (day0,)):
-                s = stats.setdefault(r["camid"], {"captures": 0, "wrong_way": 0, "last": 0})
-                s["captures"] += r["n"]
-                if r["verdict"] == "wrong_way":
-                    s["wrong_way"] += r["n"]
-                s["last"] = max(s["last"], r["last"] or 0)
-            conn.close()
-        latest = {str(c.get("camid")): c for c in (self.scanner.db.get_all_latest() if self.scanner else [])}
-        items = []
-        for cam in (self.scanner.cameras if self.scanner else []):
-            cid = str(cam.get("camid"))
-            live = latest.get(cid, {})
-            s = stats.get(cid, {"captures": 0, "wrong_way": 0, "last": 0})
-            fl = self.fields.get(cid)
-            fs = fl.summary() if fl else {"known": 0, "active": 0, "votes": 0}
-            items.append({"camid": cid, "title": cam.get("title") or cam.get("short_title") or cid, "district": cam.get("district"),
-                          "status": live.get("status") or "unknown", "total": live.get("total") or 0,
-                          "known": fs["known"], "active": fs["active"], "votes": fs["votes"],
-                          "captures": s["captures"], "wrong_way": s["wrong_way"], "last": s["last"]})
-        items.sort(key=lambda c: (-c["wrong_way"], -c["captures"], -c["known"], -c["total"]))
-        return {"updated": int(time.time()), "total": len(items), "items": items}
+        out = super().cameras()
+        out["items"].sort(key=lambda c: (-c["wrong_way"], -c["captures"], -c["known"], -c["total"]))
+        return out
 
     def field_cells(self, camid):
         fl = self.fields.get(str(camid))
@@ -744,14 +635,6 @@ class WrongWayPatrol:
                 "summary": fl.summary() if fl else None, "cells": fl.cells() if fl else []}
 
     # ------------------------------------------------------------ housekeeping
-    def _cleanup_loop(self):
-        while True:
-            time.sleep(1800)
-            cutoff = time.time() - CACHE_KEEP_H * 3600
-            try:
-                clean_cache_dir(CACHE_DIR, cutoff)
-                self._store.delete_older(cutoff, "wrong_way")
-                for fl in list(self.fields.values()):
-                    fl.save(force=True)
-            except (OSError, sqlite3.Error) as e:
-                log.warning(f"cleanup failed: {e}")   # keep the thread alive for the next round
+    def _cleanup_extra(self):
+        for fl in list(self.fields.values()):
+            fl.save(force=True)
