@@ -79,7 +79,7 @@ def flow_th(flow):
 
 
 def _fmt_road(r):
-    jam = f", ติดยาว {r['red_km']} กม." if r.get("red_km") else ""
+    jam = f", ติดยาว {r.get('jam_km', r.get('red_km'))} กม." if r.get("jam_km", r.get("red_km")) else ""
     return f"- {r['name']}: {flow_th(r.get('flow'))}{jam} (ช่วงที่มีข้อมูล {r['length_km']} กม.)"
 
 
