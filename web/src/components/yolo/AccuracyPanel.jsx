@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Card, SectionHeader, Badge, Button, EmptyState, Skeleton } from '../dashboard/ui.jsx';
+import { Card, Badge, Button, EmptyState, Skeleton } from '../dashboard/ui.jsx';
 import { fmtNum, fmtDuration, fmtDateTime } from '../dashboard/format.js';
 import { addAIAccuracy, deleteAIAccuracy, fetchAIAccuracy, resetAIPassed } from '../../lib/api.js';
 

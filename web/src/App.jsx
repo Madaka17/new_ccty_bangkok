@@ -95,7 +95,7 @@ export default function App() {
  const [aiCamid, setAiCamid] = useState('ITICM_BMAMI0188');
  const [cameraTab, setCameraTab] = useState(() => CAMERA_TAB_LINKS[window.location.hash.replace(/^#\/?/, '')] || 'live');
  const [pendingQuestion, setPendingQuestion] = useState('');
- const [aiActive, setAiActive] = useState(false);
+ const [, setAiActive] = useState(false);
  const [toast, setToast] = useState('');
  const [incidents, setIncidents] = useState(null);
  const [camStatus, setCamStatus] = useState({}); // camid -> latest AI measurement (level, rate, ...)
