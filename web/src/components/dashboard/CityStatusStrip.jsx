@@ -150,7 +150,7 @@ export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents
     { id: 'water', q: 'ฝนและน้ำ', a: wc.status, say: wc.status, tone: wc.tone, known: wc.known, at: waterAt, limit: FRESH_LIMIT.water, go: () => onNavigate('water') },
     { id: 'report', q: 'มีคนแจ้งว่าน้ำท่วมไหม', sub: 'ใน 6 ชม.', a: repStatus, say: `คนแจ้งว่าน้ำท่วม ${repStatus}`, note: repNote, tone: repTone, known: citizen != null, at: traffy?.updated_at, limit: FRESH_LIMIT.report, go: () => onNavigate('water') },
     { id: 'weather', q: weather?.mine ? 'อากาศตรงนี้' : 'อากาศ กทม.', a: weatherStatus, say: weatherStatus, tone: weather?.tone || 'neutral', known: !!weather, at: weather?.updated_at, limit: FRESH_LIMIT.weather, go: () => onNavigate('water') },
-    { id: 'air', q: 'ฝุ่น PM2.5', a: pm == null ? airStatus : `${pm} · ${bkkAverage(air?.items).label}`, say: `ฝุ่น PM2.5 ${pm ?? ''} ${airStatus}`, tone: airTone, known: pm != null, at: air?.source_ts || air?.updated_at, limit: FRESH_LIMIT.air, go: () => onNavigate('air') },
+    { id: 'air', q: 'ฝุ่น PM2.5', sub: 'เฉลี่ยทั้ง กทม.', a: pm == null ? airStatus : `${pm} · ${bkkAverage(air?.items).label}`, say: `ฝุ่น PM2.5 กทม. ${pm ?? ''} ${airStatus}`, tone: airTone, known: pm != null, at: air?.source_ts || air?.updated_at, limit: FRESH_LIMIT.air, go: () => onNavigate('air') },
   ];
   // The summary: one answer word and one sentence, made from the six answers (rules, no AI: lib/cityVerdict.js)
   const { care, calm, pending, old: _old, ...verdict } = cityVerdict({ items, trafficTone, flooding, avoid: avoid || [] });
