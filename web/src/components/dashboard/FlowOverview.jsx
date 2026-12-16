@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { motion } from 'framer-motion';
 import CountUp from '../fx/CountUp.jsx';
 import { Card, Badge, Skeleton, ErrorState, FOCUS } from './ui.jsx';
 import { STATUS, flowLevel, fmtNum, fmtTime } from './format.js';
@@ -7,8 +6,8 @@ import BmaSiteNotice, { bmaSiteDown } from '../bma/BmaSiteNotice.jsx';
 import { fetchTrafficNear } from '../../lib/api.js';
 import { roughWarning } from '../../lib/geo.js';
 
-// Horizontal HUD meter: gradient track (red -> amber -> green), threshold ticks at the
-// flowLevel cut-offs, a flat marker at the current value. Replaces the old ring gauge.
+// Horizontal meter: the three zones toned down (red, amber, green), ticks at the flowLevel cut-offs, the part up to
+// the current value lit, and a flat marker on it.
 // Every position is a percentage of the track, so the meter follows the card width when the window changes.
 const ZONES = [
   { from: 0, to: 45, label: 'ติดขัด', key: 'red' },
@@ -26,31 +25,16 @@ function Meter({ value, colorHex }) {
           className="absolute inset-0 rounded-full opacity-40"
           style={{ background: 'linear-gradient(90deg, #dc2626 0%, #dc2626 45%, #d97706 45%, #d97706 75%, #059669 75%, #059669 100%)' }}
         />
-        {/* lit portion up to the value, flat. Both ends are percentages ('0%' too: mixed units would make framer-motion
-            fix them in px). */}
-        <motion.div
-          className="absolute inset-y-0 left-0 rounded-full overflow-hidden"
-          initial={{ width: '0%' }}
-          animate={{ width: `${v}%` }}
-          transition={{ type: 'spring', stiffness: 60, damping: 18 }}
-          style={{ background: colorHex }}
-        >
-          <span className="meter-sheen" aria-hidden="true" />
-        </motion.div>
+        <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${v}%`, background: colorHex }} />
         {/* threshold ticks */}
         {[45, 75].map((t) => (
           <span key={t} className="absolute top-[-4px] bottom-[-4px] w-px bg-slate-300" style={{ left: `${t}%` }} aria-hidden="true" />
         ))}
-        {/* marker */}
-        <motion.div
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2"
-          initial={{ left: '0%' }}
-          animate={{ left: `${v}%` }}
-          transition={{ type: 'spring', stiffness: 60, damping: 18 }}
+        <span
           aria-hidden="true"
-        >
-          <span className="block w-5 h-5 rounded-full border-2 border-[var(--c-surface)]" style={{ background: colorHex, boxShadow: '0 1px 3px rgba(1, 4, 9, 0.45)' }} />
-        </motion.div>
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-5 h-5 rounded-full border-2 border-[var(--c-surface)]"
+          style={{ left: `${v}%`, background: colorHex }}
+        />
       </div>
       <div className="relative mt-2 h-5 text-xs text-slate-500">
         {ZONES.map((z) => (
@@ -89,7 +73,7 @@ function DeltaText({ d }) {
 
 const BANGKOK = '10';
 const areaName = (pcode, name) => (pcode === BANGKOK ? `เขต${name}` : `อ.${name}`);
-const SELECT = `cursor-pointer rounded-lg border border-slate-300 bg-white text-slate-700 px-2 h-8 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed ${FOCUS}`;
+const SELECT = `cursor-pointer rounded-md border border-slate-300 bg-white text-slate-700 px-2 h-11 sm:h-9 text-xs font-medium disabled:opacity-50 disabled:cursor-not-allowed ${FOCUS}`;
 const TOP = 8;
 const EVENT_TH = { accident: 'อุบัติเหตุ', breakdown: 'รถเสีย', closed: 'ถนนปิด', diversion: 'เบี่ยงจราจร', flood: 'น้ำท่วม' };
 const EVENT_TONE = { accident: 'text-red-700', breakdown: 'text-amber-700', closed: 'text-red-700', diversion: 'text-amber-700', flood: 'text-blue-700' };
@@ -100,10 +84,12 @@ function worstFirst(list) {
   return list.filter((a) => a.flow != null).sort((a, b) => b.red_km - a.red_km || a.flow - b.flow);
 }
 
-// Ranking of the provinces (none picked) or of the districts of the picked province; a tap picks the row
+// Ranking of the provinces (none picked) or of the districts of the picked province; a tap picks the row. The bar is
+// the km of jam the list is sorted by, against the first row; the score keeps its state colour.
 function AreaRanking({ title, rows, onPick, unit = '' }) {
   const [all, setAll] = useState(false);
   const shown = all ? rows : rows.slice(0, TOP);
+  const most = Math.max(...rows.map((r) => r.red_km || 0), 1);
   return (
     <div className="mt-5 border-t border-slate-200 pt-4">
       <p className="text-[13px] font-semibold text-slate-900 mb-2">{title}</p>
@@ -113,20 +99,20 @@ function AreaRanking({ title, rows, onPick, unit = '' }) {
           return (
             <li key={r.key}>
               <button type="button" onClick={() => onPick?.(r.key)} disabled={!onPick}
-                className={`w-full grid grid-cols-[minmax(0,9rem)_1fr_2.5rem_5.5rem] items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs ${onPick ? `hover:bg-slate-50 cursor-pointer ${FOCUS}` : 'cursor-default'}`}>
+                className={`w-full grid grid-cols-[1fr_6.5rem_2rem] sm:grid-cols-[minmax(0,9rem)_1fr_6.5rem_2rem] items-center gap-2 rounded-md px-1.5 py-2 text-left text-xs ${onPick ? `hover:bg-slate-50 cursor-pointer ${FOCUS}` : 'cursor-default'}`}>
                 <span className="truncate text-slate-800" title={r.label}>{r.label}{unit && r[unit] != null ? <span className="text-slate-500"> · {r[unit]} กม.</span> : null}</span>
-                <span className="h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true">
-                  <span className={`block h-full rounded-full ${st.bar}`} style={{ width: `${r.flow}%` }} />
+                <span className="hidden sm:block h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true">
+                  <span className="block h-full rounded-full bg-[var(--c-muted)]" style={{ width: `${((r.red_km || 0) / most) * 100}%` }} />
                 </span>
-                <b className={`tabular-nums text-right ${st.text}`}>{r.flow}</b>
-                <span className="tabular-nums text-right text-slate-500">ติด {fmtNum(r.red_km)} กม.</span>
+                <span className="text-right text-slate-500">ติด <span className="num text-slate-900">{fmtNum(r.red_km)}</span> กม.</span>
+                <b className={`num text-right font-semibold ${st.text}`}>{r.flow}</b>
               </button>
             </li>
           );
         })}
       </ul>
       {rows.length > TOP && (
-        <button type="button" onClick={() => setAll((v) => !v)} className={`mt-2 text-xs text-blue-700 cursor-pointer ${FOCUS}`}>
+        <button type="button" onClick={() => setAll((v) => !v)} className={`mt-1 min-h-11 text-sm font-semibold text-[var(--c-primary)] hover:underline underline-offset-4 cursor-pointer ${FOCUS}`}>
           {all ? 'ย่อ' : `ดูทั้งหมด ${rows.length} แห่ง`}
         </button>
       )}
@@ -198,9 +184,9 @@ export default function FlowOverview({ summary, areas, error, onRetry, retrying,
     <Card aria-labelledby="flow-title" className="p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 id="flow-title" className="text-[15px] font-semibold text-slate-900">
+          <h3 id="flow-title" className="text-[15px] font-semibold text-slate-900">
             รถติดแค่ไหนตอนนี้
-          </h2>
+          </h3>
           {/* Where the score comes from: the road-share cards below read the map's line colours instead */}
           {near ? (
             <p className="text-[13px] text-slate-600 mt-0.5">
@@ -218,7 +204,7 @@ export default function FlowOverview({ summary, areas, error, onRetry, retrying,
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={locate} disabled={nearBusy} aria-pressed={!!near}
-            className={`cursor-pointer rounded-lg border px-3 h-8 text-xs font-medium disabled:opacity-60 ${FOCUS} ${near ? 'bg-[var(--c-sel-bg)] text-[var(--c-sel-text)] border-[var(--c-sel-bg)]' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}`}>
+            className={`cursor-pointer rounded-md border px-3 h-11 sm:h-9 text-xs font-medium disabled:opacity-60 ${FOCUS} ${near ? 'bg-[var(--c-sel-bg)] text-[var(--c-sel-text)] border-[var(--c-sel-bg)]' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'}`}>
             {nearBusy ? 'กำลังหาตำแหน่ง…' : near ? 'ใกล้ฉัน ✕' : 'ใกล้ฉัน'}
           </button>
           {provinces.length > 0 && (
@@ -262,7 +248,7 @@ export default function FlowOverview({ summary, areas, error, onRetry, retrying,
         <div className="flex items-end gap-1.5 shrink-0">
           {summary || area ? (
             <>
-              <span className={`text-5xl font-semibold leading-none tabular-nums ${status.text}`} style={{ textShadow: `0 0 24px ${status.hex}66` }}>
+              <span className={`num text-5xl font-semibold leading-none ${status.text}`}>
                 <CountUp value={flow ?? '–'} />
               </span>
               <span className="text-sm text-slate-500 pb-1">/ 100</span>

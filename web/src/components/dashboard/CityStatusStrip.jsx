@@ -310,7 +310,7 @@ function CityHero({ verdict, headline, detail, onAskText, emergency }) {
       <div className="px-5 sm:px-6 pt-5 pb-5 flex flex-col gap-2">
         {/* the emergency button drops under the answer when a narrow phone has no room beside it */}
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-          <h2 id="city-verdict" className="min-w-0 inline-flex items-center gap-2.5 text-[28px] sm:text-[36px] font-bold leading-tight text-[var(--t-text)]">
+          <h2 id="city-verdict" className="verdict min-w-0 inline-flex items-center gap-2.5 text-[28px] sm:text-[36px] leading-tight text-[var(--t-text)]">
             <span className="sr-only">ตอนนี้ออกไปได้ไหม: </span>
             <StateGlyph tone={verdict.tone} known={verdict.tone !== 'neutral'} className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
             {/* breaks only between words ("ออกได้ / แต่ระวัง"), never inside one */}

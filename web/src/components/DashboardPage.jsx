@@ -249,7 +249,7 @@ export default function DashboardPage({ isActive, incidents, onAskText, onOpenRo
       )}
 
 
-      <div id="city-status" ref={statusRef} tabIndex={-1} className="focus:outline-none">
+      <div id="city-status" ref={statusRef} tabIndex={-1} className="flex flex-col gap-4 focus:outline-none">
         <CityStatusStrip
           summary={activeSummary}
           bkkFlow={bkkFlow}

@@ -32,7 +32,7 @@ export default function HeroBanner({ onPrimary, children }) {
           index={2}
           type="button"
           onClick={onPrimary}
-          className="hidden sm:inline-flex min-h-11 rounded-full border border-white/80 px-6 text-sm font-medium text-white transition-colors duration-200 hover:bg-white hover:text-[#052812] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+          className="hidden sm:inline-flex items-center min-h-11 rounded-full border border-white/80 px-6 text-sm font-medium text-white transition-colors duration-200 hover:bg-white hover:text-[#052812] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           ดูสถานะตอนนี้
         </Reveal>

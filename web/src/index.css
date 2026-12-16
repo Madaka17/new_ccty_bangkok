@@ -204,8 +204,10 @@ h3 { font-family: var(--font-sans); }
 ::selection { background: color-mix(in srgb, var(--c-primary) 30%, transparent); color: var(--c-ink); }
 /* Figures and times read in the mono face, columns line up */
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+/* The one-word answer on the status panel: the sans face at its heaviest, above every serif heading */
+.verdict { font-family: var(--font-sans); font-weight: 700; letter-spacing: 0; }
 /* Small panel heading: the console's quiet section label */
-.panel-label { font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--c-muted); letter-spacing: 0.02em; }
+.panel-label { font-family: var(--font-sans); font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--c-muted); letter-spacing: 0.02em; }
 
 .bg-blue-600, .bg-lavender-600 { background-color: var(--c-primary-fill); color: var(--c-on-primary); }
 .border-blue-600 { border-color: var(--c-primary-fill); }
@@ -233,9 +235,6 @@ input, textarea { caret-color: var(--c-primary); }
   50% { box-shadow: 0 0 0 5px transparent; }
 }
 .live-dot { animation: live-ring 2.4s ease-in-out infinite; }
-
-/* Kept for FlowOverview's markup; the console draws the meter flat */
-.meter-sheen { display: none; }
 
 /* Panels expand along one axis only (the console's one motion) */
 @keyframes panel-open { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
