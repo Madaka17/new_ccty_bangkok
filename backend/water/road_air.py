@@ -62,16 +62,17 @@ def _unix(times, i):
 
 def _bangkok(stations):
     """(id, name, lat, lng) of the Bangkok stations with a usable position."""
-    out = []
+    out, seen = [], set()
     for s in stations:
         sid = str(s.get("stationID") or "")
-        if "กรุงเทพ" not in (s.get("areaTH") or "") and not sid.startswith("bkp"):
+        if sid in seen or ("กรุงเทพ" not in (s.get("areaTH") or "") and not sid.startswith("bkp")):
             continue
         try:
             lat, lng = float(s["lat"]), float(s["long"])
         except (KeyError, TypeError, ValueError):
             continue
         if math.isfinite(lat) and math.isfinite(lng):
+            seen.add(sid)
             out.append((sid, s.get("nameTH") or "", lat, lng))
     return out
 
@@ -184,13 +185,17 @@ def build(stations, history, aq, roads, now):
 
     zone = np.array([[_clean(v) for v in z["hourly"]["pm2_5"]] for z in aq])
     zone_roll = _rolling24(zone, 18)
+    # an empty Open-Meteo answer must not replace the last good result with nulls
+    if not np.isfinite(zone_roll[:, a]).any():
+        raise ValueError("Open-Meteo has no PM2.5 at the data hour")
     zlat = np.array([z[0] for z in ZONES])
     zlng = np.array([z[1] for z in ZONES])
     wz = 1 / np.maximum(_km(lat[:, None], lng[:, None], zlat[None], zlng[None]), 0.5) ** 2
     zone_st = _zone_mix(wz, zone_roll)
     diff = roll[:, :a] - zone_st[:, :a]
-    bias = _mean(diff.ravel(), 0)
-    bias = 0.0 if np.isnan(bias) else float(bias)
+    bias = float(_mean(diff.ravel(), 0))
+    if not math.isfinite(bias):
+        raise ValueError("cannot compute the station-zone bias")
     base = zone_st + bias
 
     # past forecast errors: forecast each origin hour 1..24 h on, score the highest value
