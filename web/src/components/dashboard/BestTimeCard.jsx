@@ -157,7 +157,7 @@ export default function BestTimeCard({ isActive }) {
                 {text}
               </span>
             ))}
-            <span>แท่งสว่าง = ชั่วโมงนี้</span>
+            {hours.some((h) => h.h === now) && <span>แท่งสว่าง = ชั่วโมงนี้</span>}
           </p>
         </>
       )}

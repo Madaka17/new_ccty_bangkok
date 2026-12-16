@@ -22,7 +22,7 @@ function writeClosedGroups(list) {
   try { localStorage.setItem(CLOSED_KEY, JSON.stringify(list)); } catch {}
 }
 
-// Dashboard-style menu: a brand header, collapsible groups with a sky-blue filled row for the current page,
+// The full menu, a drawer at every width: a brand header, collapsible groups with a filled row for the current page,
 // count pills, and a footer with the report button and the dark-mode switch. Colours come from the --c-* tokens.
 function LogoMark() {
   // Small skyline mark, matches the icon stroke style used in the menu.
@@ -51,7 +51,7 @@ export default function Sidebar({ page, onNavigate, liveCount = 0, alertCount = 
   return (
     <div className="h-full flex flex-col bg-[var(--c-surface)] text-[var(--c-ink)] border-r border-[var(--c-border)]">
       <div className={`h-20 px-4 flex items-center gap-3 ${skyClass(weatherScene)}`}>
-        <span className="w-9 h-9 rounded-xl bg-[var(--c-primary-fill)] grid place-items-center shrink-0 shadow-[var(--c-glow)]">
+        <span className="w-9 h-9 rounded-xl bg-[var(--c-primary-fill)] grid place-items-center shrink-0">
           <LogoMark />
         </span>
         <div className="min-w-0 flex-1">
@@ -118,7 +118,7 @@ export default function Sidebar({ page, onNavigate, liveCount = 0, alertCount = 
                           aria-current={on ? 'page' : undefined}
                           className={`group cursor-pointer w-full min-h-11 px-3 rounded-xl flex items-center gap-3 text-left text-[15px] transition-colors duration-150 ${
                             on
-                              ? 'bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] font-semibold shadow-[var(--c-glow)]'
+                              ? 'bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] font-semibold'
                               : 'text-[var(--c-muted)] font-medium hover:bg-[var(--c-raised)] hover:text-[var(--c-ink)]'
                           }`}
                         >
@@ -147,7 +147,7 @@ export default function Sidebar({ page, onNavigate, liveCount = 0, alertCount = 
             }}
             className="cursor-pointer w-full min-h-11 px-2 rounded-xl flex items-center gap-3 text-left hover:bg-[var(--c-raised)] transition-colors duration-150"
           >
-            <span className="w-10 h-10 rounded-full bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] shadow-[var(--c-glow)] grid place-items-center shrink-0" aria-hidden="true">
+            <span className="w-10 h-10 rounded-full bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] grid place-items-center shrink-0" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="w-5 h-5" aria-hidden="true">
                 <path d="M12 5v14M5 12h14" />
               </svg>

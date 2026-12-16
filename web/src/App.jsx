@@ -79,7 +79,7 @@ export default function App() {
   const [favorites, toggleFav] = useFavorites();
   const { active, toggle, remove, clear, addMany } = useActiveCameras();
   const [menuOpen, setMenuOpen] = useState(false);
-  // The phone menu is a modal: Escape closes it, like the dimmed area and its ✕ button
+  // The menu is a modal: Escape closes it, like the dimmed area and its ✕ button
   useEffect(() => {
     if (!menuOpen) return undefined;
     const onKey = (e) => {
@@ -279,14 +279,9 @@ export default function App() {
   const sidebarProps = { page, onNavigate: navigate, onReport: openFloodReport, alertCount, liveCount: activeCams.length, weatherPref: weather.pref, onWeatherPref: weather.setPref, weatherScene: weather.scene, weatherBlocked: weather.blocked };
 
   return (
-    <div className="min-h-full app-backdrop lg:p-4">
-      <div className="min-h-full lg:min-h-[calc(100vh-2rem)] lg:grid lg:grid-cols-[248px_1fr] lg:rounded-[22px] lg:bg-[var(--c-ground)] lg:border lg:border-[var(--c-border)] lg:shadow-[var(--c-card-shadow)] lg:overflow-clip">
-        {/* Desktop sidebar */}
-        <aside className="hidden lg:block sticky top-4 h-[calc(100vh-2rem)]">
-          <Sidebar {...sidebarProps} />
-        </aside>
-
-        {/* Mobile top bar + drawer */}
+    <div className="min-h-full">
+      <div className="min-h-full">
+        {/* Phone top bar; the menu drawer below serves every width */}
         <div className={`lg:hidden sticky top-0 z-40 bg-[var(--c-surface)] border-b border-[var(--c-border)] pl-2 pr-2 h-14 flex items-center gap-2 ${skyClass(weather.scene)}`}>
           <button
             type="button"
@@ -322,7 +317,7 @@ export default function App() {
           <ThemeToggle />
         </div>
         {menuOpen && (
-          <div className="lg:hidden fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="เมนู">
+          <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="เมนู">
             <div className="panel-open-x w-72 max-w-[85vw] h-full">
               <Sidebar {...sidebarProps} onClose={() => setMenuOpen(false)} />
             </div>
@@ -337,7 +332,7 @@ export default function App() {
 
         {/* Earthquake scrolls inside its frame, so on desktop the page itself must fit the screen */}
         <div className={`min-h-full flex flex-col lg:pt-0 pt-4 pb-24 min-w-0 ${page === 'enviro' ? 'lg:pb-4' : 'lg:pb-36'}`}>
-          <TopBar onNavigate={navigate} liveCount={activeCams.length} weatherScene={weather.scene} alertCount={alertCount} district={myDistrict} />
+          <TopBar page={page} onNavigate={navigate} onMenu={() => setMenuOpen(true)} liveCount={activeCams.length} weatherScene={weather.scene} alertCount={alertCount} district={myDistrict} />
           <main className="flex-1 px-4 sm:px-6 min-w-0 lg:pt-4">
             {/* One width and one spacing rule for every page */}
             <motion.div
@@ -345,7 +340,7 @@ export default function App() {
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.22 }}
-              className="page-stage mx-auto w-full max-w-[1400px] flex flex-col gap-4"
+              className={`page-stage mx-auto w-full ${page === 'dashboard' ? 'max-w-[1120px]' : 'max-w-[1400px]'} flex flex-col gap-4`}
             >
               <Suspense fallback={<PageLoading />}>
                 {page === 'dashboard' && (
