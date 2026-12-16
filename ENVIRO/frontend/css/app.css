@@ -446,7 +446,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
   --accent:#24582a; --accent-strong:#1c4521; --accent-soft:rgba(36,88,42,.12); --accent-soft-2:rgba(36,88,42,.06);
   --status-good:#13692c; --status-good-soft:rgba(26,127,55,.12);
   --status-watch:#8a5a00; --status-watch-soft:rgba(202,138,4,.14);
-  --status-warn:#b4431b; --status-warn-soft:rgba(180,67,27,.12);
+  --status-warn:#a83d17; --status-warn-soft:rgba(168,61,23,.12);
   --status-critical:#cf222e; --status-critical-soft:rgba(207,34,46,.10);
   --status-extreme:#800000; --status-extreme-soft:rgba(128,0,0,.10);
   --status-info:#0550ae; --status-info-soft:rgba(5,80,174,.10);
@@ -457,7 +457,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
   --pop-bg:#ffffff; --node-label-bg:rgba(255,255,255,.92);
   --overlay-bg:rgba(255,255,255,.92); --overlay-bg-strong:rgba(255,255,255,.94); --attrib-bg:rgba(255,255,255,.75);
   --legend-bg:rgba(255,250,240,.92);
-  --seq-lo:#fffaf0; --seq-hi:#0550ae; --heat-text:var(--ink-primary);
+  --seq-lo:#fffaf0; --seq-hi:#0550ae;
   --card-shadow:0 1px 2px rgba(5,40,18,.04), 0 8px 24px -14px rgba(5,40,18,.16);
   --font-display:'Fraunces','Noto Serif Thai',ui-serif,Georgia,serif;
   --font-body:'Noto Sans Thai Looped',ui-sans-serif,system-ui,sans-serif;
@@ -569,5 +569,7 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .embed.guest .rail-user,.embed.guest .rail-logout{display:none;}
 /* Level chips take their fill from the server as var(--status-*). The bright dark-mode fills need black
    text; the extreme level is dark red, so it keeps white. */
-.embed.dark .ladder-chip{color:#000;}
+.embed svg.chart .heat-num{fill:var(--ink-primary);}
+.embed svg.chart .heat-num.hi{fill:var(--on-primary);}
+.embed.dark .ladder-chip,.embed.dark .override-btn.active{color:#000;}
 .embed.dark .ladder-chip[style*="status-extreme"]{color:#fff;}
