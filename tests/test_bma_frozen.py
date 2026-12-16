@@ -74,7 +74,6 @@ def _scanner(session, detector, db):
     s.flood = None
     s.helmet = None
     s.wrongway = None
-    s.stop_event = threading.Event()
     s.lock = threading.Lock()
     s.infer_lock = threading.Lock()
     s.current_index = 0

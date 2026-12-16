@@ -2,6 +2,8 @@
 import threading
 import time
 
+import pytest
+
 from backend.bma import bma_service, bma_site
 from backend.vision import incident_service
 
@@ -82,7 +84,6 @@ def test_bma_cycle_reports_failed_cameras(capsys, monkeypatch):
     s.db = _Db()
     s.archiver = _Archiver()
     s.download_workers = 2
-    s.stop_event = threading.Event()
     s.lock = threading.Lock()
     s.current_index = 0
     s.cycle_count = 0
@@ -96,6 +97,44 @@ def test_bma_cycle_reports_failed_cameras(capsys, monkeypatch):
     s._run_scan_cycle()
     out = capsys.readouterr().out
     assert "[BMA] 2 cameras failed this cycle, first: net down" in out
+
+
+def test_bma_cycle_error_clears_is_scanning(capsys, monkeypatch):
+    s = bma_service.BmaScanner.__new__(bma_service.BmaScanner)
+    s.cameras = [{"camid": "c1"}]
+    s.download_workers = 2
+    s.is_scanning = True
+    s.cycle_count = 0
+    s.last_scan_time = None
+    s.current_index = 0
+    s.last_scan_duration = 0.0
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("no threads")
+
+    monkeypatch.setattr(bma_service, "ThreadPoolExecutor", boom)
+    s._run_scan_cycle()
+    assert s.is_scanning is False
+    assert s.cycle_count == 0 and s.last_scan_time is None   # /healthz goes stale instead of lying
+    assert "scan cycle failed: no threads" in capsys.readouterr().out
+
+
+def test_start_scan_thread_failure_clears_is_scanning(monkeypatch):
+    s = bma_service.BmaScanner.__new__(bma_service.BmaScanner)
+    s.fetch_enabled = True
+    s.lock = threading.Lock()
+    s.is_scanning = False
+    s.current_index = 0
+    s.total_cameras = 0
+
+    class _NoThread(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(bma_service.threading, "Thread", _NoThread)
+    with pytest.raises(RuntimeError):
+        s.start_scan()
+    assert s.is_scanning is False
 
 
 def test_incident_blank_keys_mean_no_vision_provider(monkeypatch):

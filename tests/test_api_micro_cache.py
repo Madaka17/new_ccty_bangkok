@@ -69,6 +69,8 @@ ROUTES = [  # (router module, attribute the handler reads, path)
     ("insights", "news_feed", "/api/news?kind=flood"),
     ("site", "alerts", "/api/alerts/recent?limit=20"),
     ("bma", "bma_scanner", "/api/bma/analytics"),
+    ("bma", "bma_scanner", "/api/bma/comparison?period=month"),
+    ("bma", "bma_scanner", "/api/bma/cycle"),
 ]
 
 

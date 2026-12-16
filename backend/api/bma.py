@@ -121,13 +121,12 @@ async def stream_bma_camera(camid: str, fps: float = 2.0):
         while True:
             t0 = time.time()
             try:
-                raw = await loop.run_in_executor(None, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=7.0))
-                if raw:
-                    jpeg_bytes, _ = await loop.run_in_executor(None, lambda: bma_scanner.process_image_and_detect(cam, raw))
-                    if jpeg_bytes:
-                        last_frame = jpeg_bytes
-                        yield (b'--frame\r\n'
-                               b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
+                # The scanner's shared live frame: viewers of one camera do not each fetch and run YOLO
+                jpeg_bytes, _ = await loop.run_in_executor(None, lambda: bma_scanner.get_live_snapshot(camid))
+                if jpeg_bytes:
+                    last_frame = jpeg_bytes
+                    yield (b'--frame\r\n'
+                           b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
                 elif last_frame:
                     # Keep yielding last frame to prevent stream connection from stalling
                     yield (b'--frame\r\n'
@@ -203,14 +202,14 @@ def export_bma_csv():
     )
 
 @router.get("/api/bma/cycle")
-def get_bma_cycle():
+def get_bma_cycle(request: Request):
     """Automatic count cycle: running totals since the last reset and when the next reset happens."""
-    return bma_scanner.get_cycle_status()
+    return cached_json(request, ("bma/cycle",), bma_scanner.get_cycle_status)
 
 @router.get("/api/bma/comparison")
-def get_bma_comparison(period: str = Query("day", pattern="^(day|week|month)$")):
+def get_bma_comparison(request: Request, period: str = Query("day", pattern="^(day|week|month)$")):
     """Returns comparative data analysis across Day, Week, and Month periods."""
-    return bma_scanner.get_comparison(period=period)
+    return cached_json(request, ("bma/comparison", period), lambda: bma_scanner.get_comparison(period=period))
 
 @router.get("/api/bma/drive_d_status")
 def get_bma_drive_d_status():

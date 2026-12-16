@@ -184,50 +184,49 @@ class CycleArchiver:
     def archive_and_reset(self, auto=False):
         now = int(time.time())
         start = self.cycle_started()
+        # One lock hold for the read and the reset: a count added in between would be zeroed without being archived
         with self.db.lock:
             conn = self._conn()
-            conn.row_factory = sqlite3.Row
-            cams = [dict(r) for r in conn.execute("SELECT * FROM bma_latest WHERE acc_scans > 0").fetchall()]
-            conn.close()
+            try:
+                conn.row_factory = sqlite3.Row
+                cams = [dict(r) for r in conn.execute("SELECT * FROM bma_latest WHERE acc_scans > 0").fetchall()]
+                if cams:
+                    end_dt = datetime.fromtimestamp(now)
+                    key_dt = _period_dt(start, now, self.cycle_seconds)
+                    date_s, week_s, month_s = _period_keys(key_dt)
+                    rows = []
+                    for c in cams:
+                        rows.append({
+                            "cycle_start": start, "cycle_end": now, "date": date_s, "week": week_s, "month": month_s,
+                            "camid": c["camid"], "camera_code": c.get("camera_code") or "", "title": c.get("title") or "",
+                            "road": (c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), "district": c.get("district") or "",
+                            "scans": c["acc_scans"], "cars": c["acc_cars"], "motorcycles": c["acc_motorcycles"],
+                            "trucks": c["acc_trucks"], "total": c["acc_total"], "level": c.get("level") or "",
+                            "latitude": c.get("latitude"), "longitude": c.get("longitude"),
+                        })
+                    conn.executemany("""INSERT OR REPLACE INTO bma_cycles
+                        (cycle_start, cycle_end, date, week, month, camid, camera_code, title, road, district,
+                         scans, cars, motorcycles, trucks, total, level, latitude, longitude)
+                        VALUES (:cycle_start, :cycle_end, :date, :week, :month, :camid, :camera_code, :title, :road, :district,
+                                :scans, :cars, :motorcycles, :trucks, :total, :level, :latitude, :longitude)""", rows)
+                    tot = {k: sum(r[k] for r in rows) for k in ("cars", "motorcycles", "trucks", "total")}
+                    conn.execute("""INSERT OR REPLACE INTO bma_archives (archive_id, ts, date_str, total_cameras, online_cameras,
+                        total_vehicles, cars, motorcycles, trucks, free_count, moderate_count, heavy_count, csv_dir, notes)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                 (f"CYC-{end_dt.strftime('%Y%m%d-%H%M%S')}", now, end_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                  len(rows), sum(1 for c in cams if c.get("status") == "online"),
+                                  tot["total"], tot["cars"], tot["motorcycles"], tot["trucks"],
+                                  sum(1 for r in rows if r["level"] == "free"), sum(1 for r in rows if r["level"] == "moderate"),
+                                  sum(1 for r in rows if r["level"] == "heavy"), self.data_dir,
+                                  f"{'auto' if auto else 'manual'} cycle {self.cycle_seconds // 60} min"))
+                    conn.execute("UPDATE bma_latest SET acc_cars = 0, acc_motorcycles = 0, acc_trucks = 0, acc_total = 0, acc_scans = 0")
+                    conn.execute("INSERT INTO bma_meta (key, value) VALUES ('cycle_started', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(now),))
+                    conn.commit()   # an exception before this leaves the archive and the reset both undone
+            finally:
+                conn.close()
         if not cams:
             self._set_meta("cycle_started", str(now))
             return {"status": "empty", "cycle_start": start, "cycle_end": now}
-
-        end_dt = datetime.fromtimestamp(now)
-        key_dt = _period_dt(start, now, self.cycle_seconds)
-        date_s, week_s, month_s = _period_keys(key_dt)
-        rows = []
-        for c in cams:
-            rows.append({
-                "cycle_start": start, "cycle_end": now, "date": date_s, "week": week_s, "month": month_s,
-                "camid": c["camid"], "camera_code": c.get("camera_code") or "", "title": c.get("title") or "",
-                "road": (c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), "district": c.get("district") or "",
-                "scans": c["acc_scans"], "cars": c["acc_cars"], "motorcycles": c["acc_motorcycles"],
-                "trucks": c["acc_trucks"], "total": c["acc_total"], "level": c.get("level") or "",
-                "latitude": c.get("latitude"), "longitude": c.get("longitude"),
-            })
-
-        with self.db.lock:
-            conn = self._conn()
-            conn.executemany("""INSERT OR REPLACE INTO bma_cycles
-                (cycle_start, cycle_end, date, week, month, camid, camera_code, title, road, district,
-                 scans, cars, motorcycles, trucks, total, level, latitude, longitude)
-                VALUES (:cycle_start, :cycle_end, :date, :week, :month, :camid, :camera_code, :title, :road, :district,
-                        :scans, :cars, :motorcycles, :trucks, :total, :level, :latitude, :longitude)""", rows)
-            tot = {k: sum(r[k] for r in rows) for k in ("cars", "motorcycles", "trucks", "total")}
-            conn.execute("""INSERT OR REPLACE INTO bma_archives (archive_id, ts, date_str, total_cameras, online_cameras,
-                total_vehicles, cars, motorcycles, trucks, free_count, moderate_count, heavy_count, csv_dir, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                         (f"CYC-{end_dt.strftime('%Y%m%d-%H%M%S')}", now, end_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                          len(rows), sum(1 for c in cams if c.get("status") == "online"),
-                          tot["total"], tot["cars"], tot["motorcycles"], tot["trucks"],
-                          sum(1 for r in rows if r["level"] == "free"), sum(1 for r in rows if r["level"] == "moderate"),
-                          sum(1 for r in rows if r["level"] == "heavy"), self.data_dir,
-                          f"{'auto' if auto else 'manual'} cycle {self.cycle_seconds // 60} min"))
-            conn.execute("UPDATE bma_latest SET acc_cars = 0, acc_motorcycles = 0, acc_trucks = 0, acc_total = 0, acc_scans = 0")
-            conn.execute("INSERT INTO bma_meta (key, value) VALUES ('cycle_started', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(now),))
-            conn.commit()
-            conn.close()
 
         files = self.write_cycle_files(rows, key_dt)
         self.write_period_files(key_dt)

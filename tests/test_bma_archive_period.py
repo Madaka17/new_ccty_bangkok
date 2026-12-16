@@ -64,6 +64,26 @@ def test_archive_rows_use_period_date(tmp_path, monkeypatch):
     assert not os.path.exists(os.path.join(data_dir, "daily", "2026-12-14"))
 
 
+def test_archive_reads_and_resets_under_one_lock(tmp_path, monkeypatch):
+    # Counts added between the read and the reset would be lost, so both happen under one lock hold
+    db = BmaDatabase(db_path=str(tmp_path / "bma.db"))
+    archiver = CycleArchiver(db, data_dir=str(tmp_path / "data"), cycle_minutes=60)
+    conn = sqlite3.connect(db.db_path)
+    conn.execute("INSERT INTO bma_latest (camid, title, road, status, level, acc_cars, acc_total, acc_scans) "
+                 "VALUES ('cam1', 'Test cam', 'Test road', 'online', 'free', 3, 3, 1)")
+    conn.commit()
+    conn.close()
+    archiver._set_meta("cycle_started", str(int(ts(2026, 12, 13, 23, 0, 1))))
+
+    seen = []
+    real_period_dt = bma_archive._period_dt
+    monkeypatch.setattr(bma_archive, "_period_dt", lambda *a: (seen.append(db.lock.locked()), real_period_dt(*a))[1])
+    monkeypatch.setattr(bma_archive.time, "time", lambda: ts(2026, 12, 14, 0, 0, 1))
+    archiver.archive_and_reset(auto=True)
+
+    assert seen == [True]
+
+
 def test_rebuild_files_by_stored_date(tmp_path):
     db = BmaDatabase(db_path=str(tmp_path / "bma.db"))
     data_dir = str(tmp_path / "data")
