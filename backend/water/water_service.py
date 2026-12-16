@@ -63,6 +63,8 @@ STORM_CODES = {95, 96, 99}   # WMO thunderstorm codes
 WEATHER_TTL = 1800
 
 SUMMARY_TTL = 60
+# ThaiWater answers 500 for about a minute past every hour; an answer older than this is not shown as now
+RAIN_24H_KEEP = 3600
 # BMA Drainage Department canal gauges (the same sensors ThaiWater relays ~45 min later, plus ~40 more).
 # The map page POSTs here for every station as JSON: level, both banks and the department's own
 # warning / critical control levels, which are pump-operation levels, not the bank. (The old /water/summary
@@ -426,6 +428,9 @@ def _load_tide():
     return rows
 
 
+_rain_24h = {"at": 0, "data": {}}
+
+
 def _load_rain_warnings():
     out = []
     try:
@@ -445,6 +450,17 @@ def _load_rain_warnings():
         log.info(f"rain forecast: {e}")
     try:
         d = _get("/v2/summary/warning-rainfall-24h")
+        if isinstance(d, dict):
+            _rain_24h.update(at=time.time(), data=d)
+    except Exception as e:
+        age = time.time() - _rain_24h["at"]
+        if age < RAIN_24H_KEEP:
+            log.info(f"rain warning: {e} (using answer from {age:.0f} s ago)")
+            d = _rain_24h["data"]
+        else:
+            log.warning(f"rain warning: {e}")
+            d = {}
+    try:
         for p in ((d.get("data") or {}).get("area") or []):
             if p.get("province") in METRO_PROVINCES.values():
                 out.append({
