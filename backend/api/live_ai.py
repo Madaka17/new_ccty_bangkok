@@ -144,19 +144,16 @@ async def generate_mjpeg_stream():
         pass
 
 @router.get("/api/ai/stream")
-async def video_feed(camid: str = None, url: str = None):
-    # If a specific camid is requested and different from current, switch
+async def video_feed(camid: str = None):
+    # If a specific camid is requested and different from current, switch to that known camera's own stream
     if camid:
         current_camid = detector.latest_stats.get("camid")
         if current_camid != camid:
             cam = next((c for c in cameras_data if c["camid"] == camid), None)
             if cam:
-                target_url = url or cam.get("hls_url") or cam.get("vdourl")
+                target_url = cam.get("hls_url") or cam.get("vdourl")
                 if target_url:
                     detector.start_stream(target_url, cam)
-            elif url:
-                new_cam = {"camid": camid, "title": camid, "short_title": camid, "province": "กรุงเทพมหานคร"}
-                detector.start_stream(url, new_cam)
 
     return StreamingResponse(
         generate_mjpeg_stream(),
