@@ -23,14 +23,13 @@ shows the built summaries only.
 The Department of Disaster Prevention's daily list of affected households has no open API and is not read.
 """
 import json
-from backend.core.atomic_file import write_json_atomic
 import os
 import re
 import threading
 import time
-from datetime import datetime
 
-from backend.core import local_llm, thai_regions
+from backend.core import thai_regions
+from backend.water.ai_report import AiReporter
 from backend.water.flood_feeds import hdms_floods
 from backend.water.water_service import _ntw_get, _num, _ts
 from backend.core.log import get_logger
@@ -294,7 +293,13 @@ def _facts(provinces):
     return out
 
 
-class ProvinceFlood:
+class ProvinceFlood(AiReporter):
+    first_wait = 60      # let the HDMS poller fill its first answer
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    facts_label = "ข้อมูลน้ำรายจังหวัด"
+    log = log
+
     def __init__(self, data_dir, reports=None):
         self.path = os.path.join(data_dir, "province_flood.json")
         self.reports = reports or (lambda: [])   # people's flood reports: [{source, title, text, depth, ts, lat, lng}]
@@ -335,46 +340,22 @@ class ProvinceFlood:
     def analyse(self):
         with self.lock:
             facts = _facts(self.provinces)
+        if not facts:
+            return
         sig = json.dumps([(f["province"], f["level"], f["overflow"], f["high"], f["rising"], len(f["highways"]), f["reports"]) for f in facts],
                          ensure_ascii=False)
-        age = time.time() - ((self.ai or {}).get("generated_at") or 0)
-        if not facts or (sig == self.ai_sig and age < AI_MAX_AGE):
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        prompt = (f"ข้อมูลน้ำรายจังหวัด (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        try:
-            text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
-                                          max_tokens=6000, temperature=0.2, json_schema=REPORT_SCHEMA)
-            report = local_llm.json_object(text)
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        known = {f["province"] for f in facts}
-        report = {"overview": report.get("overview") or "",
-                  "provinces": {p["province"]: {k: p.get(k) or "" for k in ("summary", "analysis", "advice")}
-                                for p in report.get("provinces") or [] if p.get("province") in known},
-                  "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1)}
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = report, sig, None, False
-        self._save()
 
-    def _save(self):
-        with self.lock:
-            data = {"provinces": self.provinces, "updated_at": self.updated_at, "ai": self.ai, "ai_sig": self.ai_sig,
-                    "all_gauges": self.all_gauges, "all_rain": self.all_rain, "all_dams": self.all_dams}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+        def build():
+            report = self._ask(SYSTEM_PROMPT, facts, REPORT_SCHEMA, 6000)
+            known = {f["province"] for f in facts}
+            return {"overview": report.get("overview") or "",
+                    "provinces": {p["province"]: {k: p.get(k) or "" for k in ("summary", "analysis", "advice")}
+                                  for p in report.get("provinces") or [] if p.get("province") in known}}
+        self._write_ai(sig, build)
+
+    def _state(self):
+        return {"provinces": self.provinces, "updated_at": self.updated_at, "ai": self.ai, "ai_sig": self.ai_sig,
+                "all_gauges": self.all_gauges, "all_rain": self.all_rain, "all_dams": self.all_dams}
 
     def gauges(self):
         """Every fresh river gauge in the country from the last refresh (see parse_gauges)."""
@@ -402,20 +383,3 @@ class ProvinceFlood:
                     "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "interval_s": REFRESH_SECONDS}
 
-    def _loop(self):
-        time.sleep(60)    # let the HDMS poller fill its first answer
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="ProvinceFlood").start()

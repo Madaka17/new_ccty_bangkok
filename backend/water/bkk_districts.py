@@ -21,7 +21,6 @@ the computed figures and reasons.
 Served by /api/flood/bkk-districts.
 """
 import json
-from backend.core.atomic_file import write_json_atomic
 import os
 import threading
 import time
@@ -30,8 +29,8 @@ import urllib.request
 from datetime import datetime
 
 from backend.agents.flood_agent import ZONE_DISTRICTS
-from backend.core import local_llm
 from backend.core.instance import BASE_DIR
+from backend.water.ai_report import AiReporter
 from backend.water.water_service import OPEN_METEO, _num
 from backend.core.log import get_logger
 
@@ -237,7 +236,13 @@ def build(water, roads, rain, reports, forecast, river_outlook):
     return out
 
 
-class BkkDistricts:
+class BkkDistricts(AiReporter):
+    first_wait = 120  # let the water map and the road sensors make their first answers
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    facts_label = "ข้อมูลน้ำรายเขต"
+    log = log
+
     def __init__(self, data_dir, sources):
         """sources: callables water() -> get_map(), roads() -> flood_roads.status(), rain() -> rain gauges,
         reports() -> Traffy items, river() -> north_route Nonthaburi-Bangkok days."""
@@ -288,12 +293,6 @@ class BkkDistricts:
         if not d.get("districts"):
             return
         sig = json.dumps([(x["district"], x["level"]) for x in d["districts"] if x["level"] != "normal"], ensure_ascii=False)
-        if sig == self.ai_sig and time.time() - (self.ai.get("generated_at") or 0) < AI_MAX_AGE:
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
         facts = [{
             "district": x["district"], "zone": x["zone"], "score": x["score"], "why": x["why"],
             "canals": {k: x["canals"][k] for k in ("count", "overflow", "high", "rising")}
@@ -303,55 +302,18 @@ class BkkDistricts:
             "road_cm": x["road_cm"] or None, "rain24": x["rain24"] or None, "rain_next24": x["rain_next24"] or None,
             "rain_3d": x["rain_3d"] or None, "reports": x["reports"] or None,
         } for x in d["districts"]]
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        prompt = (f"ข้อมูลน้ำรายเขต (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        try:
-            text = local_llm.default.chat([{"role": "system", "content": PROMPT}, {"role": "user", "content": prompt}],
-                                          max_tokens=9000, temperature=0.2, json_schema=SCHEMA)
-            r = local_llm.json_object(text)
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        ai = {"overview": r.get("overview") or "",
-              "districts": {x["district"]: {"summary": x.get("summary") or "", "advice": x.get("advice") or ""}
-                            for x in r.get("districts") or [] if x.get("district") in ZONE_OF},
-              "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1)}
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = ai, sig, None, False
-        self._save()
+        def build():
+            r = self._ask(PROMPT, facts, SCHEMA, 9000)
+            return {"overview": r.get("overview") or "",
+                    "districts": {x["district"]: {"summary": x.get("summary") or "", "advice": x.get("advice") or ""}
+                                  for x in r.get("districts") or [] if x.get("district") in ZONE_OF}}
+        self._write_ai(sig, build)
 
-    def _save(self):
-        with self.lock:
-            data = {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "forecast": self.forecast, "forecast_at": self.forecast_at}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+    def _state(self):
+        return {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "forecast": self.forecast, "forecast_at": self.forecast_at}
 
     def status(self):
         with self.lock:
             return {**self.data, "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "error": self.error, "interval_s": REFRESH_SECONDS}
 
-    def _loop(self):
-        time.sleep(120)   # let the water map and the road sensors make their first answers
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="BkkDistricts").start()

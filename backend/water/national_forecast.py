@@ -33,9 +33,10 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
-from backend.core import local_llm, thai_regions
+from backend.core import thai_regions
+from backend.water.ai_report import AiReporter
 from backend.water.water_service import OPEN_METEO, _ntw_get, _num
 from backend.core.log import get_logger
 
@@ -426,7 +427,12 @@ def dam_counts(dams):
             "full_in_7d": sum(x["full_day"] is not None and x["full_day"] > 0 for x in dams)}
 
 
-class NationalForecast:
+class NationalForecast(AiReporter):
+    first_wait = 180  # let province_flood make its first picture
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    log = log
+
     def __init__(self, data_dir, province_flood):
         self.path = os.path.join(data_dir, "national_forecast.json")
         self.history_path = os.path.join(data_dir, "cache", "dam_history.json")
@@ -539,12 +545,6 @@ class NationalForecast:
         log.info(f"{len(dams)} large dams, {len(medium)} medium, "
               f"{sum(p['level'] != 'normal' for p in provinces)} provinces at risk, {len(roads['risk'])} risk roads")
 
-    def _ask(self, system, facts, schema, max_tokens):
-        prompt = (f"ข้อมูล (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        return local_llm.json_object(local_llm.default.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                                                           max_tokens=max_tokens, temperature=0.2, json_schema=schema))
-
     def analyse(self):
         with self.lock:
             d = self.data
@@ -554,17 +554,8 @@ class NationalForecast:
         sig = json.dumps([[(x["name"], round(x["pct_7d"]), x["full_day"]) for x in d["dams"][:15]],
                           [(p["province"], p["level"], p["score"]) for p in risky],
                           len(d["roads"]["flooded"]), len(d["roads"]["risk"])], ensure_ascii=False)
-        age = time.time() - (self.ai.get("generated_at") or 0)
-        if sig == self.ai_sig and age < AI_MAX_AGE:
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        try:
+
+        def build():
             large = dam_counts(d["dams"])
             water = self._ask(WATER_PROMPT, {
                 # full_in_days: 0 = full today
@@ -601,55 +592,25 @@ class NationalForecast:
                            "medium_full": d["medium"]["full"], "roads_flooded": len(d["roads"]["flooded"]),
                            "roads_at_risk": len(d["roads"]["risk"])},
             }, SUMMARY_SCHEMA, 2000)
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        known = {p["province"] for p in risky}
-        ai = {
-            "water": {"outlook": water.get("outlook") or "", "dams": {x["name"]: x["note"] for x in water.get("dams") or [] if x.get("name")}},
-            "provinces": {"overview": provinces.get("overview") or "",
-                          "items": {x["province"]: {k: x.get(k) or "" for k in ("risk", "outlook", "advice")}
-                                    for x in provinces.get("provinces") or [] if x.get("province") in known}},
-            "roads": {"overview": roads.get("overview") or "",
-                      "items": {f"{x['road']}|{x['province']}": {"chance": x.get("chance") or "low", "note": x.get("note") or ""}
-                                for x in roads.get("roads") or [] if x.get("road")}},
-            "summary": {"headline": summary.get("headline") or "", "summary": summary.get("summary") or "",
-                        "actions": [a for a in summary.get("actions") or [] if a][:5]},
-            "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1),
-        }
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = ai, sig, None, False
-        self._save()
+            known = {p["province"] for p in risky}
+            return {
+                "water": {"outlook": water.get("outlook") or "", "dams": {x["name"]: x["note"] for x in water.get("dams") or [] if x.get("name")}},
+                "provinces": {"overview": provinces.get("overview") or "",
+                              "items": {x["province"]: {k: x.get(k) or "" for k in ("risk", "outlook", "advice")}
+                                        for x in provinces.get("provinces") or [] if x.get("province") in known}},
+                "roads": {"overview": roads.get("overview") or "",
+                          "items": {f"{x['road']}|{x['province']}": {"chance": x.get("chance") or "low", "note": x.get("note") or ""}
+                                    for x in roads.get("roads") or [] if x.get("road")}},
+                "summary": {"headline": summary.get("headline") or "", "summary": summary.get("summary") or "",
+                            "actions": [a for a in summary.get("actions") or [] if a][:5]},
+            }
+        self._write_ai(sig, build)
 
-    def _save(self):
-        with self.lock:
-            data = {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "roads_cache": self.roads_cache}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+    def _state(self):
+        return {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "roads_cache": self.roads_cache}
 
     def status(self):
         with self.lock:
             return {**self.data, "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "error": self.error, "interval_s": REFRESH_SECONDS, "days": DAYS}
 
-    def _loop(self):
-        time.sleep(180)   # let province_flood make its first picture
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="NationalForecast").start()
