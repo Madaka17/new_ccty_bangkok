@@ -11,7 +11,7 @@ import ThemeToggle from './components/ThemeToggle.jsx';
 import AlertPopups, { useAlertPopupCount } from './components/AlertPopups.jsx';
 import { useScrollDirection } from './lib/scrollDirection.js';
 import EmergencyButton from './components/EmergencyButton.jsx';
-import { fetchCameras, fetchAllCameras, fetchAIStats, fetchIncidents, fetchSurveyRanking, fetchRoadCameras } from './lib/api.js';
+import { fetchCameras, fetchAllCameras, fetchIncidents, fetchSurveyRanking, fetchRoadCameras } from './lib/api.js';
 import { useActiveCameras, useFavorites } from './lib/store.js';
 import { trackView, startHeartbeat } from './lib/telemetry.js';
 import WeatherFx, { WeatherBadge, WeatherOverlay, skyClass } from './components/fx/WeatherFx.jsx';
@@ -95,7 +95,6 @@ export default function App() {
   const [aiCamid, setAiCamid] = useState('ITICM_BMAMI0188');
   const [cameraTab, setCameraTab] = useState(() => CAMERA_TAB_LINKS[window.location.hash.replace(/^#\/?/, '')] || 'live');
   const [pendingQuestion, setPendingQuestion] = useState('');
-  const [, setAiActive] = useState(false);
   const [toast, setToast] = useState('');
   const [incidents, setIncidents] = useState(null);
   const [camStatus, setCamStatus] = useState({}); // camid -> latest AI measurement (level, rate, ...)
@@ -154,21 +153,6 @@ export default function App() {
     setPage(p);
     window.location.hash = `/${p}`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  // Light AI heartbeat for the bell
-  useEffect(() => {
-    let alive = true;
-    const tick = () =>
-      fetchAIStats()
-        .then((s) => alive && setAiActive(!!s.active))
-        .catch(() => alive && setAiActive(false));
-    tick();
-    const id = setInterval(tick, 60000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
   }, []);
 
   const showToast = useCallback((msg) => {
