@@ -360,7 +360,7 @@ class RoadRisk:
         if local_llm.default.enabled():
             text = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.2,
                                           json_schema=AI_SCHEMA)
-            return json.loads(text[text.find("{"):text.rfind("}") + 1]), local_llm.default.model
+            return local_llm.json_object(text), local_llm.default.model
         client = self._client()
         if client is None:
             return {}, None

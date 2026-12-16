@@ -1,4 +1,9 @@
-from backend.water.national_forecast import _same_dam, parse_large
+from backend.water.national_forecast import _same_dam, dam_counts, parse_large
+
+
+def test_dam_counts_full_now_and_full_in_7d_are_disjoint():
+    dams = [{"full_day": 0}, {"full_day": 0}, {"full_day": 3}, {"full_day": None}]
+    assert dam_counts(dams) == {"full_now": 2, "full_in_7d": 1}
 
 
 def dam_row(dam_id, name, date, storage, lat, lng, normal=1000.0):

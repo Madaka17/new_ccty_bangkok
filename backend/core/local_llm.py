@@ -128,6 +128,11 @@ def fix_thai(text):
     return _TWICE.sub(r"\1", text)
 
 
+def json_object(text):
+    """The JSON object in a model reply, from its first { to its last }. ValueError when there is none."""
+    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+
+
 def _schema_in_prompt(messages, schema):
     """The messages with the JSON schema asked for in words, for an endpoint without response_format."""
     rule = ("Reply with one JSON object only, no other text, that matches this JSON schema:\n"

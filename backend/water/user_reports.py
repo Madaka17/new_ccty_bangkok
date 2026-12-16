@@ -186,6 +186,8 @@ class UserReports:
                           None, None, province, district))
         if status == "pending":
             status = self._check(rid)
+            if status == "unreadable":
+                status = "pending"   # the worker reads it again; the public never sees the difference
         messages = {"published": "ขึ้นแผนที่แล้ว ขอบคุณที่แจ้ง",
                     "pending": "ได้รับแล้ว กำลังรอ AI ตรวจ จะขึ้นแผนที่เมื่อผ่าน",
                     "rejected": "ไม่ขึ้นแผนที่: AI ไม่พบน้ำท่วมในรูป หรือรูป/ข้อความไม่เหมาะสม"}
@@ -193,7 +195,8 @@ class UserReports:
 
     # ------------------------------------------------------------ check
     def _check(self, rid):
-        """Ask the model about a pending report. Returns the new status (pending when the model did not answer)."""
+        """Ask the model about a pending report. Returns the new status: pending when the model did not answer,
+        unreadable when it answered with text that is no JSON object (the report stays pending)."""
         with self._db() as conn:
             row = conn.execute("SELECT * FROM user_flood_reports WHERE id = ?", (rid,)).fetchone()
         if not row or row["status"] != "pending":
@@ -216,11 +219,14 @@ class UserReports:
                 # the gateway allows 3 requests at once and the flood watch shares it: one more try after a moment
                 time.sleep(4)
                 text = local_llm.default.chat(messages, max_tokens=200, temperature=0.1, timeout=AGENT_TIMEOUT)
-            start, end = text.find("{"), text.rfind("}")
-            v = json.loads(text[start:end + 1])
         except Exception as e:  # noqa: BLE001 - endpoint busy or down: the worker tries again
             log.warning(f"check of {rid} failed: {type(e).__name__}: {str(e)[:120]}")
             return "pending"
+        try:
+            v = local_llm.json_object(text)
+        except ValueError as e:
+            log.warning(f"check of {rid} unreadable: {str(text)[:120]}")
+            return "unreadable"
         level = str(v.get("level") or "none").lower()
         ok = v.get("fit") is True and (v.get("flood") is True or not row["has_photo"])
         status = "published" if ok else "rejected"
@@ -239,14 +245,17 @@ class UserReports:
         while True:
             time.sleep(RETRY_SECONDS)
             try:
-                with self._db() as conn:
-                    ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?",
-                                                      (int(time.time() - SHOW_HOURS * 3600),))]
-                for rid in ids:
-                    if self._check(rid) == "pending":
-                        break   # the model is still not answering: wait for the next round
+                self._retry_pending()
             except Exception as e:  # noqa: BLE001
                 log.warning(f"retry failed: {e}")
+
+    def _retry_pending(self):
+        with self._db() as conn:
+            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?",
+                                              (int(time.time() - SHOW_HOURS * 3600),))]
+        for rid in ids:
+            if self._check(rid) == "pending":
+                break   # the model is still not answering: wait for the next round
 
     # ------------------------------------------------------------ out
     def recent(self, hours=None):

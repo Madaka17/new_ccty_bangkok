@@ -352,7 +352,7 @@ class ProvinceFlood:
         try:
             text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                                           max_tokens=6000, temperature=0.2, json_schema=REPORT_SCHEMA)
-            report = json.loads(text[text.find("{"):text.rfind("}") + 1])
+            report = local_llm.json_object(text)
         except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
             with self.lock:
                 self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False

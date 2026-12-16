@@ -420,8 +420,10 @@ def risk_points(today, dams):
     return pts[:ROAD_POINTS]
 
 
-def _json(text):
-    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+def dam_counts(dams):
+    """Large dams full today (full_day 0) and full within 7 days but not yet; a dam already full is not in the second."""
+    return {"full_now": sum(x["full_day"] == 0 for x in dams),
+            "full_in_7d": sum(x["full_day"] is not None and x["full_day"] > 0 for x in dams)}
 
 
 class NationalForecast:
@@ -540,8 +542,8 @@ class NationalForecast:
     def _ask(self, system, facts, schema, max_tokens):
         prompt = (f"ข้อมูล (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
                   f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        return _json(local_llm.default.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                                            max_tokens=max_tokens, temperature=0.2, json_schema=schema))
+        return local_llm.json_object(local_llm.default.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                                                           max_tokens=max_tokens, temperature=0.2, json_schema=schema))
 
     def analyse(self):
         with self.lock:
@@ -563,14 +565,14 @@ class NationalForecast:
             self.ai_running = True
         started = time.time()
         try:
+            large = dam_counts(d["dams"])
             water = self._ask(WATER_PROMPT, {
                 # full_in_days: 0 = full today
                 "large_dams": [{"name": x["name"], "province": x["province"], "basin": x["basin"], "storage_mcm": round(x["storage"]),
                                 "normal_mcm": round(x["normal"]), "storage_7d_mcm": round(x["pct_7d"] * x["normal"] / 100),
                                 "full_in_days": x["full_day"], "net_mcm_per_day": x["net"],
                                 "rain7_mm": round(sum(x["rain7"]))} for x in d["dams"][:20]],
-                "large_counts": {"total": len(d["dams"]), "full_now": sum(x["full_day"] == 0 for x in d["dams"]),
-                                 "full_in_7d": sum(x["full_day"] is not None and x["full_day"] > 0 for x in d["dams"]),
+                "large_counts": {"total": len(d["dams"]), "full_now": large["full_now"], "full_in_7d": large["full_in_7d"],
                                  "over80_now": sum(x["pct"] >= 80 for x in d["dams"])},
                 "medium": {k: d["medium"][k] for k in ("count", "full", "over80")},
                 "medium_provinces": d["medium"]["provinces"][:10],
@@ -595,8 +597,7 @@ class NationalForecast:
             summary = self._ask(SUMMARY_PROMPT, {
                 "dams": water.get("outlook"), "provinces": provinces.get("overview"), "roads": roads.get("overview"),
                 "counts": {"provinces_7d": d["counts"], "provinces_now": d["now_counts"],
-                           "large_dams_full_now": sum(1 for x in d["dams"] if x["full_day"] == 0),
-                           "large_dams_full_in_7d": sum(1 for x in d["dams"] if x["full_day"] is not None),
+                           "large_dams_full_now": large["full_now"], "large_dams_full_in_7d": large["full_in_7d"],
                            "medium_full": d["medium"]["full"], "roads_flooded": len(d["roads"]["flooded"]),
                            "roads_at_risk": len(d["roads"]["risk"])},
             }, SUMMARY_SCHEMA, 2000)

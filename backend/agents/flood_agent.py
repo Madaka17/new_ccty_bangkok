@@ -398,7 +398,7 @@ class FloodAgent:
                   "ส่งรายงานเป็น JSON ตาม schema เท่านั้น")
         text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                               max_tokens=REPLY_TOKENS, temperature=0.2, json_schema=REPORT_SCHEMA)
-        return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        return local_llm.json_object(text)
 
     @staticmethod
     def _rules(facts, question):

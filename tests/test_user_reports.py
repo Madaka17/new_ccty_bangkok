@@ -108,3 +108,38 @@ def test_legacy_schema_is_migrated_without_losing_reports(tmp_path, monkeypatch)
     assert old["province"] == old["district"] == ""
     reports.create(payload())
     assert reports.recent()["total"] == 2
+
+
+def test_unreadable_reply_does_not_block_the_reports_behind_it(reports, monkeypatch):
+    for i in range(3):
+        reports.create(payload(note=f"น้ำท่วม {i}"))
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    replies = iter(["no json", "no json", '{"fit":true,"flood":true,"level":"severe"}'])
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: next(replies))
+    reports._retry_pending()
+    with reports._db() as conn:
+        statuses = sorted(r[0] for r in conn.execute("SELECT status FROM user_flood_reports"))
+    assert statuses == ["pending", "pending", "published"]
+
+
+def test_retry_asks_once_and_stops_when_the_model_is_down(reports, monkeypatch):
+    for i in range(3):
+        reports.create(payload(note=f"น้ำท่วม {i}"))
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    calls = []
+
+    def down(*a, **k):
+        calls.append(1)
+        raise ConnectionError("model down")
+
+    monkeypatch.setattr(ur.local_llm.default, "chat", down)
+    reports._retry_pending()
+    assert len(calls) == 1
+
+
+def test_unreadable_reply_creates_a_pending_report_with_the_pending_message(reports, monkeypatch):
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: "no json")
+    result = reports.create(payload(note="น้ำท่วม"))
+    assert result["status"] == "pending"
+    assert result["message"] == "ได้รับแล้ว กำลังรอ AI ตรวจ จะขึ้นแผนที่เมื่อผ่าน"
