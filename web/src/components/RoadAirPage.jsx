@@ -1,61 +1,64 @@
 // PM2.5 by road: how dusty each road is now, and whether the 24 h outlook passes the threshold.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchRoadAir } from '../lib/api.js';
 import { airAdvice, band } from '../lib/air.js';
-import { findRoads, riskCount } from '../lib/roadAir.js';
+import { findRoads, riskLine } from '../lib/roadAir.js';
 import { Card, ErrorState, FOCUS, Skeleton } from './dashboard/ui.jsx';
 import { PageHeader } from './dashboard/primitives.jsx';
 import { fmtDateTime, fmtTime } from './dashboard/format.js';
 import { LevelPill, OutlookChart } from './AirPage.jsx';
 
 const POLL_MS = 600000;
+const RETRY_MS = 15000;   // while there is no answer yet
 
 export default function RoadAirPage({ isActive }) {
   const [data, setData] = useState(null);       // /api/air/roads, null until the first ready answer
   const [status, setStatus] = useState('loading'); // loading | calc | ok | error
   const [query, setQuery] = useState('');
   const [openId, setOpenId] = useState(null);
+  const haveData = useRef(false);
 
   useEffect(() => {
     if (!isActive) return;
     let alive = true;
+    let timer;
     const tick = () => {
       fetchRoadAir()
         .then((d) => {
           if (!alive) return;
-          if (d) { setData(d); setStatus('ok'); } else setStatus((s) => (s === 'ok' ? 'ok' : 'calc'));
+          if (d) { haveData.current = true; setData(d); setStatus('ok'); } else setStatus((s) => (s === 'ok' ? 'ok' : 'calc'));
         })
         // A failed poll keeps the last good answer
-        .catch(() => alive && setStatus((s) => (s === 'ok' ? 'ok' : 'error')));
+        .catch(() => alive && setStatus((s) => (s === 'ok' ? 'ok' : 'error')))
+        // One timer at a time: the next ask is set only after this one has settled
+        .finally(() => { if (alive) timer = setTimeout(tick, haveData.current ? POLL_MS : RETRY_MS); });
     };
     tick();
-    const id = setInterval(tick, POLL_MS);
     return () => {
       alive = false;
-      clearInterval(id);
+      clearTimeout(timer);
     };
   }, [isActive]);
 
   const roads = data?.roads || [];
   const shown = findRoads(roads, query);
-  const risky = riskCount(roads);
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="ฝุ่นรายถนน"
-        description={data ? `ข้อมูลรอบ ${fmtDateTime(data.data_ts)} จาก ${data.stations} สถานี` : 'กำลังโหลดข้อมูล'}
+        description={data ? `ข้อมูลรอบ ${fmtDateTime(data.data_ts)} จาก ${data.stations} สถานี` : status === 'loading' ? 'กำลังโหลดข้อมูล' : undefined}
       />
 
       {!data && status === 'error' && <ErrorState message="โหลดข้อมูลฝุ่นรายถนนไม่สำเร็จ ระบบจะลองใหม่เอง" />}
-      {!data && status === 'calc' && <Card className="p-4 text-sm text-slate-700">กำลังคำนวณ รอสักครู่</Card>}
+      {!data && status === 'calc' && <Card role="status" className="p-4 text-sm text-slate-700">กำลังคำนวณ รอสักครู่</Card>}
       {!data && status === 'loading' && <Skeleton className="h-40" />}
 
       {data && (
         <>
           <Card className="p-4">
             <p className="text-[15px] font-semibold text-slate-900">
-              {risky ? `ใน 24 ชม. ข้างหน้า มี ${risky} จาก ${roads.length} ถนนที่ฝุ่นน่าจะเกินเกณฑ์` : 'ไม่มีถนนที่ฝุ่นน่าจะเกินเกณฑ์'}
+              {riskLine(roads)}
             </p>
             <p className="text-xs text-slate-500 mt-1">เกณฑ์คือค่าเฉลี่ย 24 ชม. เกิน 37.5 ไมโครกรัมต่อลูกบาศก์เมตร</p>
           </Card>
@@ -72,12 +75,13 @@ export default function RoadAirPage({ isActive }) {
             />
           </div>
 
-          {shown.length === 0 && <p className="text-sm text-slate-700">ไม่พบถนนที่ค้นหา</p>}
+          {shown.length === 0 && <p role="status" className="text-sm text-slate-700">ไม่พบถนนที่ค้นหา</p>}
 
           <ul className="flex flex-col gap-2">
             {shown.map((r) => {
               const open = openId === r.id;
-              const panel = `road-panel-${r.id}`;
+              // District, then the section unless the road name already has it
+              const where = [r.district && `เขต${r.district}`, r.section && !(r.name || '').includes(r.section) && r.section].filter(Boolean).join(' · ');
               const now = r.now != null ? band(r.now) : null;
               const worst = Math.max(...[r.now, r.avg24].filter((v) => v != null), -Infinity);
               const hours = (r.hours || []).filter((h) => typeof h.pm25 === 'number');
@@ -86,13 +90,12 @@ export default function RoadAirPage({ isActive }) {
                   <button
                     type="button"
                     aria-expanded={open}
-                    aria-controls={panel}
                     onClick={() => setOpenId(open ? null : r.id)}
                     className={`cursor-pointer w-full min-h-14 px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-slate-50 ${FOCUS}`}
                   >
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-slate-900">{r.name}</span>
-                      {r.district && <span className="block text-xs text-slate-600">{`เขต${r.district}`}</span>}
+                      {where && <span className="block text-xs text-slate-600">{where}</span>}
                       <span className="block text-xs text-slate-600">เฉลี่ย 24 ชม. {r.avg24 ?? '—'}</span>
                       <span className="block text-xs text-slate-600">
                         {r.chance != null ? `โอกาสเกินเกณฑ์ ${r.chance}%` : 'ยังบอกโอกาสไม่ได้'}
@@ -107,12 +110,12 @@ export default function RoadAirPage({ isActive }) {
                   </button>
 
                   {open && (
-                    <div id={panel} className="border-t border-slate-200 px-4 py-3 flex flex-col gap-3">
+                    <div className="border-t border-slate-200 px-4 py-3 flex flex-col gap-3">
                       {worst > -Infinity && <p className="text-sm text-slate-700">{airAdvice(band(worst).level)}</p>}
                       {hours.length >= 2 && (
                         <div>
                           <p className="text-xs text-slate-600 mb-1">ย้อนหลัง 24 ชม. และคาดการณ์ 48 ชม. (ค่าเฉลี่ย 24 ชม.)</p>
-                          <OutlookChart hours={hours} label={`กราฟฝุ่นเฉลี่ย 24 ชม. ของ${r.name}`} />
+                          <OutlookChart hours={hours} now={data.data_ts} label={`กราฟฝุ่นเฉลี่ย 24 ชม. ของ${r.name}`} />
                         </div>
                       )}
                       {r.peak?.pm25 != null && (

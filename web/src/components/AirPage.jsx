@@ -29,14 +29,14 @@ export function LevelPill({ color, level, children }) {
 const bkkDay = (t) => new Date(t * 1000 + 7 * 3600 * 1000).toISOString().slice(0, 10);
 const DAY_TAGS = { '-1': 'เมื่อวาน', 0: 'วันนี้', 1: 'พรุ่งนี้', 2: 'มะรืนนี้' };
 
-export function OutlookChart({ hours, label = 'กราฟแนวโน้มฝุ่น 3 วันข้างหน้า' }) {
+export function OutlookChart({ hours, label = 'กราฟแนวโน้มฝุ่น 3 วันข้างหน้า', now }) {
   const [hover, setHover] = useState(null);
   const boxRef = useRef(null);
   const [W, setW] = useState(320);
   const H = 162;
   const L = 34;
   const R = 16;
-  const T = 10;
+  const T = now == null ? 10 : 18;   // with a "now" line, room above the plot for its label
   const B = 36;
 
   // Draw at 1 unit = 1 CSS px: the viewBox width is the container's measured width
@@ -56,6 +56,10 @@ export function OutlookChart({ hours, label = 'กราฟแนวโน้ม
   const x = (i) => L + (i / (n - 1)) * (W - L - R);
   const y = (v) => T + (1 - v / top) * (H - T - B);
   const path = hours.map((h, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(h.pm25).toFixed(1)}`).join(' ');
+  // The past ends where the forecast starts: a line at the first hour at or after `now`, labelled above the plot
+  const nowI = now == null ? -1 : hours.findIndex((h) => h.t >= now);
+  const nowX = nowI < 0 ? null : x(nowI);
+  const nowAnchor = nowX <= L + 20 ? 'start' : W - nowX <= 30 ? 'end' : 'middle';
   const yTicks = [0, top / 2, top];
   // ticks at Bangkok hours that are a multiple of the step (so 00:00 / 12:00 stay on the clock, not index math)
   const xStep = tickStep(W - L - R, n);
@@ -111,6 +115,12 @@ export function OutlookChart({ hours, label = 'กราฟแนวโน้ม
             <tspan x={x(i)} dy="13" style={{ fontWeight: 600 }}>{dayTag(i, pos)}</tspan>
           </text>
         ))}
+        {nowX != null && (
+          <g>
+            <line x1={nowX} x2={nowX} y1={T} y2={H - B} style={{ stroke: 'var(--c-border-strong)' }} strokeWidth="1" />
+            <text x={nowX} y={11} textAnchor={nowAnchor} className="text-[10px]" style={{ fill: 'var(--c-muted)' }}>ตอนนี้</text>
+          </g>
+        )}
         <path d={path} fill="none" style={{ stroke: 'var(--c-primary)' }} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         {hv && (
           <g>
