@@ -9,47 +9,47 @@ const EMPTY = { cars: 0, motorcycles: 0, trucks: 0, total: 0, level: 'free', tra
 
 // Level comes from the backend, which looks at both how many vehicles are visible and whether they move
 const LEVEL_TONE = {
- free: { text: 'ถนนโล่งสบาย', cls: 'bg-sage-100 text-sage-700', hint: 'ไปได้เลย ทางสะดวก' },
- moderate: { text: 'รถพอประมาณ', cls: 'bg-gold-100 text-gold-700', hint: 'เผื่อเวลาอีกนิดนะ' },
- heavy: { text: 'รถค่อนข้างเยอะ', cls: 'bg-apricot-100 text-apricot-700', hint: 'ลองเลี่ยงเส้นนี้ก่อนดีไหม' },
+  free: { text: 'ถนนโล่งสบาย', cls: 'bg-sage-100 text-sage-700', hint: 'ไปได้เลย ทางสะดวก' },
+  moderate: { text: 'รถพอประมาณ', cls: 'bg-gold-100 text-gold-700', hint: 'เผื่อเวลาอีกนิดนะ' },
+  heavy: { text: 'รถค่อนข้างเยอะ', cls: 'bg-apricot-100 text-apricot-700', hint: 'ลองเลี่ยงเส้นนี้ก่อนดีไหม' },
 };
 const levelTone = (level) => LEVEL_TONE[level] || LEVEL_TONE.free;
 
 export default function YoloPage({ active, cameras, favorites, camid, incidents, onPickCamera, onToast, onAsk }) {
- const [stats, setStats] = useState(EMPTY);
- const [streamSrc, setStreamSrc] = useState('');
- const [feedState, setFeedState] = useState('loading'); // loading | live | offline | error
- const [model, setModel] = useState('AI');
- const [showOptions, setShowOptions] = useState(false);
- const [fps, setFps] = useState(10);
- const [conf, setConf] = useState(20);
- const [nightMode, setNightMode] = useState(false);
- const imgRef = useRef(null);
- const cam = cameras.find((c) => c.camid === camid);
+  const [stats, setStats] = useState(EMPTY);
+  const [streamSrc, setStreamSrc] = useState('');
+  const [feedState, setFeedState] = useState('loading'); // loading | live | offline | error
+  const [model, setModel] = useState('AI');
+  const [showOptions, setShowOptions] = useState(false);
+  const [fps, setFps] = useState(10);
+  const [conf, setConf] = useState(20);
+  const [nightMode, setNightMode] = useState(false);
+  const imgRef = useRef(null);
+  const cam = cameras.find((c) => c.camid === camid);
 
- useEffect(() => {
- if (active && !cam && cameras.length) {
- const defCam = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
- onPickCamera(defCam.camid);
+  useEffect(() => {
+    if (active && !cam && cameras.length) {
+      const defCam = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
+      onPickCamera(defCam.camid);
     }
   }, [active, cam, cameras, onPickCamera]);
 
- useEffect(() => {
- if (!active || !cam) return;
- let cancelled = false;
- setFeedState('loading');
- setStats(EMPTY);
+  useEffect(() => {
+    if (!active || !cam) return;
+    let cancelled = false;
+    setFeedState('loading');
+    setStats(EMPTY);
     (async () => {
- try {
- await switchAICamera(cam);
+      try {
+        await switchAICamera(cam);
       } catch {
- if (!cancelled) setFeedState('error');
- return;
+        if (!cancelled) setFeedState('error');
+        return;
       }
- if (!cancelled) setStreamSrc(aiStreamUrl(cam.camid));
+      if (!cancelled) setStreamSrc(aiStreamUrl(cam.camid));
     })();
- return () => {
- cancelled = true;
+    return () => {
+      cancelled = true;
     };
   }, [active, cam?.camid]);
 
@@ -97,50 +97,50 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
     setAIConf(v / 100).catch(() => {});
   };
 
- const captureView = () => {
- const img = imgRef.current;
- if (!img || !img.naturalWidth) {
- onToast('ยังไม่มีภาพให้บันทึก รอสักครู่นะ');
- return;
+  const captureView = () => {
+    const img = imgRef.current;
+    if (!img || !img.naturalWidth) {
+      onToast('ยังไม่มีภาพให้บันทึก รอสักครู่นะ');
+      return;
     }
- const w = img.naturalWidth;
- const h = img.naturalHeight;
- const pad = 40;
- const footer = 150;
- const canvas = document.createElement('canvas');
- canvas.width = w + pad * 2;
- canvas.height = h + pad + footer;
- const ctx = canvas.getContext('2d');
- ctx.fillStyle = '#f8fafc';
- ctx.fillRect(0, 0, canvas.width, canvas.height);
- ctx.save();
- ctx.beginPath();
- ctx.roundRect(pad, pad, w, h, 12);
- ctx.clip();
- ctx.drawImage(img, pad, pad, w, h);
- ctx.restore();
- const level = levelTone(stats.level);
- const y = pad + h + 44;
- ctx.fillStyle = '#0f172a';
- ctx.font = '600 26px "IBM Plex Sans Thai Looped", sans-serif';
- ctx.fillText('BKK StreetSmart', pad, y);
- ctx.font = '400 18px "IBM Plex Sans Thai Looped", sans-serif';
- ctx.fillStyle = '#475569';
- ctx.fillText(`${cam?.short_title || ''}`, pad, y + 30);
- ctx.fillText(`รถยนต์ ${stats.cars || 0}  ·  มอเตอร์ไซค์ ${stats.motorcycles || 0}  ·  รถบรรทุก ${stats.trucks || 0}  ·  ${level.text}  ·  ${new Date().toLocaleString('th-TH')}`, pad, y + 60);
- const a = document.createElement('a');
- a.href = canvas.toDataURL('image/jpeg', 0.92);
- a.download = `${model.toLowerCase()}-${cam?.camid || 'view'}-${Date.now()}.jpg`;
- a.click();
- onToast('บันทึกภาพวิวของคุณเรียบร้อย');
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const pad = 40;
+    const footer = 150;
+    const canvas = document.createElement('canvas');
+    canvas.width = w + pad * 2;
+    canvas.height = h + pad + footer;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, w, h, 12);
+    ctx.clip();
+    ctx.drawImage(img, pad, pad, w, h);
+    ctx.restore();
+    const level = levelTone(stats.level);
+    const y = pad + h + 44;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 26px "IBM Plex Sans Thai Looped", sans-serif';
+    ctx.fillText('BKK StreetSmart', pad, y);
+    ctx.font = '400 18px "IBM Plex Sans Thai Looped", sans-serif';
+    ctx.fillStyle = '#475569';
+    ctx.fillText(`${cam?.short_title || ''}`, pad, y + 30);
+    ctx.fillText(`รถยนต์ ${stats.cars || 0}  ·  มอเตอร์ไซค์ ${stats.motorcycles || 0}  ·  รถบรรทุก ${stats.trucks || 0}  ·  ${level.text}  ·  ${new Date().toLocaleString('th-TH')}`, pad, y + 60);
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/jpeg', 0.92);
+    a.download = `${model.toLowerCase()}-${cam?.camid || 'view'}-${Date.now()}.jpg`;
+    a.click();
+    onToast('บันทึกภาพวิวของคุณเรียบร้อย');
   };
 
- const level = levelTone(stats.level);
- const incident = (incidents?.camera || []).find((i) => i.camid === camid);
- const tone = cam ? PROVINCE_TONE[cam.province] || 'bg-cream-200 text-ink-600' : '';
- const favList = cameras.filter((c) => favorites.has(c.camid));
+  const level = levelTone(stats.level);
+  const incident = (incidents?.camera || []).find((i) => i.camid === camid);
+  const tone = cam ? PROVINCE_TONE[cam.province] || 'bg-cream-200 text-ink-600' : '';
+  const favList = cameras.filter((c) => favorites.has(c.camid));
 
- return (
+  return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
       <section className="glass rounded-xl p-5 sm:p-6" aria-label="AI นับรถสด">
         <div className="min-w-0">

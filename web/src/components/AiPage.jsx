@@ -11,8 +11,8 @@ const SUGGESTIONS = ['จากบางนาไปสีลม เลี่ย
 const WELCOME = 'สวัสดี! ถามได้ทั่วประเทศ เช่น จังหวัดไหนน้ำท่วม เชียงใหม่รถติดไหม พรุ่งนี้ขอนแก่นฝนตกไหม ถ้าเป็นกรุงเทพฯ ถามได้ละเอียดถึงรายถนน และให้หาทางไปแบบเลี่ยงน้ำท่วมได้ พิมพ์ว่า "จาก ... ไป ..." หรือถามเรื่องทั่วไป เช่น แปลภาษา สรุปข้อความ ก็ได้';
 
 function Bubble({ role, text, mode, model, route }) {
- const me = role === 'user';
- return (
+  const me = role === 'user';
+  return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }} className={`flex ${me ? 'justify-end' : 'justify-start'}`}>
       <div className={`${route ? 'w-full sm:w-[85%]' : 'max-w-[85%]'} rounded-xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-wrap ${me ? 'bg-lavender-600 text-white rounded-br-lg' : 'bg-white border border-cream-200 text-ink-900 rounded-bl-lg'}`}>
         {text}
@@ -29,84 +29,84 @@ function Bubble({ role, text, mode, model, route }) {
 }
 
 export default function AiPage({ active, pendingQuestion, onQuestionConsumed }) {
- const [messages, setMessages] = useState([{ role: 'assistant', content: WELCOME }]);
- const [input, setInput] = useState('');
- const [busy, setBusy] = useState(false);
- const [summary, setSummary] = useState(null);
- // Where the person is, for "ไปสีลมทางไหน" with no start: off / asking / on / denied
- const [loc, setLoc] = useState(null);
- const [locState, setLocState] = useState('off');
- const [needLoc, setNeedLoc] = useState(false);
- const listRef = useRef(null);
+  const [messages, setMessages] = useState([{ role: 'assistant', content: WELCOME }]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState(null);
+  // Where the person is, for "ไปสีลมทางไหน" with no start: off / asking / on / denied
+  const [loc, setLoc] = useState(null);
+  const [locState, setLocState] = useState('off');
+  const [needLoc, setNeedLoc] = useState(false);
+  const listRef = useRef(null);
 
   // Live traffic summary for the header chip (roads being watched)
- useEffect(() => {
- if (!active) return;
- let alive = true;
- const tick = () => fetchTrafficSummary(6).then((s) => alive && setSummary(s)).catch(() => {});
- tick();
- const id = setInterval(tick, 60000);
- return () => {
- alive = false;
- clearInterval(id);
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    const tick = () => fetchTrafficSummary(6).then((s) => alive && setSummary(s)).catch(() => {});
+    tick();
+    const id = setInterval(tick, 60000);
+    return () => {
+      alive = false;
+      clearInterval(id);
     };
   }, [active]);
 
- // Question handed over from the dashboard / map
- useEffect(() => {
- if (active && pendingQuestion) {
- onQuestionConsumed?.();
- ask(pendingQuestion);
+  // Question handed over from the dashboard / map
+  useEffect(() => {
+    if (active && pendingQuestion) {
+      onQuestionConsumed?.();
+      ask(pendingQuestion);
     }
   }, [active, pendingQuestion]);
 
- useEffect(() => {
- listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, busy]);
 
- const ask = async (text, where = loc, base = messages) => {
- const q = (text || input).trim();
- if (!q || busy) return;
- setInput('');
- const next = [...base, { role: 'user', content: q }];
- setMessages(next);
- setBusy(true);
- setNeedLoc(false);
- try {
- const res = await sendChat(next.filter((m) => m.role !== 'assistant' || m.content !== WELCOME).map((m) => ({ role: m.role, content: m.content })), where);
- setMessages([...next, { role: 'assistant', content: res.reply, mode: res.mode, model: res.model, route: res.route }]);
- setNeedLoc(!!res.need_location);
+  const ask = async (text, where = loc, base = messages) => {
+    const q = (text || input).trim();
+    if (!q || busy) return;
+    setInput('');
+    const next = [...base, { role: 'user', content: q }];
+    setMessages(next);
+    setBusy(true);
+    setNeedLoc(false);
+    try {
+      const res = await sendChat(next.filter((m) => m.role !== 'assistant' || m.content !== WELCOME).map((m) => ({ role: m.role, content: m.content })), where);
+      setMessages([...next, { role: 'assistant', content: res.reply, mode: res.mode, model: res.model, route: res.route }]);
+      setNeedLoc(!!res.need_location);
     } catch (e) {
- const msg = e?.message === 'rate_limited'
-   ? 'ถามบ่อยเกินไป รอสักครู่แล้วลองใหม่นะ'
-   : e?.message === 'too_long'
-     ? 'ข้อความยาวเกินไป ลองย่อคำถามให้สั้นลง'
-     : 'AI ยังไม่พร้อม ลองถามใหม่อีกครั้งในอีกสักครู่';
- setMessages([...next, { role: 'assistant', content: msg, mode: 'offline' }]);
+      const msg = e?.message === 'rate_limited'
+        ? 'ถามบ่อยเกินไป รอสักครู่แล้วลองใหม่นะ'
+        : e?.message === 'too_long'
+          ? 'ข้อความยาวเกินไป ลองย่อคำถามให้สั้นลง'
+          : 'AI ยังไม่พร้อม ลองถามใหม่อีกครั้งในอีกสักครู่';
+      setMessages([...next, { role: 'assistant', content: msg, mode: 'offline' }]);
     } finally {
- setBusy(false);
+      setBusy(false);
     }
   };
 
- // Share the position; if the bot just asked where the trip starts, ask that question again with it
- const useMyLocation = () => {
- if (locState === 'on') {
- setLoc(null);
- setLocState('off');
- return;
+  // Share the position; if the bot just asked where the trip starts, ask that question again with it
+  const useMyLocation = () => {
+    if (locState === 'on') {
+      setLoc(null);
+      setLocState('off');
+      return;
     }
- if (!navigator.geolocation) {
- setLocState('denied');
- return;
+    if (!navigator.geolocation) {
+      setLocState('denied');
+      return;
     }
- setLocState('asking');
- navigator.geolocation.getCurrentPosition(
+    setLocState('asking');
+    navigator.geolocation.getCurrentPosition(
       (p) => {
- const where = { lat: p.coords.latitude, lng: p.coords.longitude };
- setLoc(where);
- setLocState('on');
- const lastQ = needLoc && [...messages].reverse().find((m) => m.role === 'user');
- if (lastQ) ask(lastQ.content, where, messages.slice(0, messages.lastIndexOf(lastQ)));
+        const where = { lat: p.coords.latitude, lng: p.coords.longitude };
+        setLoc(where);
+        setLocState('on');
+        const lastQ = needLoc && [...messages].reverse().find((m) => m.role === 'user');
+        if (lastQ) ask(lastQ.content, where, messages.slice(0, messages.lastIndexOf(lastQ)));
       },
       () => setLocState('denied'),
       { timeout: 10000, maximumAge: 300000 }
