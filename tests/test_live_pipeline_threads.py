@@ -1,0 +1,252 @@
+"""The live pipeline running for real (threads), with a fake capture and fake models: frames are tracked in order
+even when detection finishes out of order, YOLO off keeps the stream open, an unexpected error does not stop
+it, and a new stream stops the old pipeline."""
+import queue
+import threading
+import time
+
+import cv2
+import numpy as np
+import pytest
+import torch
+from ultralytics.engine.results import Results
+
+from backend.vision import yolo_detector
+from backend.vision.live_pipeline import Pipe
+from backend.vision.vehicle_tracker import VehicleTracker
+from backend.vision.yolo_switch import YoloOff
+
+NAMES = {0: "person", 2: "car"}
+
+
+class FakeCap:
+    """An endless small stream: frame k carries k (mod 250) in its first pixel."""
+    reads = 0
+
+    def __init__(self, fps=25.0):
+        self.fps = fps
+        self.i = 0
+
+    def isOpened(self):
+        return True
+
+    def set(self, *_):
+        return True
+
+    def release(self):
+        pass
+
+    def get(self, prop):
+        if prop == cv2.CAP_PROP_FPS:
+            return self.fps
+        if prop == cv2.CAP_PROP_POS_FRAMES:
+            return float(self.i)
+        return 0.0
+
+    def read(self):
+        self.i += 1
+        FakeCap.reads += 1
+        frame = np.zeros((90, 160, 3), np.uint8)
+        frame[0, 0, 0] = self.i % 250
+        return True, frame
+
+
+class PicModel:
+    """A detector that finds nothing. delay(k) seconds per frame k, fail_first errors, yolo_off raises YoloOff."""
+
+    names = NAMES
+
+    def __init__(self, remote=False, delay=None, fail_first=0, yolo_off=False):
+        self.remote = remote
+        self.delay = delay
+        self.fail_first = fail_first
+        self.yolo_off = yolo_off
+
+    def __call__(self, source, **kw):
+        if self.yolo_off:
+            raise YoloOff("YOLO ปิดอยู่")
+        if self.fail_first:
+            self.fail_first -= 1
+            raise RuntimeError("model hiccup")
+        if self.delay is not None:
+            time.sleep(self.delay(int(source[0, 0, 0])))
+        return [Results(source, path="", names=NAMES, boxes=torch.zeros((0, 6)))]
+
+
+def wait_for(cond, timeout=10.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+@pytest.fixture
+def make_detector(monkeypatch):
+    monkeypatch.setattr(yolo_detector.torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: FakeCap())
+    made = []
+
+    def build(model):
+        FakeCap.reads = 0
+        d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", load_models=False)
+        d.model = model
+        d.buffer_s = 0.3            # a short buffer so the picture starts within the test
+        d.YOLO_OFF_RETRY_S = 0.2
+        made.append(d)
+        return d
+
+    yield build
+    for d in made:
+        d.stop_event and d.stop_event.set()
+
+
+def test_frames_are_tracked_in_order_when_detection_finishes_out_of_order(make_detector, monkeypatch):
+    order = []
+
+    class Recording(VehicleTracker):
+        def update(self, result, frame, t):
+            order.append(t)
+            return super().update(result, frame, t)
+
+    monkeypatch.setattr(yolo_detector, "VehicleTracker", Recording)
+    # The first frame takes 0.4 s, the next ones 10 ms: the later ones finish first
+    model = PicModel(remote=True, delay=lambda k: 0.4 if k == 1 else 0.01)
+    d = make_detector(model)
+    d.start_stream("https://cams.example/a.m3u8", {"camid": "a"})
+    assert wait_for(lambda: len(order) >= 12)
+    d.stop_event.set()
+    assert order == sorted(order)
+    assert len(set(order)) == len(order)
+
+
+def test_yolo_off_keeps_the_stream_open_and_retries(make_detector):
+    model = PicModel(remote=True, yolo_off=True)
+    d = make_detector(model)
+    d.start_stream("https://cams.example/b.m3u8", {"camid": "b"})
+    assert wait_for(lambda: d.get_stats()["stream_error"] == "yolo_off")
+    reads = FakeCap.reads
+    time.sleep(0.3)
+    assert FakeCap.reads > reads            # still reading the camera
+    model.yolo_off = False
+    assert wait_for(lambda: d.get_stats()["active"])
+    assert d.get_stats()["stream_error"] == ""
+    d.stop_event.set()
+
+
+def test_an_unexpected_error_does_not_stop_the_pipeline(make_detector):
+    d = make_detector(PicModel(fail_first=2))
+    d.start_stream("https://cams.example/c.m3u8", {"camid": "c"})
+    assert wait_for(lambda: d.get_stats()["active"], timeout=15)
+    d.stop_event.set()
+
+
+def test_a_new_stream_stops_the_old_pipeline(make_detector):
+    d = make_detector(PicModel())
+    d.start_stream("https://cams.example/old.m3u8", {"camid": "old"})
+    assert wait_for(lambda: d.get_stats()["active"])
+    old_thread = d.thread
+    old_pipeline = list(d._pipeline_threads)
+    d.start_stream("https://cams.example/new.m3u8", {"camid": "new"})
+    old_thread.join(5)
+    assert not old_thread.is_alive()
+    for th in old_pipeline:                 # the old reader and player end too
+        th.join(5)
+        assert not th.is_alive()
+    seen = set()
+    for _ in range(20):
+        seen.add(d.get_stats()["camid"])
+        time.sleep(0.02)
+    assert seen <= {"new", ""}              # the old stream never writes the picture or stats again
+    assert wait_for(lambda: d.get_stats()["camid"] == "new")
+    d.stop_event.set()
+
+
+def test_a_tracker_error_does_not_freeze_the_picture(make_detector, monkeypatch):
+    calls = {"n": 0}
+
+    class Flaky(VehicleTracker):
+        def update(self, result, frame, t):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("tracker hiccup")
+            return super().update(result, frame, t)
+
+    monkeypatch.setattr(yolo_detector, "VehicleTracker", Flaky)
+    d = make_detector(PicModel())
+    d.start_stream("https://cams.example/t.m3u8", {"camid": "t"})
+    assert wait_for(lambda: d.get_stats()["active"])
+    assert calls["n"] >= 2
+    d.stop_event.set()
+
+
+def test_frames_queued_while_yolo_is_off_do_not_reactivate_the_stream(make_detector):
+    d = make_detector(PicModel())
+    d.buffer_s = 0.0                          # show at once, so only the yolo_off flag keeps it from going live
+    pipe = Pipe()
+    pipe.yolo_off = True
+    pipe.newest_out = 1.0
+    out = queue.Queue()
+    out.put((b"jpg", {"total": 0}, 1.0, {"cars": 0, "motorcycles": 0, "trucks": 0}))
+    stop = threading.Event()
+    worker = threading.Thread(target=d._play, args=(out, {"camid": "x"}, stop, pipe), daemon=True)
+    worker.start()
+    time.sleep(0.3)
+    stop.set()
+    worker.join(2)
+    assert d.get_stats()["active"] is False
+    assert d.get_stats()["stream_error"] == ""
+
+
+class ConcurrentRemote:
+    """A remote stand-in that takes 0.1 s per call and counts how many run at once."""
+    remote = True
+    names = NAMES
+
+    def __init__(self):
+        self.now = 0
+        self.most = 0
+        self.lock = threading.Lock()
+
+    def __call__(self, source, **kw):
+        with self.lock:
+            self.now += 1
+            self.most = max(self.most, self.now)
+        time.sleep(0.1)
+        with self.lock:
+            self.now -= 1
+        return [Results(source, path="", names=NAMES, boxes=torch.zeros((0, 6)))]
+
+
+def test_the_in_flight_limit_follows_the_model_in_use(make_detector):
+    d = make_detector(PicModel())            # local model: one frame at a time
+    d.start_stream("https://cams.example/w.m3u8", {"camid": "w"})
+    assert wait_for(lambda: d.get_stats()["active"])
+    remote = ConcurrentRemote()
+    d.model = remote                          # the model becomes remote while the stream runs
+    assert wait_for(lambda: remote.most >= 2)
+    d.stop_event.set()
+
+
+def test_a_frame_from_before_a_reconnect_does_not_freeze_the_picture(make_detector):
+    # A reconnect restarts video time at 0: a frame left from the old connection (9.72) then sits ahead of every
+    # new one (newest 3.36), so "video in hand" was negative for ever and the player, queue and reader all stopped.
+    d = make_detector(PicModel())
+    d.buffer_s = 0.5
+    pipe = Pipe()
+    out = queue.Queue()
+    none = {"cars": 0, "motorcycles": 0, "trucks": 0}
+    out.put((b"old", {"total": 0}, 9.72, none))
+    new_ts = [round(k * 0.04, 2) for k in range(85)]       # 0.00 .. 3.36
+    for t in new_ts:
+        out.put((b"new", {"total": 0}, t, none))
+    pipe.newest_out = new_ts[-1]
+    stop = threading.Event()
+    worker = threading.Thread(target=d._play, args=(out, {"camid": "x"}, stop, pipe), daemon=True)
+    worker.start()
+    time.sleep(1.0)
+    stop.set()
+    worker.join(2)
+    assert d.latest_jpeg == b"new"
+    assert pipe.shown is not None and pipe.shown < 3.5

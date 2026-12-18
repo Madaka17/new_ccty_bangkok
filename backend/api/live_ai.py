@@ -130,14 +130,20 @@ def set_night_mode(enabled: bool = Query(True)):
     return {"status": "success", "night_mode": enabled}
 
 async def generate_mjpeg_stream():
-    """Generator for MJPEG video stream regulated at detector's target FPS (~5 FPS)"""
+    """MJPEG stream for the live page. A picture goes out as soon as the detector has a new one (polled every
+    10 ms, so the shown frames follow the pipeline's pace); the last one is re-sent every second so the
+    connection stays alive while the camera is quiet."""
+    sent = None
+    last_sent = 0.0
     try:
         while True:
             frame = detector.get_latest_frame()
-            if frame is not None:
+            now = time.monotonic()
+            if frame is not None and (frame is not sent or now - last_sent >= 1.0):
                 yield (b"--frame\r\n"
                        b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
-            await asyncio.sleep(detector.frame_interval)
+                sent, last_sent = frame, now
+            await asyncio.sleep(0.01)
     except (asyncio.CancelledError, GeneratorExit):
         pass
     except Exception:

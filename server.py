@@ -34,6 +34,8 @@ try:
     load_dotenv(os.path.join(BASE_DIR, ".env"))  # ANTHROPIC_API_KEY for the traffic assistant
 except ImportError:
     pass
+from backend.core.tls import use_opencv_ca
+use_opencv_ca()   # before any camera stream opens: OpenCV's OpenSSL needs the system CAs on Linux
 import threading
 import socket
 

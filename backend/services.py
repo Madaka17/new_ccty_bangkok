@@ -70,6 +70,9 @@ MODEL_PATH = model_path(os.getenv("AI_MODEL", "yolo26x.pt"))
 if not os.path.exists(MODEL_PATH):
     get_logger("AI").info(f"{MODEL_PATH} not found, falling back to yolo26x.pt")
     MODEL_PATH = model_path("yolo26x.pt")
+# Second model for motorcycles and bicycles (empty AI_MOTO_MODEL = off)
+_moto = os.getenv("AI_MOTO_MODEL", "uvh26_yolo11x.pt")
+MOTO_MODEL_PATH = model_path(_moto) if _moto else None
 CAMERAS_FILE = os.path.join(BASE_DIR, "config", "cameras_bkk.json")
 # React UI (<instance>/dist, built by launch\build_web.bat). Without a build the API still runs and "/" says how to build it.
 # Each instance serves its own build, so building the test server's UI leaves the live UI alone. WEB_DIST: another build folder.
@@ -103,8 +106,10 @@ if not yolo.allowed:
     log.info("not allowed on this machine (YOLO_ALLOWED=0)")
 if not yolo.enabled:
     log.info("off (saved state): no models loaded")
-detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=10.0, conf_threshold=0.15, vehicle_log=vehicle_log,
-                                  load_models=yolo.enabled)
+# Live picture at AI_LIVE_FPS (the pipeline paces the shown frames by their video time, see yolo_detector)
+detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=float(os.getenv("AI_LIVE_FPS", "25")),
+                                  conf_threshold=0.15, vehicle_log=vehicle_log, load_models=yolo.enabled,
+                                  moto_model_path=MOTO_MODEL_PATH)
 # Background counting on user-selected cameras (lower fps to prioritize live camera)
 counter = CountManager(detector, vehicle_log, os.path.join(DATA_DIR, "count_cameras.json"), target_fps=0.5, max_cameras=4)
 counter.load({c["camid"]: c for c in cameras_data})

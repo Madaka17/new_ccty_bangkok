@@ -9,18 +9,24 @@ except Exception:
     pass
 import time
 import os
+import queue
 import threading
+import concurrent.futures
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 from ultralytics import YOLO
 from ultralytics.engine.results import Results
+from ultralytics.utils.metrics import box_iou
 
 from backend.core.instance import model_path as resolve_model_path, thai_font
-from backend.vision.remote_yolo import is_remote, load_yolo
+from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
-                                            frame_video_time, skip_elapsed_frames)
+                                            frame_video_time)
+from backend.vision.live_pipeline import JUMP_S, SHOW, FrameThinner, Pipe, PlayerClock, shrink
 from backend.core.log import get_logger
 
 log = get_logger("AI")
@@ -32,12 +38,15 @@ SURE_CONF = 0.5   # on the picture, a box below this shows no percentage and a t
 
 
 class VehicleDetectorYOLO11x:
-    def __init__(self, model_path=None, target_fps=10.0, conf_threshold=0.15, vehicle_log=None, load_models=True):
+    def __init__(self, model_path=None, target_fps=10.0, conf_threshold=0.15, vehicle_log=None, load_models=True,
+                 moto_model_path=None):
         if model_path is None:
             model_path = resolve_model_path('yolo26x.pt')
         self.target_fps = target_fps
         self.conf_threshold = conf_threshold
         self.frame_interval = 1.0 / target_fps  # 0.10s for 10 FPS
+        # Live picture: this much video is held before the first picture (AI_LIVE_BUFFER_S), so HLS bursts play evenly
+        self.buffer_s = float(os.getenv('AI_LIVE_BUFFER_S', '6'))
         self.vehicle_log = vehicle_log
         # IncidentManager / ViolationMonitor, attached by the server after construction
         self.incidents = None
@@ -48,9 +57,17 @@ class VehicleDetectorYOLO11x:
         self.model_name = 'YOLO' + stem[4:] if stem.lower().startswith('yolo') else stem
         log.info(f"Initializing {self.model_name} ({model_path}) with target {target_fps} FPS...")
         self.model_path = model_path
+        # Optional second model for motorcycles and bicycles (its boxes replace the main model's 1 and 3)
+        self.moto_model_path = moto_model_path
+        self._moto_missing_logged = False
+        self._moto_warned_at = float('-inf')     # when the moto model last failed (its log line is rate limited)
+        self._pipeline_threads = ()              # the reader and player of the running stream
         # One GPU: inference from all streams (this one and the background counters) is serialized
         self.model_lock = threading.Lock()
         self.model = None
+        self.moto_model = None
+        # Runs the moto model's call next to the main one; its own pool, so frame workers never wait on themselves
+        self._moto_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moto")
         if load_models:
             self.load_models()
 
@@ -108,13 +125,27 @@ class VehicleDetectorYOLO11x:
         """Load the weights onto the GPU. Does nothing when a model is already loaded."""
         if self.model is not None:
             return
-        model = load_yolo(self.model_path, local_factory=YOLO)
+        model = self._load_one(self.model_path)
+        moto = None
+        if self.moto_model_path:
+            if weights_available(self.moto_model_path):
+                try:
+                    moto = self._load_one(self.moto_model_path)
+                except Exception as e:  # noqa: BLE001 - the main model still runs alone
+                    log.warning(f"moto model {self.moto_model_path} failed to load, running without it: {e}")
+            elif not self._moto_missing_logged:
+                log.warning(f"moto model {self.moto_model_path} not found: motorcycles from the main model alone")
+                self._moto_missing_logged = True
+        with self.model_lock:
+            if self.model is None:
+                self.model = model
+                self.moto_model = moto
+
+    def _load_one(self, path):
+        model = load_yolo(path, local_factory=YOLO)
         if is_remote(model):   # runs on the PC's AI worker: no CUDA here, no warm-up over the network
             log.info(f"detector runs on the AI worker: {model}")
-            with self.model_lock:
-                if self.model is None:
-                    self.model = model
-            return
+            return model
         if torch.cuda.is_available():
             try:
                 model.to('cuda').half()
@@ -127,14 +158,13 @@ class VehicleDetectorYOLO11x:
             model(dummy, verbose=False)
         except Exception:
             pass
-        with self.model_lock:
-            if self.model is None:
-                self.model = model
+        return model
 
     def unload_models(self):
-        """Drop the model once any running inference has finished."""
+        """Drop the models once any running inference has finished."""
         with self.model_lock:
             self.model = None
+            self.moto_model = None
 
     def models_loaded(self):
         return self.model is not None
@@ -166,6 +196,9 @@ class VehicleDetectorYOLO11x:
     TILE_OVERLAP = 0.15
     # Live stream: default False to prevent 4x GPU saturation; set AI_TILED=1 in env if desired
     TILED_LIVE = {'1': True, '0': False}.get(os.getenv('AI_TILED', '0'), False)
+    # Raw frames (up to 1280 wide) waiting for detection: about 22 MB at 1280x720
+    LIVE_QUEUE_FRAMES = 8
+    YOLO_OFF_RETRY_S = 2.0   # while YOLO is off, how long a frame waits before the stream checks again
 
     def _tiles(self, h, w):
         oy, ox = int(h * self.TILE_OVERLAP), int(w * self.TILE_OVERLAP)
@@ -173,46 +206,149 @@ class VehicleDetectorYOLO11x:
         xs = ((0, w // 2 + ox), (w // 2 - ox, w))
         return [(y0, y1, x0, x1) for y0, y1 in ys for x0, x1 in xs]
 
+    # Classes the main model keeps when the moto model is on (1 and 3 come from the moto model)
+    MAIN_KEEP = (0, 2, 5, 7)
+    # Moto model class names (lower case) -> the COCO ids the detector uses
+    MOTO_COCO = {'two-wheeler': 3, 'bicycle': 1}
+    MOTO_CONF = 0.30
+
     def infer(self, frame, conf=None, tiled=None):
         """Run YOLO on one frame (thread-safe). Returns the ultralytics Results object.
 
-        tiled=None picks tiling by frame size (see TILE_MAX_SIDE)."""
+        tiled=None picks tiling by frame size (see TILE_MAX_SIDE). Local models run under model_lock; remote
+        ones only read the references under it, so several frames can be on the AI worker at once."""
         h, w = frame.shape[:2]
         if tiled is None:
             tiled = max(h, w) < self.TILE_MAX_SIDE
         # Predict at the lowest per-class floor, then drop boxes under their own class threshold
         base = self.conf_threshold if conf is None else conf
         floor = min(min(self.CLASS_CONF.values()), base)
-        if not tiled:
-            with self.model_lock:
-                model = self.model
-                if model is None:
-                    raise YoloOff("YOLO ปิดอยู่")
-                result = model(frame, classes=self.target_classes, conf=floor, imgsz=self.IMGSZ, iou=0.45, verbose=False)[0]
-        else:
-            tiles = self._tiles(h, w)
-            with self.model_lock:
-                model = self.model
-                if model is None:
-                    raise YoloOff("YOLO ปิดอยู่")
-                names = model.names
-                parts = model([frame[y0:y1, x0:x1] for y0, y1, x0, x1 in tiles], classes=self.target_classes,
-                                   conf=floor, imgsz=self.TILE_IMGSZ, iou=0.45, verbose=False)
-            rows = []
-            for (y0, y1, x0, x1), r in zip(tiles, parts):
-                if len(r.boxes):
-                    d = r.boxes.data.cpu()
-                    d[:, :4] += torch.tensor([x0, y0, x0, y0], dtype=d.dtype)
-                    rows.append(d)
-            merged = torch.cat(rows) if rows else torch.zeros((0, 6))
-            if len(merged):
-                merged = merged[self._nms(merged.numpy(), 0.5)]
-            result = Results(frame, path='', names=names, boxes=merged)
-        if len(result.boxes):
-            cls = result.boxes.cls
-            thr = torch.tensor([max(base, self.CLASS_CONF.get(int(c), base)) for c in cls], device=cls.device)
-            result = result[result.boxes.conf >= thr]
+        with self.model_lock:
+            model, moto = self.model, self.moto_model
+            if model is None:
+                raise YoloOff("YOLO ปิดอยู่")
+            if not is_remote(model):
+                return self._infer_models(frame, model, moto, tiled, base, floor)
+        return self._infer_models(frame, model, moto, tiled, base, floor)
+
+    def _infer_models(self, frame, model, moto, tiled, base, floor):
+        if moto is None:
+            rows, names = self._predict_rows(model, frame, tiled, floor, self.target_classes)
+            return Results(frame, path='', names=names, boxes=self._confident(rows, base, self.CLASS_CONF))
+        # The moto model runs next to the main one: both calls wait on the network when the models are remote
+        future = self._moto_pool.submit(self._predict_moto, moto, frame, tiled, floor)
+        main, names = self._predict_rows(model, frame, tiled, floor, self.target_classes)
+        try:
+            moto_rows = future.result()
+        except Exception as e:  # noqa: BLE001 - YoloOff included: the main model answers this frame alone
+            self._warn_moto_down(e)
+            # main still asked for classes 1 and 3, so its own motorcycles stand in; single-model rules apply
+            return Results(frame, path='', names=names, boxes=self._confident(main, base, self.CLASS_CONF))
+        main = main[torch.isin(main[:, 5], torch.tensor(self.MAIN_KEEP, dtype=main.dtype))]
+        main = self._confident(main, base, self.CLASS_CONF)
+        moto_rows = self._confident(moto_rows, base, dict.fromkeys((1, 3), self.MOTO_CONF))
+        vehicles = torch.cat([main[torch.isin(main[:, 5], torch.tensor((2, 5, 7), dtype=main.dtype))], moto_rows])
+        crowd = self._crowd_mask(moto_rows.numpy(), vehicles.numpy())
+        moto_rows = moto_rows[torch.from_numpy(~crowd)]
+        main, moto_rows = self._drop_doubles(main, moto_rows)
+        result = Results(frame, path='', names=names, boxes=torch.cat([main, moto_rows]))
+        result.moto_model_on = True      # trackers and detect_boxes read this: the moto boxes already carry the riders
         return result
+
+    def _warn_moto_down(self, e):
+        now = time.monotonic()
+        if now - self._moto_warned_at >= 60.0:
+            self._moto_warned_at = now
+            log.warning(f"moto model failed, motorcycles from the main model alone: {e}")
+
+    def _predict_moto(self, moto, frame, tiled, floor):
+        """Motorcycle and bicycle rows of the moto model, with the COCO ids 3 and 1."""
+        ids = {cid: self.MOTO_COCO[str(name).lower()] for cid, name in moto.names.items()
+               if str(name).lower() in self.MOTO_COCO}
+        if not ids:
+            return torch.zeros((0, 6))
+        rows, _ = self._predict_rows(moto, frame, tiled, floor, list(ids))
+        for cid, coco in ids.items():
+            rows[rows[:, 5] == cid, 5] = coco
+        return rows
+
+    def _predict_rows(self, model, frame, tiled, floor, classes):
+        """One model on one frame: (rows, names), rows as a tensor of x1, y1, x2, y2, conf, cls in frame pixels."""
+        h, w = frame.shape[:2]
+        if not tiled:
+            r = model(frame, classes=classes, conf=floor, imgsz=self.IMGSZ, iou=0.45, verbose=False)[0]
+            return self._nms_rows(r.boxes.data.cpu()), r.names
+        # The four tiles plus the whole frame: a vehicle cut by a tile edge is seen whole by the last one
+        windows = self._tiles(h, w) + [(0, h, 0, w)]
+        parts = model([frame[y0:y1, x0:x1] for y0, y1, x0, x1 in windows], classes=classes,
+                      conf=floor, imgsz=self.TILE_IMGSZ, iou=0.45, verbose=False)
+        rows = []
+        for (y0, y1, x0, x1), r in zip(windows, parts):
+            if len(r.boxes):
+                d = r.boxes.data.cpu()
+                d[:, :4] += torch.tensor([x0, y0, x0, y0], dtype=d.dtype)
+                rows.append(d[self._off_inner_edges(d, (y0, y1, x0, x1), (h, w))])
+        merged = torch.cat(rows) if rows else torch.zeros((0, 6))
+        return self._nms_rows(merged), model.names
+
+    @staticmethod
+    def _off_inner_edges(d, window, frame_hw):
+        """Mask of a tile's boxes that do not touch (within 2 px) an edge shared with a neighbouring tile."""
+        y0, y1, x0, x1 = window
+        h, w = frame_hw
+        keep = torch.ones(len(d), dtype=torch.bool)
+        if x0 > 0:
+            keep &= d[:, 0] > x0 + 2
+        if x1 < w:
+            keep &= d[:, 2] < x1 - 2
+        if y0 > 0:
+            keep &= d[:, 1] > y0 + 2
+        if y1 < h:
+            keep &= d[:, 3] < y1 - 2
+        return keep
+
+    def _nms_rows(self, rows):
+        """rows[...] after _nms at IoU 0.5 (an empty tensor stays as it is)."""
+        if not len(rows):
+            return rows
+        return rows[self._nms(rows.numpy(), 0.5)]
+
+    @staticmethod
+    def _confident(rows, base, per_class):
+        """Rows at or above their class threshold: max(base, per_class[cls]), base for other classes."""
+        if not len(rows):
+            return rows
+        thr = torch.tensor([max(base, per_class.get(int(c), base)) for c in rows[:, 5]], dtype=rows.dtype)
+        return rows[rows[:, 4] >= thr]
+
+    # How much surer than the main model's car the moto model must be to win the same spot
+    MOTO_WIN_MARGIN = 0.2
+
+    @classmethod
+    def _drop_doubles(cls, main, moto):
+        """One vehicle, one box: where a moto box and a car/bus/truck box overlap (IoU > 0.5) only one stays. The moto
+        model often takes a car for a motorcycle, so its box wins only when it is clearly surer."""
+        if not len(main) or not len(moto):
+            return main, moto
+        vehicle = torch.isin(main[:, 5], torch.tensor((2, 5, 7), dtype=main.dtype))
+        same = (box_iou(moto[:, :4], main[:, :4]) > 0.5) & vehicle
+        moto_wins = moto[:, 4:5] > main[:, 4] + cls.MOTO_WIN_MARGIN
+        return main[~(same & moto_wins).any(0)], moto[~(same & ~moto_wins).any(1)]
+
+    @staticmethod
+    def _crowd_mask(boxes, vehicles):
+        """True per box that is a big box round a crowd: 2+ vehicle boxes with their centre inside it, each under
+        a quarter of its area (the moto model sometimes draws one box round a whole row of motorcycles)."""
+        if not len(boxes):
+            return np.zeros(0, dtype=bool)
+        bx1, by1, bx2, by2 = boxes[:, 0:1], boxes[:, 1:2], boxes[:, 2:3], boxes[:, 3:4]
+        barea = (bx2 - bx1) * (by2 - by1)
+        vcx = (vehicles[:, 0] + vehicles[:, 2]) / 2.0
+        vcy = (vehicles[:, 1] + vehicles[:, 3]) / 2.0
+        varea = (vehicles[:, 2] - vehicles[:, 0]) * (vehicles[:, 3] - vehicles[:, 1])
+        inside = ((vcx >= bx1) & (vcx <= bx2) & (vcy >= by1) & (vcy <= by2)
+                  & (varea < barea / 4.0))
+        return inside.sum(axis=1) >= 2
 
     def detect_boxes(self, frame, conf=None, tiled=None):
         """Detections as a list of (cls_id, conf, x1, y1, x2, y2) in frame pixels,
@@ -238,6 +374,9 @@ class VehicleDetectorYOLO11x:
                 raw_motos.append({'cls': cid, 'conf': conf_val, 'box': box})
             elif cid == PERSON_CLASS:
                 raw_persons.append({'cls': cid, 'conf': conf_val, 'box': box})
+        # With the moto model on, its motorcycle boxes already include the rider: no person merge (1) or person-as-bike (2)
+        if getattr(r, 'moto_model_on', False):
+            raw_persons = []
 
         # 1. Merge overlapping rider (person) into motorcycle
         used_p = set()
@@ -301,11 +440,17 @@ class VehicleDetectorYOLO11x:
 
     @staticmethod
     def _nms(rows, iou_thr):
-        """Greedy class-aware NMS over rows of x1,y1,x2,y2,conf,cls. Returns kept indices."""
+        """Greedy NMS over rows of x1,y1,x2,y2,conf,cls. Returns kept indices.
+
+        Cars, buses and trucks (2, 5, 7) compete as one group, motorcycles and bicycles (1, 3) as another, people
+        alone. Inside a group a lower-confidence box is also dropped when over 70% of the smaller box lies in the
+        bigger one and the smaller is at least a tenth of its size."""
         keep = []
         order = np.argsort(-rows[:, 4])
         x1, y1, x2, y2 = rows[:, 0], rows[:, 1], rows[:, 2], rows[:, 3]
         area = (x2 - x1) * (y2 - y1)
+        cls = rows[:, 5]
+        group = np.where(np.isin(cls, (2, 5, 7)), 2, np.where(np.isin(cls, (1, 3)), 1, cls))
         suppressed = np.zeros(len(rows), dtype=bool)
         for idx in order:
             if suppressed[idx]:
@@ -315,7 +460,9 @@ class VehicleDetectorYOLO11x:
             ih = np.clip(np.minimum(y2, y2[idx]) - np.maximum(y1, y1[idx]), 0, None)
             inter = iw * ih
             iou = inter / (area + area[idx] - inter + 1e-6)
-            suppressed |= (rows[:, 5] == rows[idx, 5]) & (iou > iou_thr)
+            small = np.minimum(area, area[idx])
+            nested = (inter > 0.7 * small) & (small >= 0.1 * np.maximum(area, area[idx]))
+            suppressed |= (group == group[idx]) & ((iou > iou_thr) | nested)
             suppressed[idx] = True
         return keep
 
@@ -376,12 +523,26 @@ class VehicleDetectorYOLO11x:
 
 
     def _process_loop(self, stream_url, cam_info, stop_event):
+        """One stream's pipeline, all of it ended by stop_event: a reader (opens, reads, thins by video time, shrinks),
+        detection (up to 4 frames in flight when the model is remote, else 1), tracking and logging in frame order,
+        and the player that shows each picture at its video time after a buffer (see live_pipeline.py)."""
         log_ai_worker.info(f"Processing stream at target {self.target_fps} FPS...")
+        pipe = Pipe()
+        raw = queue.Queue(maxsize=self.LIVE_QUEUE_FRAMES)
+        out = queue.Queue(maxsize=int(2 * self.buffer_s * self.target_fps) + 50)
+        reader = threading.Thread(target=self._read_stream, args=(stream_url, stop_event, raw, pipe), daemon=True)
+        player = threading.Thread(target=self._play, args=(out, cam_info, stop_event, pipe), daemon=True)
+        self._pipeline_threads = (reader, player)
+        reader.start()
+        player.start()
+        self._detect_in_order(raw, out, cam_info, stop_event, pipe)
+        log_ai_worker.info("Worker stopped.")
+
+    def _read_stream(self, stream_url, stop_event, raw, pipe):
         cap = None
         fail_count = 0
-        # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
-        tracker = VehicleTracker()
-
+        thin = FrameThinner(self.target_fps)
+        last_read = None
         while not stop_event.is_set():
             try:
                 # Open stream
@@ -413,87 +574,181 @@ class VehicleDetectorYOLO11x:
 
                 t_start = time.time()
                 ret, frame = cap.read()
-                frame_t = frame_video_time(cap, t_start)
-
                 if not ret or frame is None:
                     # Retry stream
                     log_ai_worker.warning("Frame read failed. Reconnecting...")
-                    if cap is not None:
-                        try:
-                            cap.release()
-                        except Exception:
-                            pass
-                        cap = None
-                    time.sleep(2.0)
-                    continue
-
-                if self.night_mode:
-                    frame = self.enhance_low_light(frame)
-
-                # Run YOLO inference
-                t_infer_start = time.time()
-                try:
-                    result = self.infer(frame, tiled=self.TILED_LIVE)
-                except YoloOff:
-                    # Switch is off: keep the stream open, show it as idle, check again shortly
-                    with self.lock:
-                        self.latest_stats.update(active=False, stream_error='yolo_off')
-                    tracker = VehicleTracker()      # old tracks would be stale after the pause
+                    try:
+                        cap.release()
+                    except Exception:
+                        pass
+                    cap = None
                     stop_event.wait(2.0)
                     continue
-                infer_latency_ms = (time.time() - t_infer_start) * 1000.0
-
-                dets, stats, new_vehicles = tracker.update(result, frame, frame_t)
-                stats['latency_ms'] = round(infer_latency_ms, 1)
-                flagged = {}
-                if self.violations:
-                    try:
-                        flagged = self.violations.observe(cam_info.get('camid', ''), cam_info.get('short_title', cam_info.get('title', '')), tracker, frame, dets, frame_t)
-                    except Exception as e:
-                        get_logger("Violation").warning(f"observe failed: {e}")
-                annotated_jpeg = self._annotate_frame(frame, dets, stats, flagged)
-                if self.incidents:
-                    self.incidents.observe(cam_info.get('camid', ''), cam_info.get('short_title', cam_info.get('title', '')), tracker, frame)
-
-                if self.vehicle_log and any(new_vehicles.values()):
-                    self.vehicle_log.add(
-                        cam_info.get('camid', ''),
-                        cam_info.get('short_title', cam_info.get('title', '')),
-                        **new_vehicles
-                    )
-
-                with self.lock:
-                    if stop_event.is_set():
+                video_t = frame_video_time(cap, t_start)
+                if last_read is not None and (video_t < last_read or video_t - last_read > JUMP_S):
+                    pipe.shown = None          # the stream restarted: nothing to measure the delay against
+                last_read = pipe.newest_read = video_t
+                if not thin.keep(video_t):
+                    continue
+                frame = shrink(frame)
+                # Blocking put that gives up on a frame the picture is already too far behind (the cap on delay)
+                while not stop_event.is_set():
+                    if pipe.shown is not None and video_t - pipe.shown > 2 * self.buffer_s:
                         break
-                    self.latest_jpeg = annotated_jpeg
-                    self.latest_stats.update(stats)
-                    if any(new_vehicles.values()):
-                        for k, v in new_vehicles.items():
-                            self.latest_stats['passed_' + k] += v
-                        self.latest_stats['passed_total'] += sum(new_vehicles.values())
-                    self.latest_stats['active'] = True
-                    self.latest_stats['stream_error'] = ''
-                    self.latest_stats['camid'] = cam_info.get('camid', '')
-                    self.latest_stats['title'] = cam_info.get('short_title', cam_info.get('title', ''))
-                    self.latest_stats['province'] = cam_info.get('province', '')
-
-                # Regulate to target FPS (e.g. 5 FPS -> 0.20s per frame)
-                t_elapsed = time.time() - t_start
-                sleep_time = self.frame_interval - t_elapsed
-                if sleep_time > 0:
-                    time.sleep(sleep_time)
-
-                iteration = max(0.001, time.time() - t_start)
-                self.latest_stats['fps'] = round(1.0 / iteration, 1)
-                skip_elapsed_frames(cap, iteration)
-
+                    try:
+                        raw.put((frame, video_t), timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
             except Exception as e:
                 log_ai_worker.warning(f"Processing error: {e}")
-                time.sleep(1.0)
+                stop_event.wait(1.0)
 
         if cap:
             cap.release()
-        log_ai_worker.info("Worker stopped.")
+
+    def _detect_in_order(self, raw, out, cam_info, stop_event, pipe):
+        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="live-detect")
+        # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
+        tracker = VehicleTracker()
+        inflight = deque()     # (video time, future), oldest first: results are consumed in this order
+        try:
+            while not stop_event.is_set():
+                # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
+                limit = 4 if self.model is not None and is_remote(self.model) else 1
+                if len(inflight) < limit:
+                    try:
+                        frame, video_t = raw.get(timeout=0.05 if inflight else 0.5)
+                    except queue.Empty:
+                        pass
+                    else:
+                        inflight.append((video_t, pool.submit(self._detect_one, frame, stop_event)))
+                        continue
+                if not inflight:
+                    continue
+                video_t, fut = inflight[0]
+                if not fut.done():
+                    concurrent.futures.wait([fut], timeout=0.05)
+                    continue
+                inflight.popleft()
+                tracker = self._publish_in_order(fut, video_t, tracker, cam_info, stop_event, out, pipe)
+        finally:
+            pool.shutdown(wait=False)
+
+    def _detect_one(self, frame, stop_event):
+        """Night enhancement, then YOLO. None when YOLO is off (the stream stays open and checks again shortly)."""
+        if self.night_mode:
+            frame = self.enhance_low_light(frame)
+        t0 = time.time()
+        try:
+            result = self.infer(frame, tiled=self.TILED_LIVE)
+        except YoloOff:
+            stop_event.wait(self.YOLO_OFF_RETRY_S)
+            return None
+        return frame, result, (time.time() - t0) * 1000.0
+
+    def _publish_in_order(self, fut, video_t, tracker, cam_info, stop_event, out, pipe):
+        """Tracking, violations, incidents and the vehicle log for one frame, in frame order; then queued for the
+        player with its stats. Returns the tracker to use next (a new one after YOLO was off)."""
+        try:
+            done = fut.result()
+        except Exception as e:  # noqa: BLE001 - one bad frame must not stop the pipeline
+            log_ai_worker.warning(f"Processing error: {e}")
+            stop_event.wait(1.0)
+            return tracker
+        if done is None:
+            with self.lock:
+                pipe.yolo_off = True
+                if not stop_event.is_set():
+                    self.latest_stats.update(active=False, stream_error='yolo_off')
+            return VehicleTracker()      # old tracks would be stale after the pause
+        frame, result, latency_ms = done
+        try:
+            dets, stats, new_vehicles = tracker.update(result, frame, video_t)
+            stats['latency_ms'] = round(latency_ms, 1)
+            flagged = {}
+            if self.violations:
+                try:
+                    flagged = self.violations.observe(cam_info.get('camid', ''), cam_info.get('short_title', cam_info.get('title', '')), tracker, frame, dets, video_t)
+                except Exception as e:
+                    get_logger("Violation").warning(f"observe failed: {e}")
+            annotated_jpeg = self._annotate_frame(frame, dets, stats, flagged)
+            if self.incidents:
+                self.incidents.observe(cam_info.get('camid', ''), cam_info.get('short_title', cam_info.get('title', '')), tracker, frame)
+            if self.vehicle_log and any(new_vehicles.values()):
+                self.vehicle_log.add(
+                    cam_info.get('camid', ''),
+                    cam_info.get('short_title', cam_info.get('title', '')),
+                    **new_vehicles
+                )
+        except Exception as e:  # noqa: BLE001 - one bad frame must not freeze the picture; the old tracker stays
+            log_ai_worker.warning(f"Processing error: {e}")
+            stop_event.wait(1.0)
+            return tracker
+        with self.lock:
+            pipe.yolo_off = False
+        pipe_item = (annotated_jpeg, stats, video_t, new_vehicles)
+        pipe.newest_out = video_t
+        while not stop_event.is_set():
+            try:
+                out.put(pipe_item, timeout=0.1)
+                break
+            except queue.Full:
+                continue
+        return tracker
+
+    def _play(self, out, cam_info, stop_event, pipe):
+        """Shows each picture at its video time (PlayerClock). Holds the last picture when none is ready."""
+        clock = PlayerClock(self.buffer_s, clock=time.monotonic)
+        pending = None
+        shown_at = deque()
+        while not stop_event.is_set():
+            if pending is None:
+                try:
+                    pending = out.get(timeout=0.05)
+                except queue.Empty:
+                    if pipe.shown is not None:
+                        clock.underrun()
+                        pipe.shown = None
+                        with self.lock:
+                            if not stop_event.is_set():
+                                self.latest_stats['fps'] = 0.0
+                    continue
+            jpeg, stats, video_t, new_vehicles = pending
+            if pipe.yolo_off:                   # YOLO is off: a frame queued before that is not shown as live
+                pending = None
+                continue
+            buffered = 0.0 if pipe.newest_out is None else pipe.newest_out - video_t
+            if buffered < 0:    # newer frames carry an older video time: a reconnect, this frame is from before it
+                pending = None
+                clock.reset()
+                continue
+            if clock.step(video_t, buffered) != SHOW:
+                time.sleep(0.005)
+                continue
+            now = time.monotonic()
+            shown_at.append(now)
+            while shown_at and now - shown_at[0] > 1.0:
+                shown_at.popleft()
+            with self.lock:
+                if stop_event.is_set():
+                    break
+                if pipe.yolo_off:
+                    pending = None
+                    continue
+                self.latest_jpeg = jpeg
+                self.latest_stats.update(stats)
+                for k, v in new_vehicles.items():
+                    self.latest_stats['passed_' + k] += v
+                self.latest_stats['passed_total'] += sum(new_vehicles.values())
+                self.latest_stats['active'] = True
+                self.latest_stats['stream_error'] = ''
+                self.latest_stats['camid'] = cam_info.get('camid', '')
+                self.latest_stats['title'] = cam_info.get('short_title', cam_info.get('title', ''))
+                self.latest_stats['province'] = cam_info.get('province', '')
+                self.latest_stats['fps'] = float(len(shown_at))
+            pipe.shown = video_t
+            pending = None
 
     VIOLATION_LABEL = {'wrong_way': 'ย้อนศร', 'no_helmet': 'ไม่สวมหมวก'}
 

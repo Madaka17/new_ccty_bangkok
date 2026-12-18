@@ -39,3 +39,40 @@ def test_air_get_uses_extra_ca_context(monkeypatch):
     monkeypatch.setattr(air.urllib.request, "urlopen", fake_urlopen)
     air._get("https://air4thai.pcd.go.th/example")
     assert seen["context"] is tls.extra_ca_context()
+
+
+def test_opencv_ca_file_holds_system_and_bundled_certs(tmp_path):
+    import os
+    import ssl
+    rapidssl = os.path.join(tls.EXTRA_CA_DIR, "rapidssl-g5-tls-rsa4096-sha384-2022-ca1.pem")
+    path = tls.opencv_ca_file()
+    with open(path) as f:
+        bundle = f.read()
+    with open(rapidssl) as f:
+        assert f.read().strip() in bundle
+    ssl.create_default_context(cafile=path)   # loads as a CA file
+
+
+def test_use_opencv_ca_sets_ssl_cert_file_on_linux_only(monkeypatch):
+    import os
+    monkeypatch.setattr(tls, "opencv_ca_file", lambda: "/tmp/x/ca.pem")
+    env = {}
+    assert tls.use_opencv_ca("win32", env) is None and env == {}
+    assert tls.use_opencv_ca("linux", env) == "/tmp/x/ca.pem"
+    assert env == {"SSL_CERT_FILE": "/tmp/x/ca.pem"}
+
+
+def test_use_opencv_ca_keeps_an_existing_setting(monkeypatch):
+    monkeypatch.setattr(tls, "opencv_ca_file", lambda: "/tmp/x/ca.pem")
+    env = {"SSL_CERT_FILE": "/etc/mine.pem"}
+    assert tls.use_opencv_ca("linux", env) is None
+    assert env == {"SSL_CERT_FILE": "/etc/mine.pem"}
+
+
+def test_use_opencv_ca_failure_is_only_a_warning(monkeypatch):
+    def boom():
+        raise OSError("no space")
+    monkeypatch.setattr(tls, "opencv_ca_file", boom)
+    env = {}
+    assert tls.use_opencv_ca("linux", env) is None
+    assert env == {}

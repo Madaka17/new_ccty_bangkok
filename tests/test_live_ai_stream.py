@@ -43,3 +43,29 @@ def test_known_camid_switches_to_its_own_url(live):
 def test_video_feed_takes_no_url_parameter(live):
     module, _ = live
     assert "url" not in inspect.signature(module.video_feed).parameters
+
+
+def test_mjpeg_sends_each_new_picture_once(live):
+    module, detector = live
+    current = {"jpeg": b"A"}
+    detector.get_latest_frame = lambda: current["jpeg"]
+    out = []
+
+    async def consume():
+        async for chunk in module.generate_mjpeg_stream():
+            out.append(chunk)
+
+    async def run():
+        task = asyncio.create_task(consume())
+        await asyncio.sleep(0.3)           # A is sent once, then nothing new: no repeat yet
+        current["jpeg"] = b"B"
+        await asyncio.sleep(0.3)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert len(out) == 2
+    assert b"A" in out[0] and b"B" in out[1]
