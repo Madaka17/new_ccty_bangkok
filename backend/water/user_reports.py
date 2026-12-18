@@ -41,7 +41,7 @@ MAX_PIXELS = 40_000_000        # refuse bigger images before decoding them (deco
 MAX_SIDE = 1280
 NOTE_MAX = 2000
 RETRY_SECONDS = 60
-# The external model's terms forbid personal data: photos stay pending for the operator unless this is switched on
+# The external model's terms forbid personal data: photo reports go on the map unchecked unless this is switched on
 AI_PHOTOS = os.getenv("USER_REPORT_AI_PHOTOS", "0").strip() == "1"
 AGENT_TIMEOUT = 45
 # All of Thailand (the province flood tab counts reports from every province): a pin outside is a mistake or a test
@@ -204,7 +204,8 @@ class UserReports:
         if not row or row["status"] != "pending":
             return row["status"] if row else "deleted"
         if row["has_photo"] and not AI_PHOTOS:
-            return "pending"
+            self._set(rid, status="published")   # owner's choice: no operator approval, and the model never sees it
+            return "published"
         if not local_llm.default.enabled():
             return "pending"
         content = []
@@ -255,9 +256,7 @@ class UserReports:
 
     def _retry_pending(self):
         with self._db() as conn:
-            # a photo the model may not see stays pending: it must not stop the text reports behind it
-            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?"
-                                              + ("" if AI_PHOTOS else " AND has_photo = 0"),
+            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?",
                                               (int(time.time() - SHOW_HOURS * 3600),))]
         for rid in ids:
             if self._check(rid) == "pending":

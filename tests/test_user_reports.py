@@ -170,14 +170,14 @@ def photo_payload(**changes):
     return payload(photo="data:image/jpeg;base64," + base64.b64encode(raw.getvalue()).decode(), **changes)
 
 
-def test_photo_report_is_not_sent_to_the_model_without_ai_photos(reports, monkeypatch):
+def test_photo_report_goes_on_the_map_unchecked_without_ai_photos(reports, monkeypatch):
     monkeypatch.setattr(ur, "AI_PHOTOS", False)
     monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
     calls = []
     monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: calls.append(a) or '{"fit":true,"flood":true,"level":"severe"}')
     result = reports.create(photo_payload())
-    assert result["status"] == "pending"
-    assert reports._check(result["id"]) == "pending"
+    assert result["status"] == "published"
+    assert [i["id"] for i in reports.recent()["items"]] == [result["id"]]
     assert calls == []
 
 
@@ -188,10 +188,11 @@ def test_photo_report_is_sent_to_the_model_when_ai_photos_is_on(reports, monkeyp
     assert reports.create(photo_payload())["status"] == "published"
 
 
-def test_text_report_behind_a_photo_report_is_still_checked(reports, monkeypatch):
-    monkeypatch.setattr(ur, "AI_PHOTOS", False)
-    reports.create(photo_payload())            # pending: the photo waits for the operator
+def test_retry_publishes_an_old_pending_photo_without_the_model(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", True)
+    reports.create(photo_payload())            # model off: pending, as photo reports were before this rule
     reports.create(payload(note="น้ำท่วม"))
+    monkeypatch.setattr(ur, "AI_PHOTOS", False)
     monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
 
     def chat(messages, **k):
@@ -203,7 +204,7 @@ def test_text_report_behind_a_photo_report_is_still_checked(reports, monkeypatch
     reports._retry_pending()
     with reports._db() as conn:
         statuses = sorted(r[0] for r in conn.execute("SELECT status FROM user_flood_reports"))
-    assert statuses == ["pending", "published"]
+    assert statuses == ["published", "published"]
 
 
 def test_operator_can_publish_a_pending_report(reports):
