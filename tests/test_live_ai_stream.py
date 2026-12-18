@@ -1,4 +1,4 @@
-"""GET /api/ai/stream: any visitor can switch the shared camera, but only to a camera the server knows, at that camera's own stream URL.
+"""GET /api/ai/stream: only the operator can switch the shared camera, and only to a camera the server knows, at that camera's own stream URL.
 
 The router is imported with a stub backend.services: the real one loads YOLO and starts camera threads."""
 import asyncio
@@ -51,11 +51,11 @@ def test_known_camid_switches_to_its_own_url(live, monkeypatch):
     assert detector.start_stream.call_args.args[0] == "https://cams.example/2.m3u8"
 
 
-def test_public_visitor_can_switch(live):
+def test_public_visitor_cannot_switch(live):
     module, detector = live
     resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_called_once()
-    assert resp.media_type.startswith("multipart/x-mixed-replace")
+    detector.start_stream.assert_not_called()
+    assert resp.media_type.startswith("multipart/x-mixed-replace")   # still served
 
 
 def test_video_feed_takes_no_url_parameter(live):
