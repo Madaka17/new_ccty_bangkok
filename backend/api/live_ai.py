@@ -156,10 +156,9 @@ async def generate_mjpeg_stream():
 
 @router.get("/api/ai/stream")
 async def video_feed(request: Request, camid: str = None):
-    # A camid switches the one shared detector for every viewer, so only the operator may switch
-    may_switch = access_guard.is_trusted(request)
+    # Anyone may switch (owner's choice): the one shared detector changes for every viewer.
     # If a specific camid is requested and different from current, switch to that known camera's own stream
-    if camid and may_switch:
+    if camid:
         current_camid = detector.latest_stats.get("camid")
         if current_camid != camid:
             cam = next((c for c in cameras_data if c["camid"] == camid), None)
