@@ -73,6 +73,7 @@ def test_invalid_reports_leave_no_rows(reports, changes):
 
 
 def test_photo_saved_as_jpeg_and_hidden_until_published(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", True)
     image = Image.new("RGB", (1600, 800), "blue")
     exif = Image.Exif()
     exif[270] = "private test metadata"
@@ -161,3 +162,65 @@ def test_unreadable_reply_text_is_not_written_to_the_log(reports, monkeypatch):
     output = "\n".join(lines)
     assert "0812345678" not in output
     assert "unreadable" in output
+
+
+def photo_payload(**changes):
+    raw = io.BytesIO()
+    Image.new("RGB", (64, 64), "blue").save(raw, "JPEG")
+    return payload(photo="data:image/jpeg;base64," + base64.b64encode(raw.getvalue()).decode(), **changes)
+
+
+def test_photo_report_is_not_sent_to_the_model_without_ai_photos(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", False)
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    calls = []
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: calls.append(a) or '{"fit":true,"flood":true,"level":"severe"}')
+    result = reports.create(photo_payload())
+    assert result["status"] == "pending"
+    assert reports._check(result["id"]) == "pending"
+    assert calls == []
+
+
+def test_photo_report_is_sent_to_the_model_when_ai_photos_is_on(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", True)
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: '{"fit":true,"flood":true,"level":"severe"}')
+    assert reports.create(photo_payload())["status"] == "published"
+
+
+def test_text_report_behind_a_photo_report_is_still_checked(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", False)
+    reports.create(photo_payload())            # pending: the photo waits for the operator
+    reports.create(payload(note="น้ำท่วม"))
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+
+    def chat(messages, **k):
+        if any(part.get("type") == "image_url" for part in messages[1]["content"]):
+            raise ConnectionError("model cannot take photos")   # so a photo check would stop the loop
+        return '{"fit":true,"flood":true,"level":"puddle"}'
+
+    monkeypatch.setattr(ur.local_llm.default, "chat", chat)
+    reports._retry_pending()
+    with reports._db() as conn:
+        statuses = sorted(r[0] for r in conn.execute("SELECT status FROM user_flood_reports"))
+    assert statuses == ["pending", "published"]
+
+
+def test_operator_can_publish_a_pending_report(reports):
+    result = reports.create(payload(note="น้ำท่วม"))     # no model: pending
+    assert reports.recent()["items"] == []
+    assert reports.publish(result["id"]) is True
+    item, = reports.recent()["items"]
+    assert item["id"] == result["id"]
+
+
+def test_publish_rejects_bad_and_unknown_ids(reports):
+    assert reports.publish("../../etc") is False
+    assert reports.publish("0" * 12) is False
+
+
+def test_publish_does_not_revive_a_deleted_or_rejected_report(reports):
+    for status in ("deleted", "rejected", "published"):
+        rid = reports.create(payload(note="น้ำท่วม"))["id"]     # no model: pending
+        reports._set(rid, status=status)
+        assert reports.publish(rid) is False

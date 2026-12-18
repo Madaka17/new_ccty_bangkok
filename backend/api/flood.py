@@ -94,6 +94,13 @@ def user_report_photo(rid: str):
         raise HTTPException(404, "no photo")
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
 
+@router.post("/api/flood/user-reports/{rid}/publish")
+def user_report_publish(rid: str):
+    """Show a pending report on the maps without the model (operator only through access_guard)."""
+    if not user_reports.publish(rid):
+        raise HTTPException(404, "not found")
+    return {"published": rid}
+
 @router.delete("/api/flood/user-reports/{rid}")
 def user_report_delete(rid: str):
     """Take a report off the maps (operator only through access_guard)."""

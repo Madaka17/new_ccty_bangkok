@@ -3,6 +3,8 @@ The live AI camera (YOLO on one stream): stats, accuracy checks, settings, the M
 incidents and the AI usage report.
 """
 import asyncio
+import itertools
+import os
 import time
 
 from fastapi import APIRouter, Body, Query, Request
@@ -12,6 +14,12 @@ from backend.core import access_guard
 from backend.services import cameras_data, detector, incidents, vehicle_log, violations, yolo
 
 router = APIRouter()
+
+# Pictures per second sent to one viewer: ~41 KB each at 25 fps would be ~8 Mbit/s over the home uplink.
+STREAM_FPS = max(1.0, float(os.getenv("AI_STREAM_FPS", "10")))   # 0 or less would divide by zero
+# Open MJPEG viewers: {viewer key: session cookie}. One shared detector, so a camera switch affects all of them.
+_viewers: dict = {}
+_viewer_ids = itertools.count()
 
 
 @router.get("/api/ai/yolo")
@@ -129,17 +137,20 @@ def set_night_mode(enabled: bool = Query(True)):
     detector.set_night_mode(enabled)
     return {"status": "success", "night_mode": enabled}
 
-async def generate_mjpeg_stream():
-    """MJPEG stream for the live page. A picture goes out as soon as the detector has a new one (polled every
-    10 ms, so the shown frames follow the pipeline's pace); the last one is re-sent every second so the
+async def generate_mjpeg_stream(session: str = ""):
+    """MJPEG stream for the live page. A new picture goes out as soon as the detector has one (polled every
+    10 ms), but no sooner than 1/STREAM_FPS after the last send; the last one is re-sent every second so the
     connection stays alive while the camera is quiet."""
+    key = next(_viewer_ids)
+    _viewers[key] = session
     sent = None
     last_sent = 0.0
     try:
         while True:
             frame = detector.get_latest_frame()
             now = time.monotonic()
-            if frame is not None and (frame is not sent or now - last_sent >= 1.0):
+            due = now - last_sent
+            if frame is not None and ((frame is not sent and due >= 1.0 / STREAM_FPS) or due >= 1.0):
                 yield (b"--frame\r\n"
                        b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
                 sent, last_sent = frame, now
@@ -148,11 +159,16 @@ async def generate_mjpeg_stream():
         pass
     except Exception:
         pass
+    finally:
+        _viewers.pop(key, None)
 
 @router.get("/api/ai/stream")
-async def video_feed(camid: str = None):
+async def video_feed(request: Request, camid: str = None):
+    session = request.cookies.get(access_guard.SESSION_COOKIE, "")
+    # A camid switches the shared detector, so only when no other visitor is watching it (trusted clients always may)
+    may_switch = access_guard.is_trusted(request) or all(s == session for s in _viewers.values())
     # If a specific camid is requested and different from current, switch to that known camera's own stream
-    if camid:
+    if camid and may_switch:
         current_camid = detector.latest_stats.get("camid")
         if current_camid != camid:
             cam = next((c for c in cameras_data if c["camid"] == camid), None)
@@ -162,7 +178,7 @@ async def video_feed(camid: str = None):
                     detector.start_stream(target_url, cam)
 
     return StreamingResponse(
-        generate_mjpeg_stream(),
+        generate_mjpeg_stream(session),
         media_type="multipart/x-mixed-replace; boundary=frame"
     )
 

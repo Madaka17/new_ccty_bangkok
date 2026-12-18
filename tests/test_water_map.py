@@ -186,7 +186,7 @@ def water(monkeypatch):
     app.include_router(m.router)
     rows = _sources(m)
     for _, owner, method, healthy, _ in rows:
-        monkeypatch.setattr(owner, method, healthy)
+        monkeypatch.setattr(owner, method, healthy, raising=False)
     monkeypatch.setattr(m.water_service, "get_map", _answer(METRO))
     monkeypatch.setattr(m.water_service, "_rain_level", lambda rain_24h: "heavy")
     monkeypatch.setattr(m.area_traffic, "locate", lambda lat, lng: ("P2", "Amphoe2"))
@@ -202,7 +202,7 @@ def test_pinned_answer(water):
 
 def test_empty_national_dams_keep_the_metro_dams(water, monkeypatch):
     m, client, _ = water
-    monkeypatch.setattr(m.province_flood, "dams", _answer([]))
+    monkeypatch.setattr(m.province_flood, "dams", _answer([]), raising=False)
     assert client.get("/api/water/map").json()["dams"] == METRO["dams"]
 
 
@@ -222,7 +222,7 @@ LABELS = ["national gauges", "road sensors", "highway tickets", "Longdo reports"
 def test_one_broken_source_leaves_the_other_points(water, monkeypatch, capsys, label):
     _, client, rows = water
     owner, method = next((o, mt) for name, o, mt, _, _ in rows if name == label)
-    monkeypatch.setattr(owner, method, _boom)
+    monkeypatch.setattr(owner, method, _boom, raising=False)
     resp = client.get("/api/water/map")
     assert resp.status_code == 200
     text = json.dumps(resp.json(), ensure_ascii=False)

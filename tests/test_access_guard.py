@@ -395,3 +395,15 @@ def test_empty_chunked_body_reaches_handler(monkeypatch, tmp_path, no_rate_limit
                headers={"content-type": "application/json", **SAME_ORIGIN})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "got": None}
+
+
+def test_publish_user_report_is_operator_only():
+    app = _app()
+
+    @app.post("/api/flood/user-reports/{rid}/publish")
+    def publish(rid: str):
+        return {"ok": True}
+
+    r = TestClient(app).post("/api/flood/user-reports/abc/publish")
+    assert r.status_code == 403
+    assert "ok" not in r.text

@@ -41,6 +41,8 @@ MAX_PIXELS = 40_000_000        # refuse bigger images before decoding them (deco
 MAX_SIDE = 1280
 NOTE_MAX = 2000
 RETRY_SECONDS = 60
+# The external model's terms forbid personal data: photos stay pending for the operator unless this is switched on
+AI_PHOTOS = os.getenv("USER_REPORT_AI_PHOTOS", "0").strip() == "1"
 AGENT_TIMEOUT = 45
 # All of Thailand (the province flood tab counts reports from every province): a pin outside is a mistake or a test
 LAT_RANGE, LNG_RANGE = (5.5, 20.5), (97.3, 105.7)
@@ -201,6 +203,8 @@ class UserReports:
             row = conn.execute("SELECT * FROM user_flood_reports WHERE id = ?", (rid,)).fetchone()
         if not row or row["status"] != "pending":
             return row["status"] if row else "deleted"
+        if row["has_photo"] and not AI_PHOTOS:
+            return "pending"
         if not local_llm.default.enabled():
             return "pending"
         content = []
@@ -251,7 +255,9 @@ class UserReports:
 
     def _retry_pending(self):
         with self._db() as conn:
-            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?",
+            # a photo the model may not see stays pending: it must not stop the text reports behind it
+            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts > ?"
+                                              + ("" if AI_PHOTOS else " AND has_photo = 0"),
                                               (int(time.time() - SHOW_HOURS * 3600),))]
         for rid in ids:
             if self._check(rid) == "pending":
@@ -281,6 +287,15 @@ class UserReports:
         with self._db() as conn:
             row = conn.execute("SELECT status FROM user_flood_reports WHERE id = ?", (rid,)).fetchone()
         return path if row and row["status"] == "published" and os.path.exists(path) else None
+
+    def publish(self, rid):
+        """Show a pending report on the maps (operator, from the flood API). False for a bad or unknown id, or a
+        report that is not pending: a deleted or rejected one has lost its photo."""
+        if not _ID.fullmatch(str(rid)):
+            return False
+        with self.lock, self._db() as conn:
+            return conn.execute("UPDATE user_flood_reports SET status = 'published' WHERE id = ? AND status = 'pending'",
+                                (rid,)).rowcount == 1
 
     def delete(self, rid):
         if not _ID.fullmatch(str(rid)):
