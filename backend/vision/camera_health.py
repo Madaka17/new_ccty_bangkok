@@ -4,17 +4,25 @@ Is each live-AI camera's stream reachable right now? For the camera search on th
 Fetches the HLS playlist (or the MJPEG URL when a camera has no HLS) of every camera in
 config/cameras_bkk.json, all in parallel, at most once per CACHE_SECONDS. A camera whose source
 host is down (camera1.iticfoundation.org timed out its HTTPS handshake for weeks) is "offline",
-so people can skip it instead of waiting on a stream that never starts.
+so people can skip it instead of waiting on a stream that never starts. An HLS playlist that answers but
+does not move on (DOH PER_3_008_IN gives every viewer a fresh 2-segment list stuck at sequence 1) is
+"offline" too: the live picture waits for 6 s of video and would never start on it.
 """
+import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+
+from backend.core.tls import extra_ca_context
 
 CACHE_SECONDS = 300
 TIMEOUT = 6
 WORKERS = 40  # one round, so a check takes about TIMEOUT even when many hosts are down
 USER_AGENT = "Mozilla/5.0 (BKK StreetSmart camera check)"
+STALL_WAIT = 6   # seconds between two reads of an HLS media playlist: a live one gains segments (2-4 s each)
+_SEQ = re.compile(r"#EXT-X-MEDIA-SEQUENCE:(\d+)")
 
 
 class CameraHealth:
@@ -30,12 +38,33 @@ class CameraHealth:
         threading.Thread(target=self.get, daemon=True).start()
 
     @staticmethod
-    def _probe(url):
+    def _fetch(url, size):
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=extra_ca_context()) as resp:
+            return resp.status, resp.read(size)
+
+    @classmethod
+    def _probe(cls, url, sleep=time.sleep):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
-                resp.read(512)  # an MJPEG URL never ends: a first chunk is enough
-                return "online" if resp.status == 200 else "offline"
+            if ".m3u8" not in url:
+                status, _ = cls._fetch(url, 512)   # an MJPEG URL never ends: a first chunk is enough
+                return "online" if status == 200 else "offline"
+            status, body = cls._fetch(url, 65536)
+            text = body.decode("utf-8", "replace")
+            if status == 200 and not _SEQ.search(text):   # a master playlist: check its first media playlist
+                first = next((l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")), None)
+                if first is None:
+                    return "offline"
+                url = urllib.parse.urljoin(url, first)
+                status, body = cls._fetch(url, 65536)
+                text = body.decode("utf-8", "replace")
+            before = _SEQ.search(text)
+            if status != 200 or before is None:
+                return "offline"
+            sleep(STALL_WAIT)
+            status, body = cls._fetch(url, 65536)
+            after = _SEQ.search(body.decode("utf-8", "replace"))
+            return "online" if status == 200 and after and int(after.group(1)) > int(before.group(1)) else "offline"
         except Exception:
             return "offline"
 
