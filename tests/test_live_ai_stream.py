@@ -1,4 +1,4 @@
-"""GET /api/ai/stream: a visitor can only switch to a camera the server knows, at that camera's own stream URL.
+"""GET /api/ai/stream: only the operator can switch the shared camera, and only to a camera the server knows, at that camera's own stream URL.
 
 The router is imported with a stub backend.services: the real one loads YOLO and starts camera threads."""
 import asyncio
@@ -33,21 +33,29 @@ def live(monkeypatch):
     module = importlib.import_module("backend.api.live_ai")
     monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: False)
     yield module, detector
-    module._viewers.clear()
     sys.modules.pop("backend.api.live_ai", None)
 
 
-def test_unknown_camid_starts_no_stream(live):
+def test_unknown_camid_starts_no_stream(live, monkeypatch):
     module, detector = live
+    monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
     asyncio.run(module.video_feed(_req("A"), camid="no-such-cam"))
     detector.start_stream.assert_not_called()
 
 
-def test_known_camid_switches_to_its_own_url(live):
+def test_known_camid_switches_to_its_own_url(live, monkeypatch):
     module, detector = live
+    monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
     asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
     detector.start_stream.assert_called_once()
     assert detector.start_stream.call_args.args[0] == "https://cams.example/2.m3u8"
+
+
+def test_public_visitor_cannot_switch(live):
+    module, detector = live
+    resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    detector.start_stream.assert_not_called()
+    assert resp.media_type.startswith("multipart/x-mixed-replace")   # still served
 
 
 def test_video_feed_takes_no_url_parameter(live):
@@ -55,40 +63,11 @@ def test_video_feed_takes_no_url_parameter(live):
     assert "url" not in inspect.signature(module.video_feed).parameters
 
 
-def test_lone_viewer_switches(live):
+def test_trusted_client_switches(live, monkeypatch):
     module, detector = live
-    asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_called_once()
-
-
-def test_other_session_watching_blocks_switch(live):
-    module, detector = live
-    module._viewers[1] = "B"                      # another visitor has the stream open
-    resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_not_called()
-    assert resp.media_type.startswith("multipart/x-mixed-replace")   # still served
-
-
-def test_same_session_watching_still_switches(live):
-    module, detector = live
-    module._viewers[1] = "A"                      # the visitor's own earlier page is still open
-    asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_called_once()
-
-
-def test_trusted_client_switches_past_other_viewers(live, monkeypatch):
-    module, detector = live
-    module._viewers[1] = "B"
     monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
     asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
     detector.start_stream.assert_called_once()
-
-
-def test_missing_cookie_counts_as_its_own_session(live):
-    module, detector = live
-    module._viewers[1] = "B"
-    asyncio.run(module.video_feed(_req(), camid="cam-2"))
-    detector.start_stream.assert_not_called()
 
 
 def test_mjpeg_sends_each_new_picture_once(live):
@@ -139,17 +118,3 @@ def test_stream_fps_caps_new_pictures(live, monkeypatch):
 
     asyncio.run(run())
     assert 1 <= len(out) <= 2 + 1        # STREAM_FPS per second, plus one for the window edge
-
-
-def test_viewer_leaves_the_list_when_stream_closes(live):
-    module, detector = live
-    detector.get_latest_frame = lambda: b"A"
-
-    async def run():
-        gen = module.generate_mjpeg_stream(session="A")
-        await gen.__anext__()
-        assert list(module._viewers.values()) == ["A"]
-        await gen.aclose()
-
-    asyncio.run(run())
-    assert module._viewers == {}
