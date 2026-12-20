@@ -94,6 +94,7 @@ def make_detector(monkeypatch):
         d.model = model
         d.buffer_s = 0.3            # a short buffer so the picture starts within the test
         d.YOLO_OFF_RETRY_S = 0.2
+        d.mark_viewer()             # a viewer is watching: the stream runs (idle is tested on its own)
         made.append(d)
         return d
 
@@ -250,3 +251,37 @@ def test_a_frame_from_before_a_reconnect_does_not_freeze_the_picture(make_detect
     worker.join(2)
     assert d.latest_jpeg == b"new"
     assert pipe.shown is not None and pipe.shown < 3.5
+
+
+def _run_detect(d, raw, seconds=0.3):
+    out, pipe, stop = queue.Queue(), Pipe(), threading.Event()
+    worker = threading.Thread(target=d._detect_in_order, args=(raw, out, {"camid": "i"}, stop, pipe), daemon=True)
+    worker.start()
+    time.sleep(seconds)
+    stop.set()
+    worker.join(2)
+    return out
+
+
+def test_no_viewer_sends_no_frames_to_yolo(make_detector, monkeypatch):
+    d = make_detector(PicModel())
+    d.last_viewer = 0.0                      # nobody has watched yet: idle
+    calls = []
+    monkeypatch.setattr(d, "_detect_one", lambda frame, stop: calls.append(frame))
+    raw = queue.Queue()
+    for k in range(5):
+        raw.put((np.zeros((4, 4, 3), np.uint8), k * 0.04))
+    _run_detect(d, raw)
+    assert calls == []
+    assert raw.empty()                       # still drained, so the reader never blocks
+
+
+def test_a_viewer_sends_frames_to_yolo(make_detector, monkeypatch):
+    d = make_detector(PicModel())
+    d.mark_viewer()
+    calls = []
+    monkeypatch.setattr(d, "_detect_one", lambda frame, stop: calls.append(frame) or None)
+    raw = queue.Queue()
+    raw.put((np.zeros((4, 4, 3), np.uint8), 0.0))
+    _run_detect(d, raw)
+    assert len(calls) == 1

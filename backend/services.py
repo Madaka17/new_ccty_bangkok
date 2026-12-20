@@ -107,7 +107,7 @@ if not yolo.allowed:
 if not yolo.enabled:
     log.info("off (saved state): no models loaded")
 # Live picture at AI_LIVE_FPS (the pipeline paces the shown frames by their video time, see yolo_detector)
-detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=float(os.getenv("AI_LIVE_FPS", "25")),
+detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=float(os.getenv("AI_LIVE_FPS", "10")),
                                   conf_threshold=0.15, vehicle_log=vehicle_log, load_models=yolo.enabled,
                                   moto_model_path=MOTO_MODEL_PATH)
 # Background counting on user-selected cameras (lower fps to prioritize live camera)

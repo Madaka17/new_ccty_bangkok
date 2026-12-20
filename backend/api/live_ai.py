@@ -141,6 +141,7 @@ async def generate_mjpeg_stream():
     last_sent = 0.0
     try:
         while True:
+            detector.mark_viewer()
             frame = detector.get_latest_frame()
             now = time.monotonic()
             due = now - last_sent
@@ -157,6 +158,7 @@ async def generate_mjpeg_stream():
 @router.get("/api/ai/stream")
 async def video_feed(request: Request, camid: str = None):
     # A camid switches the one shared detector for every viewer, so only the operator may switch
+    detector.mark_viewer()          # detection starts as soon as someone opens the page
     may_switch = access_guard.is_trusted(request)
     # If a specific camid is requested and different from current, switch to that known camera's own stream
     if camid and may_switch:

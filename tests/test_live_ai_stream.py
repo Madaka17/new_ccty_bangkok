@@ -96,6 +96,34 @@ def test_mjpeg_sends_each_new_picture_once(live):
     assert b"A" in out[0] and b"B" in out[1]
 
 
+def test_opening_the_page_marks_a_viewer(live):
+    module, detector = live
+    asyncio.run(module.video_feed(_req("A")))
+    detector.mark_viewer.assert_called_once()
+
+
+def test_stream_marks_a_viewer_on_every_pass(live):
+    module, detector = live
+    detector.get_latest_frame = lambda: None
+    out = []
+
+    async def run():
+        async def consume():
+            async for chunk in module.generate_mjpeg_stream():
+                out.append(chunk)
+
+        task = asyncio.create_task(consume())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
+    assert detector.mark_viewer.call_count >= 2
+
+
 def test_stream_fps_caps_new_pictures(live, monkeypatch):
     module, detector = live
     monkeypatch.setattr(module, "STREAM_FPS", 2.0)

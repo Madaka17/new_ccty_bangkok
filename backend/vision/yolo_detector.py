@@ -38,6 +38,9 @@ SURE_CONF = 0.5   # on the picture, a box below this shows no percentage and a t
 
 
 class VehicleDetectorYOLO11x:
+    # no viewer for this long: frames are dropped instead of sent to YOLO
+    LIVE_IDLE_S = float(os.getenv("AI_LIVE_IDLE_S", "60"))
+
     def __init__(self, model_path=None, target_fps=10.0, conf_threshold=0.15, vehicle_log=None, load_models=True,
                  moto_model_path=None):
         if model_path is None:
@@ -51,6 +54,7 @@ class VehicleDetectorYOLO11x:
         # IncidentManager / ViolationMonitor, attached by the server after construction
         self.incidents = None
         self.violations = None
+        self.last_viewer = 0.0      # time.monotonic() of the last MJPEG viewer; 0 = never, so it starts idle
 
         # Display name for the page and logs: yolo26x.pt -> YOLO26x, yolo26x_bkk.pt -> YOLO26x_bkk
         stem = os.path.splitext(os.path.basename(model_path))[0]
@@ -607,13 +611,30 @@ class VehicleDetectorYOLO11x:
         if cap:
             cap.release()
 
+    def mark_viewer(self):
+        self.last_viewer = time.monotonic()
+
+    def watched(self) -> bool:
+        return time.monotonic() - self.last_viewer <= self.LIVE_IDLE_S
+
     def _detect_in_order(self, raw, out, cam_info, stop_event, pipe):
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="live-detect")
         # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
         tracker = VehicleTracker()
         inflight = deque()     # (video time, future), oldest first: results are consumed in this order
+        was_idle = False
         try:
             while not stop_event.is_set():
+                if not self.watched() and not inflight:
+                    try:
+                        raw.get(timeout=0.5)     # discard: nobody is watching, YOLO stays free
+                    except queue.Empty:
+                        pass
+                    was_idle = True
+                    continue
+                if was_idle:
+                    tracker = VehicleTracker()   # old tracks are stale after the idle gap
+                    was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
                 limit = 4 if self.model is not None and is_remote(self.model) else 1
                 if len(inflight) < limit:
