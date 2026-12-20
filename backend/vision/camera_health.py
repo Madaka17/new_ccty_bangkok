@@ -6,7 +6,8 @@ config/cameras_bkk.json, all in parallel, at most once per CACHE_SECONDS. A came
 host is down (camera1.iticfoundation.org timed out its HTTPS handshake for weeks) is "offline",
 so people can skip it instead of waiting on a stream that never starts. An HLS playlist that answers but
 does not move on (DOH PER_3_008_IN gives every viewer a fresh 2-segment list stuck at sequence 1) is
-"offline" too: the live picture waits for 6 s of video and would never start on it.
+"offline" too: the live picture waits for 6 s of video and would never start on it. Such a stream still
+gains a segment or two at the start of each session, so it must gain MIN_ADVANCE within STALL_WAIT.
 """
 import re
 import threading
@@ -21,7 +22,9 @@ CACHE_SECONDS = 300
 TIMEOUT = 6
 WORKERS = 40  # one round, so a check takes about TIMEOUT even when many hosts are down
 USER_AGENT = "Mozilla/5.0 (BKK StreetSmart camera check)"
-STALL_WAIT = 6   # seconds between two reads of an HLS media playlist: a live one gains segments (2-4 s each)
+STALL_WAIT = 8   # seconds between two reads of an HLS media playlist: a live one gains segments (2-4 s each)
+# A stuck DOH stream starts every new session at sequence 1 and still adds one or two segments before it stops
+MIN_ADVANCE = 2
 _SEQ = re.compile(r"#EXT-X-MEDIA-SEQUENCE:(\d+)")
 
 
@@ -64,7 +67,7 @@ class CameraHealth:
             sleep(STALL_WAIT)
             status, body = cls._fetch(url, 65536)
             after = _SEQ.search(body.decode("utf-8", "replace"))
-            return "online" if status == 200 and after and int(after.group(1)) > int(before.group(1)) else "offline"
+            return "online" if status == 200 and after and int(after.group(1)) - int(before.group(1)) >= MIN_ADVANCE else "offline"
         except Exception:
             return "offline"
 

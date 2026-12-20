@@ -34,7 +34,7 @@ def test_moving_playlist_is_online_and_master_is_followed(monkeypatch):
 
 
 def test_media_playlist_given_directly(monkeypatch):
-    replies = {"https://cam.example/live/playlist.m3u8": [(200, media(3)), (200, media(4))]}
+    replies = {"https://cam.example/live/playlist.m3u8": [(200, media(3)), (200, media(5))]}
     assert probe(monkeypatch, replies)[0] == "online"
 
 
@@ -48,3 +48,9 @@ def test_unreachable_is_offline(monkeypatch):
 def test_mjpeg_only_needs_an_answer(monkeypatch):
     monkeypatch.setattr(ch.CameraHealth, "_fetch", staticmethod(lambda url, size: (200, b"--frame")))
     assert ch.CameraHealth._probe("http://cam.example/video.mjpg", sleep=lambda s: None) == "online"
+
+
+def test_one_new_segment_is_not_enough(monkeypatch):
+    # a stuck DOH session: starts at 1, adds one segment, then stops
+    replies = {"https://cam.example/live/playlist.m3u8": [(200, media(1)), (200, media(2))]}
+    assert probe(monkeypatch, replies)[0] == "offline"
