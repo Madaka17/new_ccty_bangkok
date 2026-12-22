@@ -1,4 +1,4 @@
-# Registers the per-user scheduled task that pulls the Raspberry Pi backups to this PC every day at 04:30
+# Registers the per-user scheduled task that pulls the Acer (production) backups to this PC every day at 04:30
 # (local/pipeline/pull_pi_backup.py). No admin rights needed. Safe to run again: an existing task is replaced.
 #
 #   powershell -ExecutionPolicy Bypass -File E:\new_ccty_bangkok\launch\backup\install_pull_task.ps1
@@ -34,7 +34,7 @@ if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
 }
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-    -Principal $principal -Description 'Daily 04:30: copy the Raspberry Pi backups to D:\BKK-Backup\pi (off the Pi SSD).' | Out-Null
+    -Principal $principal -Description 'Daily 04:30: copy the Acer (production) backups to D:\BKK-Backup\pi (off the Acer SSD).' | Out-Null
 
 $t = Get-ScheduledTask -TaskName $TaskName
 Write-Output ("Registered '{0}', state: {1}" -f $t.TaskName, $t.State)
