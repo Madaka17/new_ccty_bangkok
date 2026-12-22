@@ -93,7 +93,7 @@ export default function App() {
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [userPos, setUserPos] = useState(null);
-  const [aiCamid, setAiCamid] = useState('ITICM_BMAMI0188');
+  const [aiCamid, setAiCamid] = useState('');
   const [cameraTab, setCameraTab] = useState(() => CAMERA_TAB_LINKS[window.location.hash.replace(/^#\/?/, '')] || 'live');
   const [pendingQuestion, setPendingQuestion] = useState('');
   const [toast, setToast] = useState('');

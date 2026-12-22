@@ -32,6 +32,7 @@ from backend.vision.flood_cam_service import FloodCamWatch
 from backend.vision.helmet_service import HelmetPatrol
 from backend.vision.incident_service import IncidentManager
 from backend.vision.itic_frames import IticFrames
+from backend.vision.live_streams import LiveStreams
 from backend.vision.longdo_cameras import longdo_cameras as _longdo_cameras
 from backend.vision.survey import SurveyManager
 from backend.vision.vehicle_log import VehicleLog
@@ -127,6 +128,11 @@ violations = ViolationMonitor(os.path.join(DATA_DIR, "vehicle_counts.db"), visio
                               cameras_by_id=lambda: {c["camid"]: c for c in cameras_data},
                               load_models=yolo.enabled)
 detector.violations = violations
+# One extra AI-page stream per camera a visitor picks, on the same models (see live_streams.py). At a simulated
+# 36 ms a frame (the RTX 3080 figure) the main camera plus 2 keep full speed during a BMA scan, and a third slows them all.
+# With AI_MOTO_MODEL a frame was taken to cost twice that: then plus 1 without a scan, 0 during one (load test 2026-12-23)
+live_streams = LiveStreams(detector, int(os.getenv("AI_LIVE_MAX_STREAMS", "2")))
+detector.live_streams = live_streams
 # Which live-AI cameras answer right now (the camera search marks the ones without signal)
 camera_health = CameraHealth(lambda: cameras_data)
 

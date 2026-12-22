@@ -309,7 +309,7 @@ def test_alert_save_keeps_subscribers_when_write_fails(tmp_path, monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(atomic_file.json, "dump", boom)
+    monkeypatch.setattr(atomic_file.json, "dumps", boom)
     with pytest.raises(OSError):
         svc._save()
     fresh, _ = _svc(tmp_path, monkeypatch)

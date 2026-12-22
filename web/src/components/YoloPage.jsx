@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { StatTile } from './dashboard/primitives.jsx';
-import { aiStreamUrl, fetchAIStats, fetchCameraHealth, setAIConf, setAIFps, setAINightMode, switchAICamera } from '../lib/api.js';
+import { aiStreamUrl, fetchAIStats, fetchCameraHealth, setAIConf, setAIFps, setAINightMode } from '../lib/api.js';
 import AccuracyPanel from './yolo/AccuracyPanel.jsx';
 import { PROVINCE_TONE } from '../lib/store.js';
-import { nextFeedState } from '../lib/liveFeed.js';
+import { nextFeedState, shouldReopen } from '../lib/liveFeed.js';
 
 const EMPTY = { cars: 0, motorcycles: 0, trucks: 0, total: 0, level: 'free', traffic_level: '', latency_ms: 0, fps: 0, active: false };
 
@@ -19,8 +19,14 @@ const levelTone = (level) => LEVEL_TONE[level] || LEVEL_TONE.free;
 export default function YoloPage({ active, cameras, favorites, camid, incidents, onPickCamera, onToast, onAsk }) {
   const [stats, setStats] = useState(EMPTY);
   const [streamSrc, setStreamSrc] = useState('');
-  const [feedState, setFeedState] = useState('loading'); // loading | preview | live | offline | error
-  const [locked, setLocked] = useState(false);          // visitor may not switch: the server's current camera is shown
+  const [feedState, setFeedState] = useState('loading'); // loading | preview | live | offline | full | broken | error
+  const feedRef = useRef('loading');
+  const setFeed = (state) => {
+    feedRef.current = state;
+    setFeedState(state);
+  };
+  const requestedAt = useRef(0);      // when the stream was last asked for
+  const pickedRef = useRef(camid);    // the camera on the page: an answer for another one is dropped
   const [health, setHealth] = useState({});
   const [model, setModel] = useState('AI');
   const [showOptions, setShowOptions] = useState(false);
@@ -29,58 +35,63 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
   const [nightMode, setNightMode] = useState(false);
   const imgRef = useRef(null);
   const cam = cameras.find((c) => c.camid === camid);
-  // What the page shows: the picked camera, or while locked the one the server is actually streaming
-  const shownId = locked ? (stats.camid || '') : camid;
-  const shownCam = cameras.find((c) => c.camid === shownId);
-  const shownTitle = shownCam?.short_title || (locked ? stats.title || '' : '');
+  const shownId = camid;
+  const shownCam = cam;
+  const shownTitle = shownCam?.short_title || '';
 
   useEffect(() => {
-    if (active && !cam && cameras.length) {
-      const defCam = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
-      onPickCamera(defCam.camid);
-    }
-  }, [active, cam, cameras, onPickCamera]);
-
-  useEffect(() => {
-    if (!active || !cam) return;
+    if (!active || cam || !cameras.length) return;
     let cancelled = false;
-    setFeedState('loading');
-    setStats(EMPTY);
+    // Opening the page starts no extra stream: the camera the main detector already shows, when it is in the list
     (async () => {
-      let switched;
+      let mainId = '';
       try {
-        switched = await switchAICamera(cam);
+        mainId = (await fetchAIStats()).camid;
       } catch {
-        if (!cancelled) setFeedState('error');
-        return;
+        // no answer: the default camera below
       }
       if (cancelled) return;
-      setLocked(!switched);
-      // Visitors who may not switch still get the server's current camera
-      setStreamSrc(aiStreamUrl(cam.camid));
+      const fallback = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
+      onPickCamera(cameras.some((c) => c.camid === mainId) ? mainId : fallback.camid);
     })();
     return () => {
       cancelled = true;
     };
+  }, [active, cam, cameras, onPickCamera]);
+
+  useEffect(() => {
+    if (!active || !cam) return;
+    setFeed('loading');
+    setStats(EMPTY);
+    setStreamSrc(aiStreamUrl(cam.camid));
+    requestedAt.current = Date.now();
   }, [active, cam?.camid]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !camid) return;
+    pickedRef.current = camid;
     const id = setInterval(async () => {
       try {
-        const s = await fetchAIStats();
+        const s = await fetchAIStats(camid);
         if (s.model) setModel(s.model);
         if (typeof s.night_mode === 'boolean') setNightMode(s.night_mode);
-        // Until the server reports this camera, the numbers still belong to the previous one (not when locked: the server's camera is the one shown)
-        if (!locked && s.camid !== camid) return;
+        // The answer may come after the pick changed: only this camera's answer is shown
+        if (s.camid !== pickedRef.current) return;
         setStats(s);
-        setFeedState((prev) => nextFeedState(s, prev));
+        const prev = feedRef.current;
+        if (shouldReopen(prev, s, Date.now() - requestedAt.current)) {
+          requestedAt.current = Date.now();
+          setStreamSrc(aiStreamUrl(camid));
+          setFeed('loading');
+        } else {
+          setFeed(nextFeedState(s, prev));
+        }
       } catch {
-        setFeedState('error');
+        setFeed('error');
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [active, camid, locked]);
+  }, [active, camid]);
 
   useEffect(() => {
     if (!active) return;
@@ -103,18 +114,20 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
     }
   }, [active]);
 
+  const pickMainCamera = () => fetchAIStats().then((s) => s.camid && onPickCamera(s.camid)).catch(() => {});
+
   const toggleNightMode = async () => {
     const next = !nightMode;
     setNightMode(next);
     try {
-      await setAINightMode(next);
+      await setAINightMode(next, camid);
       onToast?.(next ? '🌙 ทำภาพให้สว่างขึ้นแล้ว' : '☀️ กลับเป็นภาพปกติ');
     } catch {}
   };
 
   const applyFps = (v) => {
     setFps(v);
-    setAIFps(v).catch(() => {});
+    setAIFps(v, camid).catch(() => {});
   };
   const applyConf = (v) => {
     setConf(v);
@@ -174,8 +187,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <label htmlFor="yolo-cam" className="text-sm text-ink-600">กล้อง</label>
-          <select id="yolo-cam" value={shownId || ''} onChange={(e) => onPickCamera(e.target.value)} disabled={locked} aria-describedby={locked ? 'yolo-cam-note' : undefined} className={`flex-1 min-w-[220px] rounded-lg bg-white border border-cream-200 px-4 py-2.5 text-sm text-ink-900 focus:border-lavender-400 outline-none ${locked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
-            {locked && !shownCam && <option value={shownId || ''}>{stats.title || 'กำลังโหลด...'}</option>}
+          <select id="yolo-cam" value={shownId || ''} onChange={(e) => onPickCamera(e.target.value)} className="flex-1 min-w-[220px] rounded-lg bg-white border border-cream-200 px-4 py-2.5 text-sm text-ink-900 focus:border-lavender-400 outline-none cursor-pointer">
             {cameras.map((c) => (
               <option key={c.camid} value={c.camid}>
                 [{c.province}] {c.short_title}
@@ -184,9 +196,6 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
             ))}
           </select>
           {shownCam && <span className={`rounded-lg px-3 py-1 text-xs font-medium ${tone}`}>{shownCam.province}</span>}
-          {locked && (
-            <p id="yolo-cam-note" className="basis-full text-xs text-ink-600">ตอนนี้ดูได้เฉพาะกล้องที่ระบบเปิดอยู่ ผู้ดูแลระบบเท่านั้นที่เปลี่ยนกล้องได้</p>
-          )}
         </div>
 
         <div className="mt-4 relative rounded-lg overflow-hidden bg-cream-100 aspect-video">
@@ -195,7 +204,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
               ref={imgRef}
               src={streamSrc}
               alt="ภาพสดจากกล้อง พร้อมกรอบรถที่ AI เห็น"
-              onError={() => setFeedState('error')}
+              onError={() => setFeed('broken')}
               style={nightMode ? { filter: 'brightness(1.16) contrast(1.08)' } : undefined}
               className={`w-full h-full object-contain bg-cream-100 transition-all duration-300 ${feedState === 'live' || feedState === 'preview' ? 'opacity-100' : 'opacity-0'}`}
             />
@@ -210,7 +219,13 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
               ) : feedState === 'offline' ? (
                 <>
                   <p className="font-medium text-ink-900">กล้องนี้ไม่มีสัญญาณตอนนี้</p>
-                  <p className="text-xs text-center px-6">{locked ? 'ระบบจะลองต่อใหม่เอง' : 'ระบบจะลองต่อใหม่เอง หรือเลือกกล้องอื่นก่อน'}</p>
+                  <p className="text-xs text-center px-6">ระบบจะลองต่อใหม่เอง หรือเลือกกล้องอื่นก่อน</p>
+                </>
+              ) : feedState === 'full' ? (
+                <>
+                  <p className="font-medium text-ink-900">ตอนนี้มีคนเปิดกล้อง AI เต็มแล้ว</p>
+                  <p className="text-xs text-center px-6">รอสักครู่ ระบบจะเปิดกล้องนี้ให้เองเมื่อว่าง</p>
+                  <button type="button" onClick={pickMainCamera} className="cursor-pointer rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-medium hover:bg-blue-700">ดูกล้องที่เปิดอยู่</button>
                 </>
               ) : (
                 <>
@@ -309,7 +324,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
         </div>
         <div className={`rounded-xl px-5 py-4 ${level.cls}`}>
           <p className="text-xs opacity-80">หน้ากล้องตอนนี้</p>
-          <p className="text-lg font-semibold">{incident ? (incident.kind === 'breakdown' ? 'มีรถเสียขวางถนน' : 'เกิดอุบัติเหตุ') : feedState === 'live' ? level.text : feedState === 'offline' ? 'กล้องไม่มีสัญญาณ' : 'กำลังดูถนนให้อยู่...'}</p>
+          <p className="text-lg font-semibold">{incident ? (incident.kind === 'breakdown' ? 'มีรถเสียขวางถนน' : 'เกิดอุบัติเหตุ') : feedState === 'live' ? level.text : feedState === 'offline' ? 'กล้องไม่มีสัญญาณ' : feedState === 'full' ? 'กล้อง AI เต็ม' : 'กำลังดูถนนให้อยู่...'}</p>
           {feedState === 'live' && <p className="text-sm mt-0.5">{level.hint}</p>}
         </div>
         {favList.length > 0 && (
@@ -317,7 +332,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
             <p className="text-xs text-ink-600 mb-2">กล้องโปรดของคุณ</p>
             <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto scroll-soft">
               {favList.map((c) => (
-                <button key={c.camid} type="button" onClick={() => onPickCamera(c.camid)} disabled={locked} aria-pressed={c.camid === shownId} className={`text-left rounded-lg px-3 py-2 text-sm transition-colors duration-200 ${locked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} ${c.camid === shownId ? 'bg-lavender-100 text-lavender-700' : 'hover:bg-lavender-50 text-ink-900'}`}>
+                <button key={c.camid} type="button" onClick={() => onPickCamera(c.camid)} aria-pressed={c.camid === shownId} className={`text-left rounded-lg px-3 py-2 text-sm transition-colors duration-200 cursor-pointer ${c.camid === shownId ? 'bg-lavender-100 text-lavender-700' : 'hover:bg-lavender-50 text-ink-900'}`}>
                   <span className="line-clamp-1">{c.short_title}</span>
                 </button>
               ))}

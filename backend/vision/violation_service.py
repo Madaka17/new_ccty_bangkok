@@ -321,6 +321,11 @@ class ViolationMonitor:
         return out
 
     # ------------------------------------------------------------ per-frame hook
+    def forget(self, camid):
+        """A new stream of this camera starts: its track ids mean other vehicles now."""
+        self._tracks.pop(camid, None)
+        self.flagged.pop(camid, None)
+
     def observe(self, camid, title, tracker, frame, dets, now):
         """Call once per analysed frame with the tracker output. Returns {track_id: kind} to overlay."""
         h, w = frame.shape[:2]

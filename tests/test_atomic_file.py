@@ -72,3 +72,19 @@ def test_tmp_name_has_pid_and_thread(tmp_path, monkeypatch):
     write_json_atomic(str(path), {"ok": True})
     expected = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     assert seen == [expected]
+
+
+def test_a_tile_being_rewritten_is_never_read_half_written(tmp_path, monkeypatch):
+    """Tiles are served from the cache file while another request writes the same one."""
+    from backend.traffic import traffic_service
+
+    monkeypatch.setattr(traffic_service, "TRAFFIC_TILE_DIR", str(tmp_path))
+    old, new = b"\x1f\x8b" + b"old" * 1000, b"\x1f\x8b" + b"new" * 1000
+    tile = tmp_path / "1_2_3.pbf"
+    tile.write_bytes(old)
+    seen = []
+    real = atomic_file.os.replace
+    monkeypatch.setattr(atomic_file.os, "replace", lambda a, b: (seen.append(tile.read_bytes()), real(a, b)))
+    monkeypatch.setattr(traffic_service, "http_get", lambda url: new)
+    assert traffic_service.get_traffic_tile(1, 2, 3, max_age=0) == (new, False)
+    assert seen == [old] and tile.read_bytes() == new

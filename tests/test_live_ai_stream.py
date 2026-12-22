@@ -1,4 +1,5 @@
-"""GET /api/ai/stream: only the operator can switch the shared camera, and only to a camera the server knows, at that camera's own stream URL.
+"""GET /api/ai/stream: every visitor can open the stream of a camera they pick, at that camera's own URL. The shared
+main detector is never switched, and an unknown camera opens nothing.
 
 The router is imported with a stub backend.services: the real one loads YOLO and starts camera threads."""
 import asyncio
@@ -26,52 +27,69 @@ def live(monkeypatch):
     detector = MagicMock(name="detector")
     detector.latest_stats = {"camid": "cam-1"}
     stub.detector = detector
+    stub.live_streams = MagicMock(name="live_streams")
+    stub.live_streams.open.side_effect = lambda cam: MagicMock(name="stream", get_latest_frame=lambda: None)
+    stub.live_streams.get.return_value = None
     stub.cameras_data = [{"camid": "cam-1", "hls_url": "https://cams.example/1.m3u8"},
                          {"camid": "cam-2", "hls_url": "https://cams.example/2.m3u8"}]
     monkeypatch.setitem(sys.modules, "backend.services", stub)
     sys.modules.pop("backend.api.live_ai", None)
     module = importlib.import_module("backend.api.live_ai")
     monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: False)
-    yield module, detector
+    yield module, detector, stub.live_streams
     sys.modules.pop("backend.api.live_ai", None)
 
 
-def test_unknown_camid_starts_no_stream(live, monkeypatch):
-    module, detector = live
-    monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
-    asyncio.run(module.video_feed(_req("A"), camid="no-such-cam"))
+def test_unknown_camid_opens_nothing(live):
+    module, detector, streams = live
+    resp = asyncio.run(module.video_feed(_req("A"), camid="no-such-cam"))
+    assert resp.status_code == 404
+    streams.open.assert_not_called()
     detector.start_stream.assert_not_called()
 
 
-def test_known_camid_switches_to_its_own_url(live, monkeypatch):
-    module, detector = live
+def test_visitor_gets_the_picked_camera_stream_and_main_is_not_switched(live):
+    module, detector, streams = live
+    resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    streams.open.assert_called_once()
+    assert streams.open.call_args.args[0]["hls_url"] == "https://cams.example/2.m3u8"
+    detector.start_stream.assert_not_called()
+    assert resp.media_type.startswith("multipart/x-mixed-replace")
+
+
+def test_operator_gets_the_picked_camera_stream_and_main_is_not_switched(live, monkeypatch):
+    module, detector, streams = live
     monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
     asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_called_once()
-    assert detector.start_stream.call_args.args[0] == "https://cams.example/2.m3u8"
-
-
-def test_public_visitor_cannot_switch(live):
-    module, detector = live
-    resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    streams.open.assert_called_once()
     detector.start_stream.assert_not_called()
-    assert resp.media_type.startswith("multipart/x-mixed-replace")   # still served
+
+
+def test_no_free_stream_is_503(live):
+    module, detector, streams = live
+    streams.open.side_effect = None
+    streams.open.return_value = None
+    resp = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    assert resp.status_code == 503
+    detector.start_stream.assert_not_called()
 
 
 def test_video_feed_takes_no_url_parameter(live):
-    module, _ = live
+    module, _, _ = live
     assert "url" not in inspect.signature(module.video_feed).parameters
 
 
-def test_trusted_client_switches(live, monkeypatch):
-    module, detector = live
-    monkeypatch.setattr(module.access_guard, "is_trusted", lambda request: True)
-    asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
-    detector.start_stream.assert_called_once()
+def test_stats_with_camid_never_opens_a_stream(live):
+    module, detector, streams = live
+    streams.full.return_value = False
+    st = module.get_ai_stats(camid="cam-2")
+    streams.open.assert_not_called()
+    detector.start_stream.assert_not_called()
+    assert st == {"camid": "cam-2", "active": False, "preview": False, "stream_error": "", "open": False, "full": False}
 
 
 def test_mjpeg_sends_each_new_picture_once(live):
-    module, detector = live
+    module, detector, _ = live
     current = {"jpeg": b"A"}
     detector.get_latest_frame = lambda: current["jpeg"]
     out = []
@@ -97,13 +115,13 @@ def test_mjpeg_sends_each_new_picture_once(live):
 
 
 def test_opening_the_page_marks_a_viewer(live):
-    module, detector = live
+    module, detector, _ = live
     asyncio.run(module.video_feed(_req("A")))
     detector.mark_viewer.assert_called_once()
 
 
 def test_stream_marks_a_viewer_on_every_pass(live):
-    module, detector = live
+    module, detector, _ = live
     detector.get_latest_frame = lambda: None
     out = []
 
@@ -125,7 +143,7 @@ def test_stream_marks_a_viewer_on_every_pass(live):
 
 
 def test_stream_fps_caps_new_pictures(live, monkeypatch):
-    module, detector = live
+    module, detector, _ = live
     monkeypatch.setattr(module, "STREAM_FPS", 2.0)
     frames = itertools.count()
     detector.get_latest_frame = lambda: b"frame-%d" % next(frames)   # a new picture on every poll
@@ -146,3 +164,23 @@ def test_stream_fps_caps_new_pictures(live, monkeypatch):
 
     asyncio.run(run())
     assert 1 <= len(out) <= 2 + 1        # STREAM_FPS per second, plus one for the window edge
+
+
+def test_a_viewer_follows_the_camera_when_the_main_detector_takes_it_and_ends_with_it(live):
+    module, _, streams = live
+    extra = MagicMock(get_latest_frame=lambda: b"extra")
+    main = MagicMock(get_latest_frame=lambda: b"main")
+    now = {"stream": extra}
+    streams.get.side_effect = lambda camid: now["stream"]
+
+    async def run():
+        gen = module.generate_mjpeg_stream("cam-2")
+        first = await anext(gen)
+        now["stream"] = main
+        second = await anext(gen)
+        now["stream"] = None
+        rest = [chunk async for chunk in gen]
+        return first, second, rest
+
+    first, second, rest = asyncio.run(run())
+    assert b"extra" in first and b"main" in second and rest == []

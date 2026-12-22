@@ -10,7 +10,7 @@ Traffic data service for the Bangkok metropolitan area.
 """
 import gzip
 import json
-from backend.core.atomic_file import write_json_atomic
+from backend.core.atomic_file import write_bytes_atomic, write_json_atomic
 import math
 import os
 import threading
@@ -128,8 +128,7 @@ def get_traffic_tile(z, x, y, max_age=TRAFFIC_TILE_TTL):
         data = http_get(TRAFFIC_TILE_URL.format(z=z, x=x, y=y) + f"?_={int(time.time())}")
         if data and data[:2] != b"\x1f\x8b":
             data = gzip.compress(data)
-        with open(path, "wb") as f:
-            f.write(data)
+        write_bytes_atomic(path, data)
         return data, False
     except Exception:
         if os.path.exists(path):
@@ -144,8 +143,7 @@ def get_base_tile(z, x, y):
         with open(path, "rb") as f:
             return f.read()
     data = http_get(BASE_TILE_URL.format(z=z, x=x, y=y), timeout=20)
-    with open(path, "wb") as f:
-        f.write(data)
+    write_bytes_atomic(path, data)
     return data
 
 
@@ -157,8 +155,7 @@ def get_osm_tile(z, x, y):
             return f.read()
     data = http_get(OSM_TILE_URL.format(z=z, x=x, y=y))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(data)
+    write_bytes_atomic(path, data)
     return data
 
 

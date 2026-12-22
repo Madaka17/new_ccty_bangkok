@@ -60,7 +60,7 @@ export default function AccuracyPanel({ active, stats, camTitle, onToast }) {
 
   const startCount = async () => {
     try {
-      await resetAIPassed();
+      await resetAIPassed(stats?.camid);
       setManual('');
       onToast?.('เริ่มนับใหม่แล้ว นับด้วยตาไปพร้อมกับ AI ได้เลย');
     } catch {
