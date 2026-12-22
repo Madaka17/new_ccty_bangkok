@@ -57,16 +57,20 @@ class FrameThinner:
         self.step = 1.0 / fps
         self.next_t = None
         self.last = None
+        self.kept = None         # video time of the frame kept last
 
     def keep(self, video_t):
         if self.last is not None and video_t < self.last:    # backwards: the stream started again
             self.next_t = None
         self.last = video_t
+        if self.next_t is not None:     # step can shrink while the stream is open: the wait shrinks with it
+            self.next_t = min(self.next_t, self.kept + self.step)
         if self.next_t is not None and video_t < self.next_t - 1e-6:
             return False
         if self.next_t is None or video_t - self.next_t > self.step:   # first frame, or a gap: slot from here
             self.next_t = video_t
         self.next_t += self.step
+        self.kept = video_t
         return True
 
 
@@ -87,3 +91,4 @@ class Pipe:
         self.newest_out = None
         self.shown = None
         self.yolo_off = False     # set while YOLO is off: frames queued before then are not shown as live
+        self.detect_s = 0.0       # seconds one frame takes on a local model, 0 on the AI worker; the reader thins to it

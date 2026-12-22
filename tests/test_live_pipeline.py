@@ -142,3 +142,11 @@ def test_shrink_caps_the_width_at_1280():
     assert out.shape[1] == 1280 and out.shape[0] == 720
     small = np.zeros((288, 352, 3), dtype=np.uint8)
     assert shrink(small) is small
+
+
+def test_thinner_a_smaller_step_takes_effect_at_once():
+    thin = FrameThinner(10)
+    thin.step = 8.0                     # one slow detection
+    assert thin.keep(0.0)
+    thin.step = 0.1                     # detection is fast again
+    assert thin.keep(0.1)

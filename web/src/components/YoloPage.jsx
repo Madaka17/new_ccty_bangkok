@@ -165,7 +165,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
   const favList = cameras.filter((c) => favorites.has(c.camid));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4">
       <section className="glass rounded-xl p-5 sm:p-6" aria-label="AI นับรถสด">
         <div className="min-w-0">
           <h2 className="text-[17px] font-semibold text-slate-900 leading-6">AI นับรถสด</h2>
