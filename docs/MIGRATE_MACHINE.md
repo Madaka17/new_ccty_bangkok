@@ -257,14 +257,17 @@ schtasks /create /tn "BKK StreetSmart backup" /tr "\"E:\new_ccty_bangkok\local\p
 
 ## 9. ย้ายไป Raspberry Pi (เว็บอยู่ Pi, YOLO อยู่คอม)
 
+> **ตอนนี้เว็บจริงรันบน Acer** (LAN `192.168.1.129`, Tailscale `100.72.148.85`) ไม่ใช่ Pi แล้ว ย้ายจาก Pi ภายใน 2026-12-10 (commit `c6824eb`)
+> ข้อ 9.1-9.6 เป็นบันทึกตอนย้ายไป Pi เมื่อ 2026-11 คำว่า Pi และ IP `192.168.1.109` ในนั้นคือเครื่องเดิม
+
 ส่วนนี้ต่างจากข้อ 1-8: ไม่ได้ย้ายทุกอย่าง แต่แบ่งงานกันสองเครื่อง
 
 | เครื่อง | รันอะไร |
 |---|---|
-| Pi 4 (`192.168.1.109`, user `test`, โค้ดที่ `/mnt/ssd/new_ccty_bangkok`) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
-| คอม (RTX 3080) | AI worker :8100 (YOLO ทุกโมเดลให้ Pi), Bionic :1235, test :8001, build เว็บ |
+| Acer (`192.168.1.129`, user `test` และโค้ดที่ `/mnt/ssd/new_ccty_bangkok` ตาม unit ใน `launch/pi/`) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
+| คอม (RTX 3080) | AI worker :8100 (YOLO ทุกโมเดลให้ Acer), Bionic :1235, test :8001, build เว็บ |
 
-ถ้าคอมปิด Pi ยังเปิดเว็บได้ แต่ไม่มี AI ตรวจภาพ
+ถ้าคอมปิด Acer ยังเปิดเว็บได้ แต่ไม่มี AI ตรวจภาพ
 
 ### 9.1 ติดตั้งบน Pi (ทำแล้ว 2026-11-02)
 
@@ -380,7 +383,7 @@ tar -cf - --exclude='./backup' -C "/e/data smartstreet" . |
 รอบสุดท้าย (ตอน D หลังหยุด server บนคอม) ให้ทำซ้ำคำสั่งเดิม แล้วทำสำเนา DB ทั้ง 3 ตัวใหม่
 ไฟล์ cache ที่เปลี่ยนระหว่างรอบแรกจะถูกทับเป็นของใหม่
 
-D ทำแล้ว 2026-11-03 ตอนนี้เว็บจริงอยู่บน Pi
+D ทำแล้ว 2026-11-03 เว็บจริงย้ายไปอยู่บน Pi (ต่อมาย้ายไป Acer ดูต้นข้อ 9)
 
 | เวลา | ทำอะไร |
 |---|---|
@@ -395,19 +398,19 @@ D ทำแล้ว 2026-11-03 ตอนนี้เว็บจริงอย
 (ขั้นที่ต้องใช้ admin) ก่อนหยุด server จะได้ไม่มีช่วงรอแบบนี้
 
 หลังสลับเครื่อง บนคอมยังต้องเปิดไว้: AI worker :8100 (watchdog เช็คให้แล้ว เพราะมี `launch\watchdog\state\enabled_8100`),
-test :8001, Bionic และการ build เว็บ ถ้าคอมปิด เว็บบน Pi ยังเปิดได้ แต่ AI ตรวจภาพจะปิดไปด้วย
+test :8001, Bionic และการ build เว็บ ถ้าคอมปิด เว็บบน Acer ยังเปิดได้ แต่ AI ตรวจภาพจะปิดไปด้วย
 
-ส่ง web build ใหม่ไป Pi: build บนคอมเป็น `instances\production\dist_next` ตามเดิม แล้วคัดลอกไป Pi ด้วย tar ผ่าน ssh
-ไปที่ `instances/production/dist_next` จากนั้นสลับชื่อโฟลเดอร์บน Pi
+ส่ง web build ใหม่ไป Acer: build บนคอมเป็น `instances\production\dist_next` ตามเดิม แล้วคัดลอกไป Acer ด้วย tar ผ่าน ssh
+ไปที่ `instances/production/dist_next` จากนั้นสลับชื่อโฟลเดอร์บน Acer
 
 ### 9.7 ย้อนกลับไปใช้คอม
 
-1. บน Pi: `sudo systemctl disable --now cloudflared bkk-camera-status bkk-production bkk-enviro bkk-backup.timer`
+1. บน Acer: `sudo systemctl disable --now cloudflared bkk-camera-status bkk-production bkk-enviro bkk-backup.timer`
 2. บนคอม (PowerShell แบบ administrator): `Set-Service cloudflared -StartupType Automatic; Start-Service cloudflared`
 3. บนคอม: `launch\production\start.bat` และ `launch\enviro\start.bat` (ลบ marker ให้เอง watchdog จะดูแลต่อ)
 4. บนคอม: `Enable-ScheduledTask -TaskName 'BKK StreetSmart backup'`
 
-ข้อมูลที่ Pi เขียนหลังสลับเครื่อง (DB, สถิติ, รูปหลักฐาน) จะไม่อยู่บนคอม ถ้าต้องการให้คัดลอกกลับก่อนข้อ 3
+ข้อมูลที่ Acer เขียนหลังสลับเครื่อง (DB, สถิติ, รูปหลักฐาน) จะไม่อยู่บนคอม ถ้าต้องการให้คัดลอกกลับก่อนข้อ 3
 โดยใช้คำสั่งเดียวกับ 9.6 แต่สลับต้นทางกับปลายทาง และใช้ sqlite backup กับไฟล์ DB
 
 ### 9.8 สำรองข้อมูล Pi ออกนอก SSD (คอม)
@@ -429,6 +432,6 @@ powershell -ExecutionPolicy Bypass -File E:\new_ccty_bangkok\launch\backup\insta
 
 กู้คืนบนเครื่องปลายทาง:
 
-1. หยุดเซอร์วิสก่อน แล้วคัดลอก `vehicle_counts.db` และ `security_events.db` จากโฟลเดอร์ชุดที่ต้องการ ไปไว้ใน `instances\production\` (หรือ `instances/production/` บน Pi)
-2. เปิดเซอร์วิสกลับ เช่น `sudo systemctl start bkk-production` บน Pi หรือ `launch\production\start.bat` บนคอม
+1. หยุดเซอร์วิสก่อน แล้วคัดลอก `vehicle_counts.db` และ `security_events.db` จากโฟลเดอร์ชุดที่ต้องการ ไปไว้ใน `instances\production\` (หรือ `instances/production/` บน Acer)
+2. เปิดเซอร์วิสกลับ เช่น `sudo systemctl start bkk-production` บน Acer หรือ `launch\production\start.bat` บนคอม
 3. ตรวจว่าหน้าเว็บและข้อมูลกลับมาปกติ
