@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from backend.core import access_guard
-from backend.services import cameras_data, detector, incidents, vehicle_log, violations, yolo
+from backend.services import cameras_data, detector, incidents, live_streams, vehicle_log, violations, yolo
 
 router = APIRouter()
 
@@ -34,13 +34,27 @@ def yolo_set(payload: dict = Body(...)):
 
 
 @router.get("/api/ai/stats")
-def get_ai_stats():
-    return detector.get_stats()
+def get_ai_stats(camid: str = Query(None)):
+    """The main detector's stats, or with camid that camera's stream stats. Never starts a stream."""
+    if not camid:
+        return detector.get_stats()
+    stream = live_streams.get(camid)
+    if stream is not None:
+        return {**stream.get_stats(), "open": True}
+    return {"camid": camid, "active": False, "preview": False, "stream_error": "", "open": False,
+            "full": live_streams.full()}
+
+def _acting_on(camid):
+    """The detector a settings request changes: the camera's running stream (camid), else the main one. None if not running."""
+    return live_streams.get(camid) if camid else detector
 
 @router.post("/api/ai/reset_passed")
-def reset_ai_passed():
+def reset_ai_passed(camid: str = Query(None)):
     """Restart the passed-vehicle counter of the live camera (start of a manual count)."""
-    return detector.reset_passed()
+    target = _acting_on(camid)
+    if target is None:
+        return JSONResponse(status_code=404, content={"error": "camera not running"})
+    return target.reset_passed()
 
 @router.get("/api/ai/accuracy")
 def get_ai_accuracy(limit: int = Query(50, ge=1, le=500)):
@@ -58,6 +72,8 @@ def add_ai_accuracy(payload: dict = Body(...)):
         return JSONResponse(status_code=400, content={"error": "manual_count must be >= 0"})
     st = detector.get_stats()
     camid = payload.get("camid") or st.get("camid") or ""
+    stream = live_streams.get(camid) if camid else None
+    st = stream.get_stats() if stream is not None else st
     title = payload.get("title") or (st.get("title") if camid == st.get("camid") else None)
     if not title:
         cam = next((c for c in cameras_data if c["camid"] == camid), None)
@@ -119,8 +135,11 @@ def switch_camera(
     return {"status": "success", "camid": camid, "title": cam.get("short_title", cam.get("title"))}
 
 @router.post("/api/ai/set_fps")
-def set_fps(fps: float = Query(5.0, ge=1.0, le=30.0)):
-    detector.set_target_fps(fps)
+def set_fps(fps: float = Query(5.0, ge=1.0, le=30.0), camid: str = Query(None)):
+    target = _acting_on(camid)
+    if target is None:
+        return JSONResponse(status_code=404, content={"error": "camera not running"})
+    target.set_target_fps(fps)
     return {"status": "success", "target_fps": fps}
 
 @router.post("/api/ai/set_conf")
@@ -129,20 +148,26 @@ def set_conf(conf: float = Query(0.20, ge=0.05, le=0.9)):
     return {"status": "success", "conf_threshold": conf}
 
 @router.post("/api/ai/set_night_mode")
-def set_night_mode(enabled: bool = Query(True)):
-    detector.set_night_mode(enabled)
+def set_night_mode(enabled: bool = Query(True), camid: str = Query(None)):
+    target = _acting_on(camid)
+    if target is None:
+        return JSONResponse(status_code=404, content={"error": "camera not running"})
+    target.set_night_mode(enabled)
     return {"status": "success", "night_mode": enabled}
 
-async def generate_mjpeg_stream():
-    """MJPEG stream for the live page. A new picture goes out as soon as the detector has one (polled every
-    10 ms), but no sooner than 1/STREAM_FPS after the last send; the last one is re-sent every second so the
-    connection stays alive while the camera is quiet."""
+async def generate_mjpeg_stream(camid=None):
+    """MJPEG stream for the live page (the main detector's, or the given camera's until its stream ends). A new picture goes out as soon as
+    the detector has one (polled every 10 ms), but no sooner than 1/STREAM_FPS after the last send; the last one is
+    re-sent every second so the connection stays alive while the camera is quiet."""
     sent = None
     last_sent = 0.0
     try:
         while True:
-            detector.mark_viewer()
-            frame = detector.get_latest_frame()
+            live = live_streams.get(camid) if camid else detector     # each pass: the main detector may take the camera over
+            if live is None:
+                return
+            live.mark_viewer()
+            frame = live.get_latest_frame()
             now = time.monotonic()
             due = now - last_sent
             if frame is not None and ((frame is not sent and due >= 1.0 / STREAM_FPS) or due >= 1.0):
@@ -157,23 +182,18 @@ async def generate_mjpeg_stream():
 
 @router.get("/api/ai/stream")
 async def video_feed(request: Request, camid: str = None):
-    # A camid switches the one shared detector for every viewer, so only the operator may switch
-    detector.mark_viewer()          # detection starts as soon as someone opens the page
-    may_switch = access_guard.is_trusted(request)
-    # If a specific camid is requested and different from current, switch to that known camera's own stream
-    if camid and may_switch:
-        current_camid = detector.latest_stats.get("camid")
-        if current_camid != camid:
-            cam = next((c for c in cameras_data if c["camid"] == camid), None)
-            if cam:
-                target_url = cam.get("hls_url") or cam.get("vdourl")
-                if target_url:
-                    detector.start_stream(target_url, cam)
-
-    return StreamingResponse(
-        generate_mjpeg_stream(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
-    )
+    media = "multipart/x-mixed-replace; boundary=frame"
+    if not camid:
+        detector.mark_viewer()          # detection starts as soon as someone opens the page
+        return StreamingResponse(generate_mjpeg_stream(), media_type=media)
+    # Each camera a visitor picks has its own stream (live_streams); the shared main detector is never switched
+    cam = next((c for c in cameras_data if c["camid"] == camid), None)
+    if cam is None:
+        return JSONResponse(status_code=404, content={"error": f"Camera {camid} not found"})
+    stream = await asyncio.to_thread(live_streams.open, cam)
+    if stream is None:
+        return JSONResponse(status_code=503, content={"error": "no free AI stream, or the camera has no stream URL"})
+    return StreamingResponse(generate_mjpeg_stream(camid), media_type=media)
 
 @router.get("/api/ai/violations")
 def ai_violations(hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):

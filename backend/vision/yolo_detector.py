@@ -23,6 +23,7 @@ from ultralytics.engine.results import Results
 from ultralytics.utils.metrics import box_iou
 
 from backend.core.instance import model_path as resolve_model_path, thai_font
+from backend.vision.camera_health import CameraHealth
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
@@ -38,12 +39,20 @@ TARGET_CLASSES = [PERSON_CLASS, 1, 2, 3, 5, 7]
 SURE_CONF = 0.5   # on the picture, a box below this shows no percentage and a thinner line
 
 
+def stream_answers(url):
+    """True when the camera's URL answers at all (asked without OpenCV)."""
+    try:
+        return CameraHealth._fetch(url, 512)[0] == 200
+    except Exception:  # noqa: BLE001 - timeout, refused, HTTP error: not now
+        return False
+
+
 class VehicleDetectorYOLO11x:
     # no viewer for this long: frames are dropped instead of sent to YOLO
     LIVE_IDLE_S = float(os.getenv("AI_LIVE_IDLE_S", "60"))
 
     def __init__(self, model_path=None, target_fps=10.0, conf_threshold=0.15, vehicle_log=None, load_models=True,
-                 moto_model_path=None):
+                 moto_model_path=None, engine=None):
         if model_path is None:
             model_path = resolve_model_path('yolo26x.pt')
         self.target_fps = target_fps
@@ -56,6 +65,10 @@ class VehicleDetectorYOLO11x:
         self.incidents = None
         self.violations = None
         self.last_viewer = 0.0      # time.monotonic() of the last MJPEG viewer; 0 = never, so it starts idle
+        # The detector whose YOLO models this stream uses: itself, or the main one for an extra AI-page stream
+        self.engine = engine or self
+        # Extra AI-page streams (live_streams.LiveStreams) of the main detector, which counts their cameras too
+        self.live_streams = None
 
         # Display name for the page and logs: yolo26x.pt -> YOLO26x, yolo26x_bkk.pt -> YOLO26x_bkk
         stem = os.path.splitext(os.path.basename(model_path))[0]
@@ -74,7 +87,7 @@ class VehicleDetectorYOLO11x:
         self.model = None
         self.moto_model = None
         # Runs the moto model's call next to the main one; its own pool, so frame workers never wait on themselves
-        self._moto_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="moto")
+        self._moto_pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="moto")   # every live stream waits on it
         if load_models:
             self.load_models()
 
@@ -525,6 +538,8 @@ class VehicleDetectorYOLO11x:
                                      title=info.get('short_title', info.get('title', '')), province=info.get('province', ''),
                                      fps=0.0, latency_ms=0.0, cars=0, motorcycles=0, trucks=0, total=0,
                                      moving_pct=100, level='free', traffic_level='ไม่มีข้อมูล')
+            if self.violations:
+                self.violations.forget(info.get('camid', ''))     # track ids and video time start again
             self.thread = threading.Thread(
                 target=self._process_loop,
                 args=(stream_url, self.current_cam_info, self.stop_event),
@@ -532,6 +547,8 @@ class VehicleDetectorYOLO11x:
             )
             self.thread.start()
             log.info(f"Started detection thread for {self.current_cam_info.get('title', stream_url)}")
+        if self.live_streams is not None:
+            self.live_streams.main_took(self.current_cam_info.get('camid'))
 
 
     def _process_loop(self, stream_url, cam_info, stop_event):
@@ -559,8 +576,9 @@ class VehicleDetectorYOLO11x:
             try:
                 # Open stream
                 if cap is None or not cap.isOpened():
+                    # OpenCV opens one stream at a time in the whole process: a dead camera's retries must not block the others
                     try:
-                        cap = cv2.VideoCapture(stream_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 6000])
+                        cap = None if fail_count and not stream_answers(stream_url) else cv2.VideoCapture(stream_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 6000])
                     except Exception:
                         cap = None
                     if not cap or not cap.isOpened():
@@ -626,6 +644,15 @@ class VehicleDetectorYOLO11x:
     def watched(self) -> bool:
         return time.monotonic() - self.last_viewer <= self.LIVE_IDLE_S
 
+    def stop(self, stop_event=None):
+        """End this stream. A worker passes its own stop_event: it never ends a newer stream, nor one a viewer just joined."""
+        with self.lock:
+            if stop_event is not None and (stop_event is not self.stop_event or self.watched()):
+                return
+            if self.stop_event:
+                self.stop_event.set()
+            self.is_running = False
+
     def _detect_in_order(self, raw, out, cam_info, stop_event, pipe):
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="live-detect")
         # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
@@ -635,6 +662,9 @@ class VehicleDetectorYOLO11x:
         was_idle = False
         try:
             while not stop_event.is_set():
+                if self.engine is not self and not self.watched():
+                    self.stop(stop_event)     # an extra stream ends itself, busy or not; the main one stays open
+                    continue
                 if not self.watched() and not inflight:
                     try:
                         raw.get(timeout=0.5)     # discard: nobody is watching, YOLO stays free
@@ -646,7 +676,8 @@ class VehicleDetectorYOLO11x:
                     tracker = VehicleTracker()   # old tracks are stale after the idle gap
                     was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
-                limit = 4 if self.model is not None and is_remote(self.model) else 1
+                # An extra stream shares the engine's remote worker with the others: 2 frames in flight each
+                limit = (4 if self.engine is self else 2) if self.engine.model is not None and is_remote(self.engine.model) else 1
                 if len(inflight) < limit:
                     try:
                         frame, video_t = raw.get(timeout=0.05 if inflight else 0.5)
@@ -694,7 +725,7 @@ class VehicleDetectorYOLO11x:
             frame = self.enhance_low_light(frame)
         t0 = time.time()
         try:
-            result = self.infer(frame, tiled=self.TILED_LIVE, live=True)
+            result = self.engine.infer(frame, tiled=self.TILED_LIVE, live=True)
         except YoloOff:
             stop_event.wait(self.YOLO_OFF_RETRY_S)
             return None
@@ -717,7 +748,7 @@ class VehicleDetectorYOLO11x:
             return VehicleTracker()      # old tracks would be stale after the pause
         frame, result, latency_ms = done
         # Not on the AI worker: its latency includes queueing, and thinning to it cost a third of the frames
-        pipe.detect_s = 0.0 if is_remote(self.model) else latency_ms / 1000.0
+        pipe.detect_s = 0.0 if is_remote(self.engine.model) else latency_ms / 1000.0
         try:
             dets, stats, new_vehicles = tracker.update(result, frame, video_t)
             stats['latency_ms'] = round(latency_ms, 1)

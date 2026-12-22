@@ -73,6 +73,8 @@ HELMET_AGENT_MODEL=gemini-3.1-flash-lite
 # สแกนกล้อง กทม.: ดึงภาพพร้อมกันกี่ตัว, เริ่มรอบใหม่ทุกกี่วินาที (ตรวจหมวกทุกกล้องตามรอบนี้)
 BMA_SCAN_WORKERS=5
 BMA_SCAN_INTERVAL=120
+# กล้อง AI ที่ผู้ชมเปิดเพิ่มได้พร้อมกัน นอกจากกล้องหลัก: จำลอง GPU 36 ms/เฟรม รับได้ 2 ขณะสแกน กทม. (ถ้าเปิด AI_MOTO_MODEL รับได้น้อยกว่านี้)
+AI_LIVE_MAX_STREAMS=2
 # ตรวจย้อนศร: โมเดลทิศทางรถ (เทรนด้วย local\pipeline\wrongway_pipeline.bat), งบ AI ต่อชั่วโมง, จำนวนรถขั้นต่ำต่อช่องก่อนตัดสิน
 WRONGWAY_DET=wrongway_det.pt
 WRONGWAY_MAX_PER_HOUR=120

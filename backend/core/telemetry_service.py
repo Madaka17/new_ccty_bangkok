@@ -65,7 +65,7 @@ class Telemetry:
         return True
 
     def heartbeat(self, sid, view):
-        if not self._ok(sid, view or "-"):
+        if not self._ok(sid, "-" if view is None else view):
             return False
         now = int(time.time())
         with self.lock:

@@ -68,6 +68,13 @@ class CountManager:
                     'cameras': [dict(w['status']) for w in self.workers.values()]}
 
     # ---- worker
+    def _live_for(self, camid):
+        """The detector already streaming this camera for the AI page (main or extra stream), or None."""
+        if self.detector.is_running and self.detector.current_cam_info.get('camid') == camid:
+            return self.detector
+        streams = getattr(self.detector, 'live_streams', None)
+        return streams.get(camid) if streams is not None else None
+
     def _loop(self, cam, stop, status):
         url = cam.get('hls_url') or cam.get('vdourl')
         camid = cam['camid']
@@ -113,7 +120,7 @@ class CountManager:
                     stop.wait(2.0)
                     continue
                 # Skip background duplicate inference if user is actively watching this camera
-                if self.detector.is_running and self.detector.current_cam_info.get('camid') == camid:
+                if self._live_for(camid) is not None:
                     stop.wait(interval)
                     continue
 
@@ -138,8 +145,9 @@ class CountManager:
                 if n_new:
                     events.append((now, n_new))
                     # The AI page already logs this camera while it is watching it; do not count twice
-                    live = self.detector.get_stats()
-                    if not (live.get('active') and live.get('camid') == camid):
+                    live = self._live_for(camid)
+                    live_stats = live.get_stats() if live is not None else {}
+                    if not (live_stats.get('active') and live_stats.get('camid') == camid):
                         self.vehicle_log.add(camid, title, **new_vehicles)
                 while events and now - events[0][0] > RATE_WINDOW:
                     events.popleft()

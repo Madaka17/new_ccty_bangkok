@@ -54,21 +54,9 @@ export async function fetchRoadCameras(name, maxKm = 0.25) {
 
 // ---------------------------------------------------------------- Live AI camera: stream, counts, settings, incidents, checks
 
-export async function switchAICamera(cam) {
-  const params = new URLSearchParams({
-    camid: cam.camid,
-    stream_url: cam.hls_url || cam.vdourl || '',
-    title: cam.short_title || cam.title || '',
-    province: cam.province || '',
-  });
-  const res = await fetch(`/api/ai/switch_camera?${params}`, { method: 'POST' });
-  if (res.status === 403) return false;   // only the operator may switch
-  if (!res.ok) throw new Error('switch_camera');
-  return true;
-}
-
-export async function fetchAIStats() {
-  return fetchJson('/api/ai/stats', 'stats');
+// The camera's own stream stats (open: false when none runs yet); without a camera, the main detector's
+export async function fetchAIStats(camid) {
+  return fetchJson(`/api/ai/stats${camid ? `?camid=${encodeURIComponent(camid)}` : ''}`, 'stats');
 }
 
 // { range: '24h'|'7d'|'30d' } or { date: 'YYYY-MM-DD' } (hourly for that day)
@@ -77,24 +65,24 @@ export async function fetchAIHistory({ range = '24h', date } = {}) {
   return fetchJson(`/api/ai/history?${params}`, 'history');
 }
 
-export function setAIFps(fps) {
-  return fetch(`/api/ai/set_fps?fps=${fps}`, { method: 'POST' });
+export function setAIFps(fps, camid) {
+  return fetch(`/api/ai/set_fps?fps=${fps}${camid ? `&camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export function setAIConf(conf) {
   return fetch(`/api/ai/set_conf?conf=${conf}`, { method: 'POST' });
 }
 
-export function setAINightMode(enabled) {
-  return fetch(`/api/ai/set_night_mode?enabled=${enabled}`, { method: 'POST' });
+export function setAINightMode(enabled, camid) {
+  return fetch(`/api/ai/set_night_mode?enabled=${enabled}${camid ? `&camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export function aiStreamUrl(camid) {
   return `/api/ai/stream?camid=${encodeURIComponent(camid)}&t=${Date.now()}`;
 }
 
-export function resetAIPassed() {
-  return fetch('/api/ai/reset_passed', { method: 'POST' });
+export function resetAIPassed(camid) {
+  return fetch(`/api/ai/reset_passed${camid ? `?camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export async function fetchAIAccuracy(limit = 50) {
