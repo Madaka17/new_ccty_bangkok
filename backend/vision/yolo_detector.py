@@ -12,6 +12,7 @@ import os
 import queue
 import threading
 import concurrent.futures
+import contextlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -68,6 +69,8 @@ class VehicleDetectorYOLO11x:
         self._pipeline_threads = ()              # the reader and player of the running stream
         # One GPU: inference from all streams (this one and the background counters) is serialized
         self.model_lock = threading.Lock()
+        # Background callers queue here first, so at most one of them is ahead of the live picture at model_lock
+        self.background_lock = threading.Lock()
         self.model = None
         self.moto_model = None
         # Runs the moto model's call next to the main one; its own pool, so frame workers never wait on themselves
@@ -204,6 +207,7 @@ class VehicleDetectorYOLO11x:
     TILED_LIVE = {'1': True, '0': False}.get(os.getenv('AI_TILED', '0'), False)
     # Raw frames (up to 1280 wide) waiting for detection: about 22 MB at 1280x720
     LIVE_QUEUE_FRAMES = 8
+    MAX_FPS = 30.0
     YOLO_OFF_RETRY_S = 2.0   # while YOLO is off, how long a frame waits before the stream checks again
 
     def _tiles(self, h, w):
@@ -218,18 +222,19 @@ class VehicleDetectorYOLO11x:
     MOTO_COCO = {'two-wheeler': 3, 'bicycle': 1}
     MOTO_CONF = 0.30
 
-    def infer(self, frame, conf=None, tiled=None):
+    def infer(self, frame, conf=None, tiled=None, live=False):
         """Run YOLO on one frame (thread-safe). Returns the ultralytics Results object.
 
         tiled=None picks tiling by frame size (see TILE_MAX_SIDE). Local models run under model_lock; remote
-        ones only read the references under it, so several frames can be on the AI worker at once."""
+        ones only read the references under it, so several frames can be on the AI worker at once.
+        live=True (the picture someone is watching) skips the background callers' queue."""
         h, w = frame.shape[:2]
         if tiled is None:
             tiled = max(h, w) < self.TILE_MAX_SIDE
         # Predict at the lowest per-class floor, then drop boxes under their own class threshold
         base = self.conf_threshold if conf is None else conf
         floor = min(min(self.CLASS_CONF.values()), base)
-        with self.model_lock:
+        with contextlib.nullcontext() if live else self.background_lock, self.model_lock:
             model, moto = self.model, self.moto_model
             if model is None:
                 raise YoloOff("YOLO ปิดอยู่")
@@ -283,7 +288,8 @@ class VehicleDetectorYOLO11x:
         h, w = frame.shape[:2]
         if not tiled:
             r = model(frame, classes=classes, conf=floor, imgsz=self.IMGSZ, iou=0.45, verbose=False)[0]
-            return self._nms_rows(r.boxes.data.cpu()), r.names
+            # clone: on a CPU, .cpu() returns ultralytics' inference-mode tensor, which cannot be edited in place
+            return self._nms_rows(r.boxes.data.cpu().clone()), r.names
         # The four tiles plus the whole frame: a vehicle cut by a tile edge is seen whole by the last one
         windows = self._tiles(h, w) + [(0, h, 0, w)]
         parts = model([frame[y0:y1, x0:x1] for y0, y1, x0, x1 in windows], classes=classes,
@@ -291,7 +297,7 @@ class VehicleDetectorYOLO11x:
         rows = []
         for (y0, y1, x0, x1), r in zip(windows, parts):
             if len(r.boxes):
-                d = r.boxes.data.cpu()
+                d = r.boxes.data.cpu().clone()      # clone: the in-place edit below needs a normal tensor
                 d[:, :4] += torch.tensor([x0, y0, x0, y0], dtype=d.dtype)
                 rows.append(d[self._off_inner_edges(d, (y0, y1, x0, x1), (h, w))])
         merged = torch.cat(rows) if rows else torch.zeros((0, 6))
@@ -473,7 +479,7 @@ class VehicleDetectorYOLO11x:
         return keep
 
     def set_target_fps(self, fps):
-        self.target_fps = max(1.0, min(30.0, float(fps)))
+        self.target_fps = max(1.0, min(self.MAX_FPS, float(fps)))
         self.frame_interval = 1.0 / self.target_fps
         self.latest_stats['target_fps'] = self.target_fps
         log.info(f"Target FPS updated to {self.target_fps}")
@@ -535,7 +541,7 @@ class VehicleDetectorYOLO11x:
         log_ai_worker.info(f"Processing stream at target {self.target_fps} FPS...")
         pipe = Pipe()
         raw = queue.Queue(maxsize=self.LIVE_QUEUE_FRAMES)
-        out = queue.Queue(maxsize=int(2 * self.buffer_s * self.target_fps) + 50)
+        out = queue.Queue(maxsize=int(2 * self.buffer_s * self.MAX_FPS) + 50)   # the fps can be raised while the stream is open
         reader = threading.Thread(target=self._read_stream, args=(stream_url, stop_event, raw, pipe), daemon=True)
         player = threading.Thread(target=self._play, args=(out, cam_info, stop_event, pipe), daemon=True)
         self._pipeline_threads = (reader, player)
@@ -594,6 +600,7 @@ class VehicleDetectorYOLO11x:
                 if last_read is not None and (video_t < last_read or video_t - last_read > JUMP_S):
                     pipe.shown = None          # the stream restarted: nothing to measure the delay against
                 last_read = pipe.newest_read = video_t
+                thin.step = max(1.0 / self.target_fps, pipe.detect_s)
                 if not thin.keep(video_t):
                     continue
                 frame = shrink(frame)
@@ -624,6 +631,7 @@ class VehicleDetectorYOLO11x:
         # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
         tracker = VehicleTracker()
         inflight = deque()     # (video time, future), oldest first: results are consumed in this order
+        last_sent = None       # video time of the frame sent to detection last
         was_idle = False
         try:
             while not stop_event.is_set():
@@ -638,13 +646,17 @@ class VehicleDetectorYOLO11x:
                     tracker = VehicleTracker()   # old tracks are stale after the idle gap
                     was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
-                limit = 4 if self.model is not None and is_remote(self.model) else 1
+                limit = self._in_flight_limit()
                 if len(inflight) < limit:
                     try:
                         frame, video_t = raw.get(timeout=0.05 if inflight else 0.5)
                     except queue.Empty:
                         pass
                     else:
+                        # Queued before detection was known to be slow: skip it, or the picture starts late
+                        if last_sent is not None and 0 <= video_t - last_sent < pipe.detect_s - 1e-6:
+                            continue
+                        last_sent = video_t
                         inflight.append((video_t, pool.submit(self._detect_one, frame, stop_event)))
                         self._show_preview(frame, stop_event)
                         continue
@@ -658,6 +670,10 @@ class VehicleDetectorYOLO11x:
                 tracker = self._publish_in_order(fut, video_t, tracker, cam_info, stop_event, out, pipe)
         finally:
             pool.shutdown(wait=False)
+
+    def _in_flight_limit(self):
+        """Frames in detection at once: 4 on the AI worker (remote), 1 on a local GPU or CPU."""
+        return 4 if self.model is not None and is_remote(self.model) else 1
 
     def _show_preview(self, frame, stop_event):
         """The first raw frame goes on screen at once, so the page does not wait for the first buffered picture.
@@ -682,7 +698,7 @@ class VehicleDetectorYOLO11x:
             frame = self.enhance_low_light(frame)
         t0 = time.time()
         try:
-            result = self.infer(frame, tiled=self.TILED_LIVE)
+            result = self.infer(frame, tiled=self.TILED_LIVE, live=True)
         except YoloOff:
             stop_event.wait(self.YOLO_OFF_RETRY_S)
             return None
@@ -704,6 +720,7 @@ class VehicleDetectorYOLO11x:
                     self.latest_stats.update(active=False, stream_error='yolo_off')
             return VehicleTracker()      # old tracks would be stale after the pause
         frame, result, latency_ms = done
+        pipe.detect_s = latency_ms / 1000.0 / self._in_flight_limit()
         try:
             dets, stats, new_vehicles = tracker.update(result, frame, video_t)
             stats['latency_ms'] = round(latency_ms, 1)

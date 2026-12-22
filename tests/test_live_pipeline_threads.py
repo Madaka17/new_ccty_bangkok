@@ -333,3 +333,49 @@ def test_a_preview_clears_the_offline_mark_of_a_failed_first_open(make_detector)
     d._show_preview(np.zeros((90, 160, 3), np.uint8), threading.Event())
     assert d.get_stats()["preview"] is True
     assert d.get_stats()["stream_error"] == ""
+
+
+class PacedCap(FakeCap):
+    """FakeCap that delivers frames at the source rate, as a live camera does."""
+
+    def read(self):
+        time.sleep(1.0 / self.fps)
+        return super().read()
+
+
+def test_a_slow_model_goes_live_with_few_detections(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: PacedCap())
+    calls = []
+
+    class Slow(PicModel):
+        def __call__(self, source, **kw):
+            calls.append(1)
+            return super().__call__(source, **kw)
+
+    d = make_detector(Slow(delay=lambda k: 0.3))      # 0.3 s per frame on a CPU
+    d.buffer_s = 1.5
+    d.start_stream("https://cams.example/slow.m3u8", {"camid": "slow"})
+    assert wait_for(lambda: d.get_stats()["active"], timeout=6)
+    assert len(calls) < 0.75 * d.buffer_s * d.target_fps     # about 9 frames; a full 10 FPS would need 15
+    d.stop_event.set()
+
+
+def test_set_target_fps_thins_an_open_stream_without_restart(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: PacedCap())
+    seen = []
+
+    class Recording(PicModel):
+        def __call__(self, source, **kw):
+            seen.append(int(source[0, 0, 0]))
+            return super().__call__(source, **kw)
+
+    d = make_detector(Recording())
+    d.start_stream("https://cams.example/fps.m3u8", {"camid": "fps"})
+    assert wait_for(lambda: len(seen) >= 5)
+    d.set_target_fps(5)
+    n = len(seen)
+    assert wait_for(lambda: len(seen) >= n + 8)       # the picture paces this to real time: 5 FPS, about 1.6 s
+    tail = seen[-4:]                                  # past the frames queued before the change
+    gaps = [(b - a) % 250 for a, b in zip(tail, tail[1:])]
+    assert all(g >= 4 for g in gaps), gaps            # 5 FPS: 5 camera frames apart at 25 FPS, not 2-3
+    d.stop_event.set()

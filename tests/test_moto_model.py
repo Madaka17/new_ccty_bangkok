@@ -1,6 +1,7 @@
 """The second YOLO (moto model): merged into one Results with the main model, optional, loaded and unloaded with the
 main one, remote calls in flight together. Fake models stand in for the weights; the boxes are hand-made."""
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -297,3 +298,82 @@ def test_drop_doubles_empty_inputs():
     assert drop(empty, moto)[1].tolist() == moto.tolist()
     assert drop(car, empty)[0].tolist() == car.tolist()
     assert drop(empty, empty)[0].shape[0] == 0 and drop(empty, empty)[1].shape[0] == 0
+
+
+class InferenceFakeModel(FakeModel):
+    """Boxes built inside inference mode, as ultralytics does on a CPU: in-place edits then raise."""
+
+    def __call__(self, source, **kw):
+        self.calls.append(kw)
+        images = source if isinstance(source, list) else [source]
+        out = []
+        for img in images:
+            h, w = img.shape[:2]
+            with torch.inference_mode():
+                boxes = torch.tensor(self.rows, dtype=torch.float32).reshape(-1, 6)
+            out.append(Results(np.zeros((h, w, 3), np.uint8), path="", names=self.names, boxes=boxes))
+        return out
+
+
+@pytest.fixture
+def inference_models(monkeypatch, tmp_path):
+    monkeypatch.delenv("AI_WORKER_URL", raising=False)
+    monkeypatch.setattr(yolo_detector.torch.cuda, "is_available", lambda: False)
+    moto_file = tmp_path / "moto.pt"
+    moto_file.write_bytes(b"x")
+
+    def factory(path):
+        if path == str(moto_file):
+            return InferenceFakeModel(MOTO_NAMES, MOTO_ROWS)
+        return InferenceFakeModel(MAIN_NAMES, MAIN_ROWS)
+
+    monkeypatch.setattr(yolo_detector, "YOLO", factory)
+    return str(moto_file)
+
+
+def test_not_tiled_infer_with_inference_mode_boxes_returns_boxes(inference_models):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=inference_models)
+    r = d.infer(FRAME, tiled=False)
+    assert sorted(r.boxes.cls.tolist()) == [0, 1, 2, 3]
+
+
+def test_tiled_infer_with_inference_mode_boxes_returns_boxes(inference_models):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=inference_models)
+    r = d.infer(FRAME, tiled=True)
+    assert len(r.boxes) > 0
+    assert set(r.boxes.cls.tolist()) <= {0, 1, 2, 3}
+
+
+def test_empty_moto_rows_with_inference_mode_do_not_raise(inference_models, monkeypatch):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=inference_models)
+    d.moto_model.rows = []
+    r = d.infer(FRAME, tiled=False)
+    assert sorted(r.boxes.cls.tolist()) == [0, 2]      # the moto model answered: no motorcycles, not the main one's
+
+
+def test_the_live_frame_does_not_wait_behind_every_background_caller(models):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="main.pt")
+    order, first_in, release = [], threading.Event(), threading.Event()
+
+    def infer_models(frame, *_):
+        order.append(frame[0, 0, 0])
+        first_in.set()
+        release.wait(5)
+
+    d._infer_models = infer_models
+
+    def call(n, live=False):
+        t = threading.Thread(target=d.infer, args=(np.full((4, 4, 3), n, np.uint8),), kwargs={"live": live})
+        t.start()
+        return t
+
+    threads = [call(1)]
+    assert first_in.wait(5)
+    threads += [call(n) for n in (2, 3, 4, 5)]
+    time.sleep(0.1)                     # the background callers are queued before the live one arrives
+    threads.append(call(9, live=True))
+    time.sleep(0.1)
+    release.set()
+    for t in threads:
+        t.join(5)
+    assert order.index(9) <= 2 and len(order) == 6
