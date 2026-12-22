@@ -31,6 +31,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from backend.core import local_llm
 from backend.core.instance import BASE_DIR
 from backend.water import north_flow, water_forecast, water_service as ws
 from backend.water.ai_report import AiReporter
@@ -71,7 +72,7 @@ trend_from = วันที่เริ่มเป็นแนวโน้ม,
 หลักการ
 - ใช้ชื่อสถานที่ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลขหรือสถานที่
 - บอกระดับน้ำเป็นเซนติเมตรเทียบตลิ่ง (เช่น ต่ำกว่าตลิ่ง 50 ซม., สูงกว่าตลิ่ง 20 ซม.) ไม่ใช้เปอร์เซ็นต์ เขื่อนบอกเป็นล้าน ลบ.ม.
-- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 SCHEMA = {
     "type": "object",

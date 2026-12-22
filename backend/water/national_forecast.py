@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 
-from backend.core import thai_regions
+from backend.core import local_llm, thai_regions
 from backend.water.ai_report import AiReporter
 from backend.water.water_service import OPEN_METEO, _ntw_get, _num
 from backend.core.log import get_logger
@@ -71,7 +71,7 @@ RULES = """หลักการ
 - ใช้ชื่อสถานที่ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลขหรือสถานที่
 - ตัวเลขคาดการณ์ของเขื่อนคำนวณจากน้ำไหลเข้าลบน้ำที่ปล่อยเฉลี่ย 7 วันล่าสุด ถ้าฝนพยากรณ์มาก น้ำอาจขึ้นเร็วกว่านี้
 - บอกน้ำในเขื่อนเป็นล้าน ลบ.ม. และระดับน้ำในแม่น้ำเป็นเซนติเมตรเทียบตลิ่ง ห้ามใช้เปอร์เซ็นต์
-- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 WATER_PROMPT = f"""คุณคือนักวิเคราะห์น้ำในเขื่อนระดับประเทศ อ่านข้อมูลเขื่อนและฝนพยากรณ์ 7 วันที่แนบมา แล้วเขียน JSON ตาม schema:
 - outlook: ภาพรวมน้ำทั่วประเทศและ 7 วันข้างหน้า 3-5 ประโยค เขื่อนไหนน่าห่วง ภาคไหนฝนมาก

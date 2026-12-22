@@ -28,6 +28,7 @@ import re
 import threading
 import time
 
+from backend.core import local_llm
 from backend.core import thai_regions
 from backend.water.ai_report import AiReporter
 from backend.water.flood_feeds import hdms_floods
@@ -67,7 +68,7 @@ reports = จำนวนเรื่องที่ประชาชนแจ�
 หลักการ
 - ใช้ชื่อสถานที่ แม่น้ำ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลข จำนวนผู้ประสบภัย หรือสถานที่
 - % ของตลิ่ง: เกิน 100 = ล้นตลิ่ง ใช้คำนี้แทนตัวเลขเมื่อทำได้
-- ภาษาไทยง่าย ๆ กระชับ ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ กระชับ ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 REPORT_SCHEMA = {
     "type": "object",

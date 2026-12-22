@@ -411,6 +411,7 @@ class RoadRisk:
             '"roads":[{"road":"<ชื่อถนนตามข้อมูล>","why":"<เหตุผลจากตัวเลขจริง ไม่เกิน 20 คำ>",'
             '"advice":"<สิ่งที่ผู้ใช้รถควรทำกับถนนสายนี้ ไม่เกิน 15 คำ>"}]}\n'
             "roads ไม่เกิน 6 สาย เรียงจากเสี่ยงมากไปน้อย\n\n"
+            + local_llm.PLAIN_THAI.strip() + "\n\n"
             + json.dumps(facts, ensure_ascii=False)
         )
         out = dict(base)

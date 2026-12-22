@@ -322,6 +322,7 @@ class GuidanceService:
             "- signal: สิ่งที่ตำรวจจราจรหรือเจ้าหน้าที่ควรทำ 1 ประโยคสั้น (ไม่เกิน 20 คำ) เจาะจงจุด\n"
             "- เขียนเหมือนพูดกับคนทั่วไป ห้ามใส่ตัวเลขคะแนน ห้ามใช้ศัพท์เทคนิคหรือคำอังกฤษ (เช่น flow, Green Wave, เฟส, ระบายได้)\n"
             "ตอบเป็น JSON array เท่านั้น รูปแบบ [{\"id\":..., \"action\":..., \"signal\":...}]\n\n"
+            + local_llm.PLAIN_THAI.strip() + "\n\n"
             + json.dumps(facts, ensure_ascii=False)
         )
         try:
