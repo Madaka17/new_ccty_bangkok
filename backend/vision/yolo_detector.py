@@ -646,7 +646,7 @@ class VehicleDetectorYOLO11x:
                     tracker = VehicleTracker()   # old tracks are stale after the idle gap
                     was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
-                limit = self._in_flight_limit()
+                limit = 4 if self.model is not None and is_remote(self.model) else 1
                 if len(inflight) < limit:
                     try:
                         frame, video_t = raw.get(timeout=0.05 if inflight else 0.5)
@@ -670,10 +670,6 @@ class VehicleDetectorYOLO11x:
                 tracker = self._publish_in_order(fut, video_t, tracker, cam_info, stop_event, out, pipe)
         finally:
             pool.shutdown(wait=False)
-
-    def _in_flight_limit(self):
-        """Frames in detection at once: 4 on the AI worker (remote), 1 on a local GPU or CPU."""
-        return 4 if self.model is not None and is_remote(self.model) else 1
 
     def _show_preview(self, frame, stop_event):
         """The first raw frame goes on screen at once, so the page does not wait for the first buffered picture.
@@ -720,7 +716,8 @@ class VehicleDetectorYOLO11x:
                     self.latest_stats.update(active=False, stream_error='yolo_off')
             return VehicleTracker()      # old tracks would be stale after the pause
         frame, result, latency_ms = done
-        pipe.detect_s = latency_ms / 1000.0 / self._in_flight_limit()
+        # Not on the AI worker: its latency includes queueing, and thinning to it cost a third of the frames
+        pipe.detect_s = 0.0 if is_remote(self.model) else latency_ms / 1000.0
         try:
             dets, stats, new_vehicles = tracker.update(result, frame, video_t)
             stats['latency_ms'] = round(latency_ms, 1)

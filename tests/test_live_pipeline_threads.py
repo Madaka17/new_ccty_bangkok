@@ -379,3 +379,21 @@ def test_set_target_fps_thins_an_open_stream_without_restart(make_detector, monk
     gaps = [(b - a) % 250 for a, b in zip(tail, tail[1:])]
     assert all(g >= 4 for g in gaps), gaps            # 5 FPS: 5 camera frames apart at 25 FPS, not 2-3
     d.stop_event.set()
+
+
+def test_the_ai_worker_latency_does_not_thin_the_picture(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: PacedCap())
+    seen = []
+
+    class Remote(PicModel):
+        def __call__(self, source, **kw):
+            seen.append(int(source[0, 0, 0]))
+            return super().__call__(source, **kw)
+
+    d = make_detector(Remote(remote=True, delay=lambda k: 0.7))
+    d.buffer_s = 3.0              # frames are also dropped past 2 x buffer: keep that out of this test
+    d.start_stream("https://cams.example/remote.m3u8", {"camid": "remote"})
+    assert wait_for(lambda: len(seen) >= 20, timeout=10)   # past the frames queued before the first result
+    got = sorted(seen)
+    assert max(b - a for a, b in zip(got, got[1:])) <= 3, got    # 10 FPS from 25 FPS: 2-3 frames apart
+    d.stop_event.set()

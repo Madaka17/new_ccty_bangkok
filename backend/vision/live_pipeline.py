@@ -91,4 +91,4 @@ class Pipe:
         self.newest_out = None
         self.shown = None
         self.yolo_off = False     # set while YOLO is off: frames queued before then are not shown as live
-        self.detect_s = 0.0       # seconds one frame costs detection (latency / frames in flight); the reader thins to it
+        self.detect_s = 0.0       # seconds one frame takes on a local model, 0 on the AI worker; the reader thins to it
