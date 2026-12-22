@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchJson } from './api.js';
+import { fetchJson, switchAICamera } from './api.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -25,5 +25,24 @@ describe('fetchJson', () => {
     const init = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"a":1}' };
     await fetchJson('/api/y', 'y', init);
     expect(fetchMock).toHaveBeenCalledWith('/api/y', init);
+  });
+});
+
+describe('switchAICamera', () => {
+  const cam = { camid: 'c1', hls_url: 'https://cams.example/c1.m3u8', short_title: 'T', province: 'P' };
+
+  it('returns true when the camera was switched', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })));
+    await expect(switchAICamera(cam)).resolves.toBe(true);
+  });
+
+  it('returns false on 403 (only the operator may switch)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 403 })));
+    await expect(switchAICamera(cam)).resolves.toBe(false);
+  });
+
+  it('throws on any other error', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    await expect(switchAICamera(cam)).rejects.toThrow(new Error('switch_camera'));
   });
 });

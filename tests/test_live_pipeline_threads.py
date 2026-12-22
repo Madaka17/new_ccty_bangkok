@@ -285,3 +285,51 @@ def test_a_viewer_sends_frames_to_yolo(make_detector, monkeypatch):
     raw.put((np.zeros((4, 4, 3), np.uint8), 0.0))
     _run_detect(d, raw)
     assert len(calls) == 1
+
+
+def test_the_first_raw_picture_shows_before_any_video_is_played(make_detector):
+    d = make_detector(PicModel())
+    d.buffer_s = 1000.0          # playback would wait 1000 s of video: only the preview can show now
+    d.start_stream("https://cams.example/p.m3u8", {"camid": "p"})
+    assert wait_for(lambda: d.get_stats()["preview"])
+    assert d.latest_jpeg is not None
+    assert d.get_stats()["active"] is False
+    d.stop_event.set()
+
+
+def test_once_playing_the_picture_is_live_not_preview(make_detector):
+    d = make_detector(PicModel())
+    d.start_stream("https://cams.example/q.m3u8", {"camid": "q"})
+    assert wait_for(lambda: d.get_stats()["active"])
+    assert d.get_stats()["preview"] is False
+    d.stop_event.set()
+
+
+def test_a_new_stream_clears_the_preview_at_once(make_detector):
+    d = make_detector(PicModel())
+    d.buffer_s = 1000.0
+    d.start_stream("https://cams.example/r1.m3u8", {"camid": "r1"})
+    assert wait_for(lambda: d.get_stats()["preview"])
+    d.last_viewer = 0.0          # nobody watching: no new preview can appear for the next camera
+    d.start_stream("https://cams.example/r2.m3u8", {"camid": "r2"})
+    assert d.latest_jpeg is None
+    assert d.get_stats()["preview"] is False
+    d.stop_event.set()
+
+
+def test_no_viewer_gets_no_preview(make_detector):
+    d = make_detector(PicModel())
+    d.last_viewer = 0.0          # nobody has watched yet: idle
+    d.start_stream("https://cams.example/s.m3u8", {"camid": "s"})
+    assert wait_for(lambda: FakeCap.reads > 5)
+    assert d.latest_jpeg is None
+    assert d.get_stats()["preview"] is False
+    d.stop_event.set()
+
+
+def test_a_preview_clears_the_offline_mark_of_a_failed_first_open(make_detector):
+    d = make_detector(PicModel())
+    d.latest_stats["stream_error"] = "offline"
+    d._show_preview(np.zeros((90, 160, 3), np.uint8), threading.Event())
+    assert d.get_stats()["preview"] is True
+    assert d.get_stats()["stream_error"] == ""
