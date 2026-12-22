@@ -38,6 +38,7 @@ def _scanner(session, tmp_path, monkeypatch):
     s.session = session
     s.lock = threading.Lock()
     s._live = {}
+    s._live_yolo = threading.Lock()
     return s
 
 
@@ -154,6 +155,36 @@ def test_unknown_camera_creates_no_slot(tmp_path, monkeypatch):
     assert s.get_live_snapshot("999") == (None, None)
     assert s._live == {}
     assert session.calls == 0
+
+
+def test_live_views_of_different_cameras_run_yolo_one_at_a_time(tmp_path, monkeypatch):
+    session = _Session()
+    s = _scanner(session, tmp_path, monkeypatch)
+    s.cameras = [{"camid": str(n)} for n in range(1, 9)]
+    running = []
+    peak = []
+    guard = threading.Lock()
+
+    def slow_yolo(cam, raw):
+        with guard:
+            running.append(1)
+            peak.append(len(running))
+        time.sleep(0.05)
+        with guard:
+            running.pop()
+        return b"jpeg-" + raw, {}
+
+    monkeypatch.setattr(s, "process_image_and_detect", slow_yolo)
+    out = {}
+    threads = [threading.Thread(target=lambda c=c: out.update({c: s.get_live_snapshot(c, annotate=True)}))
+               for c in (str(n) for n in range(1, 9))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert max(peak) == 1
+    assert len(out) == 8
+    assert all(v == (b"jpeg-frame", {}) for v in out.values())
 
 
 def test_traffic_level_bands():

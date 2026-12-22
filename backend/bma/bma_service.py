@@ -181,6 +181,7 @@ class BmaScanner:
         self.thread = None
         self.lock = threading.Lock()
         self._live = {}   # (camid, annotate) -> {"lock", "at", "value"} of its live frame, see get_live_snapshot
+        self._live_yolo = threading.Lock()   # live views of all BMA cameras put one frame at a time on the GPU
 
         # Stats
         self.current_index = 0
@@ -758,7 +759,8 @@ class BmaScanner:
         if raw:
             save_raw_frame(camid, raw)
         if raw and annotate:
-            jpeg_bytes, stats = self.process_image_and_detect(cam, raw)
+            with self._live_yolo:   # one live frame at a time on the GPU; the fetch above stays outside
+                jpeg_bytes, stats = self.process_image_and_detect(cam, raw)
             if jpeg_bytes:
                 return jpeg_bytes, stats
             return raw, None

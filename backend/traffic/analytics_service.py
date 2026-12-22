@@ -31,6 +31,7 @@ RSC_POINTS_GLOB = os.path.join(DATA_DIR, "cache", "rsc", "points_*.json")
 BKK_TZ = timezone(timedelta(hours=7))
 
 SUMMARY_TTL = 60
+REFRESH_MIN_AGE = 10   # seconds: a forced refresh reuses a summary younger than this, the endpoint is public
 POINTS_TTL = 3600
 MAJOR_ROAD_KM = 5.0          # a named road at least this long counts as "สายหลัก"
 EVENT_HOURS = 6              # BMA reports this recent can explain a slow road
@@ -383,17 +384,17 @@ _build_lock = threading.Lock()  # stampede guard: one rebuild at a time; the oth
 
 
 def get_summary(force=False):
+    max_age = REFRESH_MIN_AGE if force else SUMMARY_TTL
     with _lock:
-        fresh = _cache["data"] and time.time() - _cache["ts"] < SUMMARY_TTL
-    if fresh and not force:
+        fresh = _cache["data"] and 0 <= time.time() - _cache["ts"] < max_age
+    if fresh:
         return _cache["data"]
     with _build_lock:
-        if not force:
-            # another thread may have rebuilt while we waited for the lock
-            with _lock:
-                fresh = _cache["data"] and time.time() - _cache["ts"] < SUMMARY_TTL
-            if fresh:
-                return _cache["data"]
+        # another thread may have rebuilt while we waited for the lock (queued forced calls share one build)
+        with _lock:
+            fresh = _cache["data"] and 0 <= time.time() - _cache["ts"] < max_age
+        if fresh:
+            return _cache["data"]
         data = _build()
         with _lock:
             _cache.update(ts=time.time(), data=data)
