@@ -1,11 +1,13 @@
-"""Nightly pull of the Raspberry Pi backups to this Windows PC, so a copy lives off the Pi's SSD.
+"""Nightly pull of the Acer (production) backups to this Windows PC, so a copy lives off the Acer's SSD.
 
-Runs on the PC (stdlib only). Read-only on the Pi: it only runs `ls` and `tar cf -` over ssh.
+Runs on the PC (stdlib only). Read-only on the Acer: it only runs `ls` and `tar cf -` over ssh.
+The PI_ names and the pi folder date from when production ran on the Raspberry Pi;
+they are kept so the installed task and old copies still work.
 
     python pull_pi_backup.py
 
 Config (env, all optional):
-    PI_HOST=test@192.168.1.109
+    PI_HOST=test@192.168.1.129
     PI_KEY=%USERPROFILE%\\.ssh\\bkkpi_ed25519
     PULL_DEST=D:\\BKK-Backup\\pi
     PULL_KEEP=14                       # complete db folders kept (at least 1)
@@ -47,7 +49,7 @@ class UnsafeMember(Exception):
 
 def load_config(env):
     return {
-        'PI_HOST': env.get('PI_HOST', 'test@192.168.1.109'),
+        'PI_HOST': env.get('PI_HOST', 'test@192.168.1.129'),
         'PI_KEY': env.get('PI_KEY', os.path.join(os.path.expanduser('~'), '.ssh', 'bkkpi_ed25519')),
         'PULL_DEST': env.get('PULL_DEST', r'D:\BKK-Backup\pi'),
         'PULL_KEEP': max(1, int(env.get('PULL_KEEP', '14'))),
@@ -72,7 +74,7 @@ def subprocess_kwargs():
 
 
 def tar_rc_status(rc):
-    """tar exit 1 means 'file changed as we read it' (the Pi writes while we copy): a warning, not a failure."""
+    """tar exit 1 means 'file changed as we read it' (the Acer writes while we copy): a warning, not a failure."""
     if rc == 0:
         return 'ok'
     if rc == 1:
@@ -180,7 +182,7 @@ def run_db_step(db_root, name, open_stream, log, remote_base=DEFAULT_PI_BACKUP_D
 
     def skip(member):
         if posixpath.basename(member) == '.env':
-            log(f'db {name}: skipped {member} (the Pi keeps its own copy)')
+            log(f'db {name}: skipped {member} (the Acer keeps its own copy)')
             return True
         return False
 
@@ -312,8 +314,8 @@ def main(env=None):
             raise RuntimeError(f'ls rc={rc}: {err}')
         name = parse_latest(out)
         if name is None:
-            raise RuntimeError('no backup folder on the Pi')
-        log(f'latest Pi backup: {name}')
+            raise RuntimeError('no backup folder on the Acer')
+        log(f'latest Acer backup: {name}')
         db_ok = run_db_step(dest / 'db', name, opener, log, remote_base=cfg['PI_BACKUP_DIR'])
     except Exception as e:
         log(f'db step FAILED: {e}')
