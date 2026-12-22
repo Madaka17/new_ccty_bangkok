@@ -54,3 +54,43 @@ def test_one_new_segment_is_not_enough(monkeypatch):
     # a stuck DOH session: starts at 1, adds one segment, then stops
     replies = {"https://cam.example/live/playlist.m3u8": [(200, media(1)), (200, media(2))]}
     assert probe(monkeypatch, replies)[0] == "offline"
+
+
+def media_t(seq, target):
+    return f"#EXTM3U\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{seq}\n#EXTINF:{target},\nmedia_{seq}.ts\n".encode()
+
+
+def test_slow_live_camera_with_6s_segments_is_online(monkeypatch):
+    # fake clock: the playlist advances one 6 s segment per 6 s of clock, sleep moves the clock
+    clock = [0.0]
+
+    def fetch(url, size):
+        return 200, media_t(int(clock[0] / 6) + 1, 6)
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(ch.CameraHealth, "_fetch", staticmethod(fetch))
+    assert ch.CameraHealth._probe("https://cam.example/live/playlist.m3u8", sleep=sleep) == "online"
+
+
+def test_stuck_playlist_with_long_segments_waits_max_stall_wait(monkeypatch):
+    waits = []
+
+    def fetch(url, size):
+        return 200, media_t(1, 26)
+
+    monkeypatch.setattr(ch.CameraHealth, "_fetch", staticmethod(fetch))
+    assert ch.CameraHealth._probe("https://cam.example/live/playlist.m3u8", sleep=waits.append) == "offline"
+    assert waits == [ch.MAX_STALL_WAIT]
+
+
+def test_short_segments_and_no_target_duration_wait_stall_wait(monkeypatch):
+    def probe_waits(body):
+        waits = []
+        monkeypatch.setattr(ch.CameraHealth, "_fetch", staticmethod(lambda url, size: (200, body)))
+        ch.CameraHealth._probe("https://cam.example/live/playlist.m3u8", sleep=waits.append)
+        return waits
+
+    assert probe_waits(media_t(1, 2)) == [ch.STALL_WAIT]
+    assert probe_waits(media(1)) == [ch.STALL_WAIT]
