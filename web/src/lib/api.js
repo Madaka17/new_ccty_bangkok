@@ -61,7 +61,10 @@ export async function switchAICamera(cam) {
     title: cam.short_title || cam.title || '',
     province: cam.province || '',
   });
-  return fetch(`/api/ai/switch_camera?${params}`, { method: 'POST' });
+  const res = await fetch(`/api/ai/switch_camera?${params}`, { method: 'POST' });
+  if (res.status === 403) return false;   // only the operator may switch
+  if (!res.ok) throw new Error('switch_camera');
+  return true;
 }
 
 export async function fetchAIStats() {

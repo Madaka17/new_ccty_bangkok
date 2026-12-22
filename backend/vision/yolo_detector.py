@@ -95,6 +95,8 @@ class VehicleDetectorYOLO11x:
         self.latest_jpeg = None
         self.latest_stats = {
             'active': False,
+            # a raw first frame is on screen, no counts yet
+            'preview': False,
             'model': self.model_name,
             # 'offline' while the camera's stream cannot be opened (the worker keeps retrying)
             'stream_error': '',
@@ -513,7 +515,7 @@ class VehicleDetectorYOLO11x:
             self._reset_passed_locked()
             # Report the new camera at once, so the page does not show the previous camera's counts as this one's
             info = self.current_cam_info
-            self.latest_stats.update(active=False, stream_error='', camid=info.get('camid', ''),
+            self.latest_stats.update(active=False, preview=False, stream_error='', camid=info.get('camid', ''),
                                      title=info.get('short_title', info.get('title', '')), province=info.get('province', ''),
                                      fps=0.0, latency_ms=0.0, cars=0, motorcycles=0, trucks=0, total=0,
                                      moving_pct=100, level='free', traffic_level='ไม่มีข้อมูล')
@@ -644,6 +646,7 @@ class VehicleDetectorYOLO11x:
                         pass
                     else:
                         inflight.append((video_t, pool.submit(self._detect_one, frame, stop_event)))
+                        self._show_preview(frame, stop_event)
                         continue
                 if not inflight:
                     continue
@@ -655,6 +658,23 @@ class VehicleDetectorYOLO11x:
                 tracker = self._publish_in_order(fut, video_t, tracker, cam_info, stop_event, out, pipe)
         finally:
             pool.shutdown(wait=False)
+
+    def _show_preview(self, frame, stop_event):
+        """The first raw frame goes on screen at once, so the page does not wait for the first buffered picture.
+        Only the first one: playback starts from this same frame, so the picture never jumps back."""
+        if self.latest_jpeg is not None:
+            return
+        try:
+            ok, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        except cv2.error:
+            return
+        if not ok:
+            return
+        with self.lock:
+            if not stop_event.is_set() and self.latest_jpeg is None:
+                self.latest_jpeg = jpeg.tobytes()
+                self.latest_stats['preview'] = True
+                self.latest_stats['stream_error'] = ''     # a retry got through: the camera answers again
 
     def _detect_one(self, frame, stop_event):
         """Night enhancement, then YOLO. None when YOLO is off (the stream stays open and checks again shortly)."""
@@ -763,6 +783,7 @@ class VehicleDetectorYOLO11x:
                     self.latest_stats['passed_' + k] += v
                 self.latest_stats['passed_total'] += sum(new_vehicles.values())
                 self.latest_stats['active'] = True
+                self.latest_stats['preview'] = False
                 self.latest_stats['stream_error'] = ''
                 self.latest_stats['camid'] = cam_info.get('camid', '')
                 self.latest_stats['title'] = cam_info.get('short_title', cam_info.get('title', ''))
