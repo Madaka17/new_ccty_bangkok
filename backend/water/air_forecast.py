@@ -1,7 +1,8 @@
 """PM2.5 outlook for Bangkok, three days ahead.
 
 Open-Meteo's air-quality model gives hourly PM2.5 for the city. The model runs high or low, so each
-hour is scaled by the ratio of the live station average to the model's value now (clamped to 0.5-2.0).
+hour is scaled by the ratio of the station average (a 24 h mean) to the model's 24 h mean up to now
+(clamped to 0.5-2.0).
 Refreshed hourly. On error the last good outlook is kept.
 """
 import json
@@ -16,7 +17,7 @@ from backend.core.log import get_logger
 log = get_logger("AirForecast")
 
 FORECAST_URL = ("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=13.75&longitude=100.52"
-                "&hourly=pm2_5&timezone=Asia%2FBangkok&forecast_days=3")
+                "&hourly=pm2_5&timezone=Asia%2FBangkok&forecast_days=3&past_days=1")
 REFRESH_SECONDS = 3600
 RETRY_SECONDS = 300       # after a failed refresh
 MAX_AGE_SECONDS = 6 * 3600  # an older outlook is hidden, not shown as today
@@ -40,17 +41,14 @@ def build(model, station_avg, now):
     values = model["hourly"]["pm2_5"]
     pairs = [(_local(t), v) for t, v in zip(times, values)]
 
-    # model value at the current hour, or the nearest earlier one that has data
-    model_now = None
-    for when, v in reversed(pairs):
-        if when <= current and v is not None:
-            model_now = v
-            break
+    # the model's mean over the 24 hours ending now, so it is compared with a 24 h station mean
+    window = [v for when, v in pairs if current - timedelta(hours=24) < when <= current and v is not None]
+    model_mean = sum(window) / len(window) if window else None
 
-    if station_avg is None or not model_now:
+    if station_avg is None or not model_mean:
         ratio = 1.0
     else:
-        ratio = min(2.0, max(0.5, station_avg / model_now))
+        ratio = min(2.0, max(0.5, station_avg / model_mean))
 
     hours = []  # future hours only
     adjusted = []  # every hour with data, so a day's stats hold after its hours pass

@@ -287,7 +287,7 @@ export default function DistrictPage({ isActive }) {
         <>
           {failed && <Muted>{STALE}</Muted>}
           <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-            <Section title="ฝุ่น PM2.5"><DustCard air={data.air} /></Section>
+            <Section title="ฝุ่น PM2.5 (เฉลี่ย 24 ชม.)"><DustCard air={data.air} /></Section>
             <Section title="น้ำท่วมถนน"><FloodCard flood={data.flood} /></Section>
             <Section title="คนแจ้งน้ำท่วม (6 ชม.)"><ReportCard reports={data.reports} /></Section>
             <Section title="รถติด"><TrafficCard traffic={data.traffic} /></Section>

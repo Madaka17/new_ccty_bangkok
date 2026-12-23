@@ -1,15 +1,14 @@
 """PM2.5 / AQI for Bangkok and the surrounding provinces.
 
 Sources, both official and keyless:
-- AirBKK (BMA Air Quality & Noise Management Division): the ~86 BMA stations, hourly.
-- Air4Thai (Pollution Control Department): the PCD stations. Its main feed carries 24 h means,
-  so the latest hourly value comes from getHistoryData; the 24 h mean is kept as `pm25_24h`.
-  Air4Thai also relays the BMA stations (ids "bkp*"); those are skipped while AirBKK has data,
-  and used as the fallback when it has none.
+- AirBKK (BMA Air Quality & Noise Management Division): the ~86 BMA stations.
+- Air4Thai (Pollution Control Department): the PCD stations. Air4Thai also relays the BMA stations
+  (ids "bkp{MeasIndex}t"); those are skipped while AirBKK has data, and used as the fallback when it has none.
 
-All values are hourly PM2.5, so the map shows what the air is now rather than a day's average.
-Refreshed every 10 minutes. Each source keeps its last good snapshot, so one feed failing never
-blanks the other.
+`pm25` is the 24 h mean from both feeds: the Thai bands, colours, advice and ranking all use it.
+`pm25_1h` is the latest hour from Air4Thai getHistoryData (for BMA stations, from the bkp id), with
+`pm25_1h_ts` its time. Refreshed every 10 minutes. Each source keeps its last good snapshot, so one feed
+failing never blanks the other.
 """
 import json
 import math
@@ -30,6 +29,8 @@ MAX_AGE_H = 6  # a station whose last reading is older than this is offline; dro
 BMA_TWIN_M = 300  # a PCD station this close to a BMA station is the same site (Air4Thai relays it)
 BBOX = (13.3, 100.1, 14.3, 101.1)  # min lat, min lon, max lat, max lon
 BKK_TZ = timezone(timedelta(hours=7))
+HOURLY_MAX_AGE_H = 3  # an hourly value older than this is not "now"
+BKK_1H_MIN_POINTS = 10  # fewer stations than this do not speak for the whole city
 
 SOURCES = {"bma": "AirBKK (กทม.)", "pcd": "Air4Thai (คพ.)"}
 
@@ -151,8 +152,52 @@ def _is_bma_twin(lat, lon, bma_items):
     return any(_metres(lat, lon, b["lat"], b["lng"]) <= BMA_TWIN_M for b in bma_items or [])
 
 
-def _load_air4thai(now, skip_bma, bma_items=None):
-    data = _get(AIR4THAI_URL)
+def _hourly(ids, now):
+    """Latest hourly row (PM25 > 0) per Air4Thai station id, one request for all ids; {} on error.
+    One id Air4Thai does not know fails the whole request, so pass only ids from its main feed."""
+    if not ids:
+        return {}
+    hourly = {}
+    since = datetime.fromtimestamp(now - MAX_AGE_H * 3600, BKK_TZ)
+    today = datetime.fromtimestamp(now, BKK_TZ)
+    q = (f"stationID={','.join(ids)}&param=PM25,PM10&type=hr"
+         f"&sdate={since:%Y-%m-%d}&edate={today:%Y-%m-%d}&stime={since:%H}&etime=23")
+    try:
+        for st in _get(f"{AIR4THAI_HOURLY}?{q}").get("stations") or []:
+            rows = [r for r in st.get("data") or [] if (r.get("PM25") or 0) > 0]  # 0 / null = sensor gap
+            if rows:
+                hourly[st["stationID"]] = rows[-1]
+    except Exception as e:
+        log.warning(f"Air4Thai hourly failed, using 24 h means: {e}")
+        return {}
+    return hourly
+
+
+def _with_hourly(items, hourly):
+    """BMA items with the latest hour from Air4Thai (relayed as bkp{MeasIndex}t). New dicts: published items stay as they are."""
+    out = []
+    for it in items:
+        base = {k: v for k, v in it.items() if k not in ("pm25_1h", "pm25_1h_ts")}
+        base["pm25_24h"] = it["pm25"]
+        hr = hourly.get(f"bkp{it['id'].split(':')[1]}t")
+        if hr:
+            base.update(pm25_1h=_num(hr.get("PM25")), pm25_1h_ts=_parse_local(hr.get("DATETIMEDATA")))
+        out.append(base)
+    return out
+
+
+def bkk_1h(items, now):
+    """Mean of the latest hour over Bangkok stations whose hour is recent enough; None when they are too few."""
+    fresh = [i for i in items if i.get("province") == "กรุงเทพมหานคร" and i.get("pm25_1h") is not None
+             and i.get("pm25_1h_ts") is not None and now - i["pm25_1h_ts"] <= HOURLY_MAX_AGE_H * 3600]
+    if len(fresh) < BKK_1H_MIN_POINTS:
+        return None
+    return {"pm25": round(sum(i["pm25_1h"] for i in fresh) / len(fresh), 1), "points": len(fresh),
+            "ts": max(i["pm25_1h_ts"] for i in fresh)}
+
+
+def _load_air4thai(now, skip_bma, bma_items=None, feed=None):
+    data = feed or _get(AIR4THAI_URL)
     stations = []
     for s in data.get("stations") or []:
         if skip_bma and str(s.get("stationID") or "").startswith("bkp"):
@@ -168,19 +213,7 @@ def _load_air4thai(now, skip_bma, bma_items=None):
     if not stations:
         return []
 
-    hourly = {}
-    since = datetime.fromtimestamp(now - MAX_AGE_H * 3600, BKK_TZ)
-    today = datetime.fromtimestamp(now, BKK_TZ)
-    q = (f"stationID={','.join(s['stationID'] for s, _, _ in stations)}&param=PM25,PM10&type=hr"
-         f"&sdate={since:%Y-%m-%d}&edate={today:%Y-%m-%d}&stime={since:%H}&etime=23")
-    try:
-        for st in _get(f"{AIR4THAI_HOURLY}?{q}").get("stations") or []:
-            rows = [r for r in st.get("data") or [] if (r.get("PM25") or 0) > 0]  # 0 / null = sensor gap
-            if rows:
-                hourly[st["stationID"]] = rows[-1]
-    except Exception as e:
-        log.warning(f"Air4Thai hourly failed, using 24 h means: {e}")
-
+    hourly = _hourly([s["stationID"] for s, _, _ in stations], now)
     items = []
     for s, lat, lon in stations:
         last = s.get("AQILast") or {}
@@ -189,15 +222,13 @@ def _load_air4thai(now, skip_bma, bma_items=None):
         extra = {"pm25_24h": pm24}
         if hr:
             hr_pm25, pm10, ts = _num(hr.get("PM25")), _num(hr.get("PM10")), _parse_local(hr.get("DATETIMEDATA"))
-            # one metric on the 24 h scale: the 24 h mean when there is one; the hourly value stays as an extra
-            pm25 = pm24 if pm24 is not None else hr_pm25
             extra.update({"pm25_1h": hr_pm25, "pm25_1h_ts": ts})
         else:
-            pm25, pm10 = pm24, _num((last.get("PM10") or {}).get("value"))
+            pm10 = _num((last.get("PM10") or {}).get("value"))
             ts = _parse_local(f"{last.get('date')} {last.get('time')}")
         area = (s.get("areaTH") or "").split(",")
-        it = _item("pcd", s.get("stationID"), s.get("nameTH"), area[0], area[-1], lat, lon, pm25, pm10, ts, now,
-                   extra)
+        it = _item("pcd", s.get("stationID"), s.get("nameTH"), area[0], area[-1], lat, lon, pm24, pm10, ts, now,
+                   extra)  # no 24 h mean: dropped, one hour must not pass for a day
         if it:
             items.append(it)
     return items
@@ -225,11 +256,17 @@ class AirService:
             by_source["bma"] = _load_airbkk(now)
         except Exception as e:
             errors.append(f"AirBKK: {e}")
+        feed = {}
         try:
+            feed = _get(AIR4THAI_URL)
             by_source["pcd"] = _load_air4thai(now, skip_bma=bool(by_source.get("bma")),
-                                              bma_items=by_source.get("bma"))
+                                              bma_items=by_source.get("bma"), feed=feed)
         except Exception as e:
             errors.append(f"Air4Thai: {e}")
+        if by_source.get("bma"):
+            relayed = {s.get("stationID") for s in feed.get("stations") or []}
+            ids = [f"bkp{it['id'].split(':')[1]}t" for it in by_source["bma"]]
+            by_source["bma"] = _with_hourly(by_source["bma"], _hourly([i for i in ids if i in relayed], now))
 
         items = [it for src in by_source.values() for it in src]
         items.sort(key=lambda i: -i["pm25"])
@@ -264,7 +301,8 @@ class AirService:
             sources = {k: {"label": SOURCES[k], "count": len(v)} for k, v in self.by_source.items()}
             avg = round(sum(i["pm25"] for i in items) / len(items), 1) if items else None
             return {"updated_at": self.updated_at, "source_ts": self.source_ts, "error": self.error,
-                    "total": len(items), "avg_pm25": avg, "counts": counts, "sources": sources, "items": items}
+                    "total": len(items), "avg_pm25": avg, "bkk_1h": bkk_1h(items, int(time.time())),
+                    "counts": counts, "sources": sources, "items": items}
 
 
 air = AirService()

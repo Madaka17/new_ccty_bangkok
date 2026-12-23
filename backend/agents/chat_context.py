@@ -7,6 +7,7 @@ import time
 
 from backend.core import thai_regions
 from backend.core.log import get_logger
+from backend.water.air_service import HOURLY_MAX_AGE_H
 
 log = get_logger("Chat")
 
@@ -199,13 +200,19 @@ def air_context(air, question, forecast=None):
     if not items:
         return [outlook] if outlook else []
     counts = ", ".join(f"{k} {v}" for k, v in ((air or {}).get("counts") or {}).items())
-    lines = [f"ฝุ่น PM2.5 รายชั่วโมง (AirBKK + Air4Thai {_hhmm(air.get('source_ts') or air.get('updated_at'))}): เฉลี่ย {air.get('avg_pm25')} µg/m³ "
+    lines = [f"ฝุ่น PM2.5 เฉลี่ย 24 ชม. (AirBKK + Air4Thai {_hhmm(air.get('source_ts') or air.get('updated_at'))}): เฉลี่ย {air.get('avg_pm25')} µg/m³ "
              f"จาก {air.get('total')} สถานี ({counts})"]
     if outlook:
         lines.append(outlook)   # right after the header, so a tight prompt budget keeps it
+    h1 = air.get("bkk_1h")
+    if h1:
+        lines.append(f"ชั่วโมงล่าสุด กทม. {h1.get('pm25')} µg/m³ ({_hhmm(h1.get('ts'))} น.) จาก {h1.get('points')} สถานี")
+    now = time.time()
     picked = [i for i in items if _asked(question, i.get("name"), i.get("area"))][:5]
     for i in picked + [i for i in items[:5] if i not in picked]:
-        lines.append(f"  - {i.get('name')} ({i.get('area')} {i.get('province')}): PM2.5 {i.get('pm25')} µg/m³ {i.get('label')}")
+        hr, hr_ts = i.get("pm25_1h"), i.get("pm25_1h_ts")
+        hour = f" (ชั่วโมงล่าสุด {hr})" if hr is not None and hr_ts and now - hr_ts <= HOURLY_MAX_AGE_H * 3600 else ""
+        lines.append(f"  - {i.get('name')} ({i.get('area')} {i.get('province')}): PM2.5 เฉลี่ย 24 ชม. {i.get('pm25')} µg/m³ {i.get('label')}{hour}")
     return lines
 
 

@@ -74,13 +74,15 @@ export function useAirLayers(mapRef, isActive) {
     for (const s of air.items || []) {
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `${s.name}: ฝุ่น PM2.5 ${s.pm25} (${s.label})`;
+      el.title = `${s.name}: ฝุ่น PM2.5 เฉลี่ย 24 ชม. ${s.pm25} (${s.label})`;
       el.style.cssText = `display:flex;align-items:center;justify-content:center;width:30px;height:22px;border-radius:7px;background:${s.color};color:#0f172a;font:700 11px/1 var(--font-sans);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;padding:0`;
       el.textContent = Math.round(s.pm25);
-      const t = s.ts ? new Date(s.ts * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
+      const hm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '');
+      const t = hm(s.ts);
       const popup = new maplibregl.Popup({ offset: 14, closeButton: true, maxWidth: '260px' }).setHTML(
         `<div style="font-size:13px;line-height:1.4"><b>${s.name}</b><br><span style="color:#64748b">${s.area} ${s.province}</span><br>` +
-          `ฝุ่น PM2.5 <b style="color:${s.color}">${s.pm25}</b> · ${s.label}` +
+          `ฝุ่น PM2.5 เฉลี่ย 24 ชม. <b style="color:${s.color}">${s.pm25}</b> · ${s.label}` +
+          (s.pm25_1h != null && Date.now() / 1000 - s.pm25_1h_ts <= 3 * 3600 ? `<br>ชั่วโมงล่าสุด <b>${s.pm25_1h}</b> (${hm(s.pm25_1h_ts)} น.)` : '') +
           (t ? `<br><span style="color:#64748b;font-size:11px">ข้อมูล ${t} น. · ${s.source_label || 'Air4Thai (คพ.)'}</span>` : '') +
           '</div>'
       );
@@ -93,7 +95,7 @@ export function useAirLayers(mapRef, isActive) {
 export function AirPanel({ layers }) {
   const { air, showPm, setShowPm, wind, showWind, setShowWind } = layers;
   return (
-    <LayerGroup title="อากาศ" hint={air?.avg_pm25 != null ? `ฝุ่น PM2.5 เฉลี่ย ${air.avg_pm25} · ลม` : 'ฝุ่น PM2.5 และลม'} on={(showPm ? 1 : 0) + (showWind ? 1 : 0)}>
+    <LayerGroup title="อากาศ" hint={air?.avg_pm25 != null ? `ฝุ่น PM2.5 เฉลี่ย 24 ชม. ${air.avg_pm25} · ลม` : 'ฝุ่น PM2.5 และลม'} on={(showPm ? 1 : 0) + (showWind ? 1 : 0)}>
       {/* PM2.5 station toggle */}
       <div>
         <div className="flex items-center justify-between mb-1">
@@ -102,7 +104,7 @@ export function AirPanel({ layers }) {
             <Icon name="mask" /> ฝุ่น PM2.5
           </label>
           {air?.avg_pm25 != null && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">เฉลี่ย {air.avg_pm25}</span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">เฉลี่ย 24 ชม. {air.avg_pm25}</span>
           )}
         </div>
         <p className="text-[11px] text-slate-500 mb-1.5">

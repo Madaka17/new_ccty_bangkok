@@ -40,11 +40,9 @@ def test_pcd_station_shows_the_24h_mean_and_keeps_the_hourly_value(monkeypatch):
     assert it["pm25_1h"] == 35.5
 
 
-def test_pcd_station_falls_back_to_hourly_when_no_24h_mean(monkeypatch):
-    fake_get(monkeypatch, [pcd_station(pm24=None)], hourly_pm25=35.5)
-    items = _load_air4thai(NOW, skip_bma=False)
-    assert items[0]["pm25"] == 35.5
-    assert items[0]["pm25_1h"] == 35.5
+def test_pcd_station_without_a_24h_mean_is_dropped(monkeypatch):
+    fake_get(monkeypatch, [pcd_station(pm24=None)], hourly_pm25=80)
+    assert _load_air4thai(NOW, skip_bma=False) == []  # one bad hour must not read as a daily mean
 
 
 def test_pcd_station_next_to_a_bma_station_is_dropped(monkeypatch):
