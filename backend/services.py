@@ -16,6 +16,7 @@ from backend.agents.traffy_history import TraffyHistory
 from backend.bma.bma_events import bma_feed
 from backend.bma.bma_service import BmaScanner, bma_fetch_enabled
 from backend.bma import bma_best_time
+from backend.core.atomic_file import write_json_atomic
 from backend.core.instance import BASE_DIR, DATA_DIR, model_path
 from backend.core.news_feed import news_feed
 from backend.core.telemetry_service import telemetry
@@ -156,9 +157,28 @@ user_reports = UserReports()
 # Corridor dispersal guidance rebuilt every minute from the live Longdo lines + camera counts
 guidance = GuidanceService(traffic, incidents=incidents, bma=bma_scanner, cameras=lambda: cameras_data)
 
+LIVE_CAMERA_FILE = os.path.join(DATA_DIR, "live_camera.json")
+
+def remember_live_camera(camid):
+    """Save the camera the operator chose, so a restart starts on it again."""
+    try:
+        write_json_atomic(LIVE_CAMERA_FILE, {"camid": camid})
+    except OSError as e:
+        log_warning.warning(f"could not remember live camera {camid}: {e}")
+
+def _remembered_live_camera():
+    """The camid saved by remember_live_camera, or None when the file is missing or not an object with a camid."""
+    try:
+        with open(LIVE_CAMERA_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data.get("camid") if isinstance(data, dict) else None
+
 def _start_live_camera():
-    """Start the live AI on the first camera that answers (cameras_bkk.json's first one is permanently broken).
-    Runs in a background thread from start(): camera_health.get() blocks while it probes the streams."""
+    """Start the live AI on the camera the operator last chose (remember_live_camera), if it is not offline; else on the
+    first camera that answers (cameras_bkk.json's first one is permanently broken). Never saves the file, so a
+    fallback does not replace the choice. Runs in a background thread from start(): camera_health.get() blocks while it probes."""
     if not cameras_data or detector is None:
         return
     try:
@@ -166,7 +186,7 @@ def _start_live_camera():
     except Exception as e:  # noqa: BLE001 - no probe result: fall back to the first camera with a stream
         log.info(f"live camera: health check failed ({e}), using the first camera with a stream")
         status = {}
-    cam = pick_live_camera(cameras_data, status)
+    cam = pick_live_camera(cameras_data, status, preferred=_remembered_live_camera())
     if cam is None:
         return
     # someone may have opened a camera from the page while the probe ran: then leave it alone

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from backend.core import access_guard
-from backend.services import cameras_data, detector, incidents, live_streams, vehicle_log, violations, yolo
+from backend.services import cameras_data, detector, incidents, live_streams, remember_live_camera, vehicle_log, violations, yolo
 
 router = APIRouter()
 
@@ -132,6 +132,7 @@ def switch_camera(
         return JSONResponse(status_code=400, content={"error": "Camera has no stream URL"})
 
     detector.start_stream(target_url, cam)
+    remember_live_camera(camid)
     return {"status": "success", "camid": camid, "title": cam.get("short_title", cam.get("title"))}
 
 @router.post("/api/ai/set_fps")

@@ -93,10 +93,15 @@ class CameraHealth:
             return {"checked_at": int(self._checked), "items": dict(self._status)}
 
 
-def pick_live_camera(cameras, status):
-    """The camera the live AI starts on: the first with a stream that answers (status is the "items" map from get(),
-    camid -> "online"/"offline"); if none answers, the first with a stream at all. None when no camera has a stream."""
+def pick_live_camera(cameras, status, preferred=None):
+    """The camera the live AI starts on: the preferred one (the operator's last choice) unless it has no stream or is
+    known to be offline; else the first with a stream that answers (status is the "items" map from get(),
+    camid -> "online"/"offline"); if none answers, the first with a stream at all. None when no camera has a stream.
+    No probe result for the preferred camera counts as usable."""
     with_stream = [c for c in cameras if c.get("hls_url") or c.get("vdourl")]
+    for c in with_stream:
+        if c["camid"] == preferred and status.get(str(c["camid"])) != "offline":
+            return c
     for c in with_stream:
         if status.get(str(c["camid"])) == "online":
             return c
