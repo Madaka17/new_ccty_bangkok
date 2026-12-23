@@ -1,9 +1,12 @@
 """Nationwide PM2.5: every Thai station on the map and in the province ranking; status() stays Bangkok and nearby."""
 import time
+from datetime import datetime
 
 import backend.water.air_service as air
 from backend.core import thai_regions as t
-from backend.water.air_service import province_ranking
+from backend.water.air_service import BKK_TZ, province_ranking
+
+NOW = int(datetime(2026, 11, 26, 14, 30, tzinfo=BKK_TZ).timestamp())  # feed times are Bangkok time; CI runs in UTC
 
 
 def item(sid, lat, lng, pm25, province, ts_age=600):
@@ -35,11 +38,11 @@ def test_load_air4thai_keeps_stations_anywhere_in_thailand_and_drops_the_rest(mo
         return {"stationID": sid, "nameTH": "สถานี", "areaTH": "ตำบลศรีภูมิ,อำเภอเมืองเชียงใหม่,จังหวัดเชียงใหม่",
                 "lat": str(lat), "long": str(lng),
                 "AQILast": {"PM25": {"value": "23.5"}, "PM10": {"value": "40"},
-                            "date": time.strftime("%Y-%m-%d"), "time": time.strftime("%H:%M")}}
+                            "date": "2026-11-26", "time": "14:00"}}
 
     monkeypatch.setattr(air, "_get", lambda url, body=None: {"stations": []})
     feed = {"stations": [station("50t", 18.79, 98.98), station("99t", 30.0, 98.98)]}
-    items = air._load_air4thai(int(time.time()), skip_bma=False, feed=feed)
+    items = air._load_air4thai(NOW, skip_bma=False, feed=feed)
     assert [i["id"] for i in items] == ["pcd:50t"]
     assert items[0]["province"] == "เชียงใหม่"
 
