@@ -9,6 +9,7 @@ import torch
 from fastapi.testclient import TestClient
 from ultralytics.engine.results import Results
 
+from backend.vision import ai_worker
 from backend.vision.ai_worker import ModelPool, create_app, read_settings
 
 TOKEN = "s3cret-token"
@@ -305,3 +306,38 @@ def test_resolve_prefers_weights_when_both_exist(tmp_path):
     want = os.path.realpath(str(tmp_path / "weights" / "a.pt"))
     assert pool.resolve("a.pt") == want
     assert pool.resolve("weights/a.pt") == want
+
+
+class PlainYOLO:
+    """Stands in for ultralytics.YOLO: records how it was built, takes .to()/.half() like the real one."""
+    made = []
+
+    def __init__(self, path, task=None):
+        self.path, self.task = path, task
+        PlainYOLO.made.append(self)
+
+    def to(self, device):
+        return self
+
+    def half(self):
+        return self
+
+
+def test_factory_loads_the_mlpackage_on_mac(root, monkeypatch):
+    import ultralytics
+    PlainYOLO.made = []
+    (root / "yolo26m.mlpackage").mkdir()
+    monkeypatch.setattr(ultralytics, "YOLO", PlainYOLO)
+    monkeypatch.setattr(ai_worker.sys, "platform", "darwin")
+    model = ai_worker._default_factory(str(root / "yolo26m.pt"))
+    assert model.path == str(root / "yolo26m.mlpackage") and model.task == "detect"
+
+
+def test_factory_keeps_the_pt_off_mac(root, monkeypatch):
+    import ultralytics
+    PlainYOLO.made = []
+    (root / "yolo26m.mlpackage").mkdir()
+    monkeypatch.setattr(ultralytics, "YOLO", PlainYOLO)
+    monkeypatch.setattr(ai_worker.sys, "platform", "linux")
+    model = ai_worker._default_factory(str(root / "yolo26m.pt"))
+    assert model.path == str(root / "yolo26m.pt") and model.task is None

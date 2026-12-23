@@ -113,3 +113,4 @@ class Pipe:
         self.yolo_off = False     # set while YOLO is off: frames queued before then are not shown as live
         self.frozen = False       # set while the camera serves the same old video again: queued frames are not shown as live
         self.detect_s = 0.0       # seconds one frame takes on a local model, 0 on the AI worker; the reader thins to it
+        self.answered_remote = None   # did the last frame's model run on an AI worker; None before the first answer

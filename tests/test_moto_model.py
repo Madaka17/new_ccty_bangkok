@@ -2,6 +2,7 @@
 main one, remote calls in flight together. Fake models stand in for the weights; the boxes are hand-made."""
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -359,6 +360,7 @@ def test_the_live_frame_does_not_wait_behind_every_background_caller(models):
         order.append(frame[0, 0, 0])
         first_in.set()
         release.wait(5)
+        return SimpleNamespace()
 
     d._infer_models = infer_models
 
@@ -377,3 +379,64 @@ def test_the_live_frame_does_not_wait_behind_every_background_caller(models):
     for t in threads:
         t.join(5)
     assert order.index(9) <= 2 and len(order) == 6
+
+
+@pytest.fixture
+def live(models, monkeypatch):
+    """The AI live worker's model: remote, its own rows, so the answer shows which model ran."""
+    live_model = FakeModel({0: "person"}, [[10, 10, 20, 20, 0.9, 0]], remote=True)
+    live_model.rel_path = "weights/yolo26m.pt"
+    monkeypatch.setattr(yolo_detector, "live_yolo", lambda: live_model)
+    return live_model
+
+
+def test_no_live_worker_means_no_live_model(models):
+    assert yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt").live_model is None
+
+
+def test_live_frames_are_answered_by_the_live_model_alone(models, live):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    r = d.infer(FRAME, tiled=False, live=True)
+    assert r.boxes.cls.tolist() == [0.0] and r.model_name == "YOLO26m"
+    assert len(live.calls) == 1 and [c for c in d.model.calls if "classes" in c] == []
+
+
+def test_frames_without_live_use_the_main_model(models, live):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    r = d.infer(FRAME, tiled=False)
+    assert sorted(r.boxes.cls.tolist()) == [0, 2, 3] and r.model_name == "YOLO26x"
+    assert live.calls == [] and len([c for c in d.model.calls if "classes" in c]) == 1
+
+
+def test_live_yolo_off_falls_back_to_the_main_model(models, live):
+    live.error = YoloOff("AI worker offline")
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    r = d.infer(FRAME, tiled=False, live=True)
+    assert sorted(r.boxes.cls.tolist()) == [0, 2, 3] and r.model_name == "YOLO26x"
+    assert len(live.calls) == 1
+
+
+def test_a_failing_live_worker_is_logged_once_with_its_reason(models, live, monkeypatch):
+    said = []
+    monkeypatch.setattr(yolo_detector.log, "warning", said.append)
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    live.error = YoloOff("AI worker offline")
+    live.error.__cause__ = RuntimeError("HTTP 403")
+    d.infer(FRAME, tiled=False, live=True)
+    d.infer(FRAME, tiled=False, live=True)
+    assert len(said) == 1 and "HTTP 403" in said[0]
+
+
+def test_no_main_model_is_still_yolo_off_and_the_live_model_is_not_asked(models, live):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    d.model = None
+    with pytest.raises(YoloOff):
+        d.infer(FRAME, tiled=False, live=True)
+    assert live.calls == []
+
+
+def test_unload_clears_the_live_model(models, live):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt")
+    assert d.live_model is live
+    d.unload_models()
+    assert d.live_model is None

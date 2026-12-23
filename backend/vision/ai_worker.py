@@ -13,6 +13,7 @@ import gc
 import hmac
 import json
 import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -64,6 +65,9 @@ def read_settings(env=os.environ):
 
 def _default_factory(path):
     from ultralytics import YOLO
+    coreml = path[:-3] + ".mlpackage"   # the Mac's CoreML export (static: 640 only), when it sits next to the .pt
+    if sys.platform == "darwin" and os.path.isdir(coreml):
+        return YOLO(coreml, task="detect")
     model = YOLO(path)
     try:
         import torch

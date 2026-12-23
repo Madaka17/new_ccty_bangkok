@@ -24,7 +24,7 @@ from ultralytics.utils.metrics import box_iou
 
 from backend.core.instance import model_path as resolve_model_path, thai_font
 from backend.vision.camera_health import CameraHealth
-from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
+from backend.vision.remote_yolo import is_remote, live_yolo, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
                                             frame_video_time)
@@ -38,6 +38,12 @@ log_ai_worker = get_logger("AI Worker")
 # The COCO classes the model looks for: vehicles (see CLASS_CONFIG) and people (PERSON_CLASS, incidents only)
 TARGET_CLASSES = [PERSON_CLASS, 1, 2, 3, 5, 7]
 SURE_CONF = 0.5   # on the picture, a box below this shows no percentage and a thinner line
+
+
+def _display_name(path):
+    """yolo26x.pt -> YOLO26x, yolo26x_bkk.pt -> YOLO26x_bkk: the name the page shows."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return 'YOLO' + stem[4:] if stem.lower().startswith('yolo') else stem
 
 
 def stream_answers(url):
@@ -72,14 +78,14 @@ class VehicleDetectorYOLO11x:
         self.live_streams = None
 
         # Display name for the page and logs: yolo26x.pt -> YOLO26x, yolo26x_bkk.pt -> YOLO26x_bkk
-        stem = os.path.splitext(os.path.basename(model_path))[0]
-        self.model_name = 'YOLO' + stem[4:] if stem.lower().startswith('yolo') else stem
+        self.model_name = _display_name(model_path)
         log.info(f"Initializing {self.model_name} ({model_path}) with target {target_fps} FPS...")
         self.model_path = model_path
         # Optional second model for motorcycles and bicycles (its boxes replace the main model's 1 and 3)
         self.moto_model_path = moto_model_path
         self._moto_missing_logged = False
         self._moto_warned_at = float('-inf')     # when the moto model last failed (its log line is rate limited)
+        self._live_warned_at = float('-inf')     # the same for the live worker
         self._pipeline_threads = ()              # the reader and player of the running stream
         # One GPU: inference from all streams (this one and the background counters) is serialized
         self.model_lock = threading.Lock()
@@ -87,6 +93,7 @@ class VehicleDetectorYOLO11x:
         self.background_lock = threading.Lock()
         self.model = None
         self.moto_model = None
+        self.live_model = None     # the AI live worker's model for the live picture (None: the main model answers)
         # Runs the moto model's call next to the main one; its own pool, so frame workers never wait on themselves
         self._moto_pool = ThreadPoolExecutor(max_workers=32, thread_name_prefix="moto")   # every live stream waits on it
         if load_models:
@@ -159,10 +166,12 @@ class VehicleDetectorYOLO11x:
             elif not self._moto_missing_logged:
                 log.warning(f"moto model {self.moto_model_path} not found: motorcycles from the main model alone")
                 self._moto_missing_logged = True
+        live = live_yolo()
         with self.model_lock:
             if self.model is None:
                 self.model = model
                 self.moto_model = moto
+                self.live_model = live
 
     def _load_one(self, path):
         model = load_yolo(path, local_factory=YOLO)
@@ -188,6 +197,7 @@ class VehicleDetectorYOLO11x:
         with self.model_lock:
             self.model = None
             self.moto_model = None
+            self.live_model = None
 
     def models_loaded(self):
         return self.model is not None
@@ -249,13 +259,33 @@ class VehicleDetectorYOLO11x:
         # Predict at the lowest per-class floor, then drop boxes under their own class threshold
         base = self.conf_threshold if conf is None else conf
         floor = min(min(self.CLASS_CONF.values()), base)
+        live_model = self.live_model if live else None
+        if live_model is not None and self.model is not None:   # the main model's off switch stops this too
+            try:
+                return self._answered(self._infer_models(frame, live_model, None, tiled, base, floor),
+                                      _display_name(live_model.rel_path), live_model)
+            except YoloOff as e:     # the AI live worker is down: the main model answers this frame
+                self._warn_live_down(e)
         with contextlib.nullcontext() if live else self.background_lock, self.model_lock:
             model, moto = self.model, self.moto_model
             if model is None:
                 raise YoloOff("YOLO ปิดอยู่")
             if not is_remote(model):
-                return self._infer_models(frame, model, moto, tiled, base, floor)
-        return self._infer_models(frame, model, moto, tiled, base, floor)
+                return self._answered(self._infer_models(frame, model, moto, tiled, base, floor),
+                                      self.model_name, model)
+        return self._answered(self._infer_models(frame, model, moto, tiled, base, floor), self.model_name, model)
+
+    @staticmethod
+    def _answered(result, name, model):
+        """Marks the result with the model that answered (its name for the page, remote or not for the latency)."""
+        result.model_name = name
+        result.answered_remote = is_remote(model)
+        return result
+
+    def _frames_go_remote(self):
+        """True when live frames go to the AI worker: the live model when there is one, else the main model."""
+        model = self.engine.live_model if self.engine.live_model is not None else self.engine.model
+        return is_remote(model)
 
     def _infer_models(self, frame, model, moto, tiled, base, floor):
         if moto is None:
@@ -280,6 +310,13 @@ class VehicleDetectorYOLO11x:
         result = Results(frame, path='', names=names, boxes=torch.cat([main, moto_rows]))
         result.moto_model_on = True      # trackers and detect_boxes read this: the moto boxes already carry the riders
         return result
+
+    def _warn_live_down(self, e):
+        """Only a real attempt has a cause (HTTP 403, timeout); the calls skipped after it say nothing new."""
+        now = time.monotonic()
+        if e.__cause__ is not None and now - self._live_warned_at >= 60.0:
+            self._live_warned_at = now
+            log.warning(f"live AI worker failed, live pictures from the main model: {e.__cause__}")
 
     def _warn_moto_down(self, e):
         now = time.monotonic()
@@ -713,7 +750,9 @@ class VehicleDetectorYOLO11x:
                     was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
                 # An extra stream shares the engine's remote worker with the others: 2 frames in flight each
-                limit = (4 if self.engine is self else 2) if self.engine.model is not None and is_remote(self.engine.model) else 1
+                # The last answer decides: with the live worker down, a local main model gets 1 again
+                remote = self._frames_go_remote() if pipe.answered_remote is None else pipe.answered_remote
+                limit = (4 if self.engine is self else 2) if remote else 1
                 if len(inflight) < limit:
                     try:
                         frame, video_t = held.popleft() if held else raw.get(timeout=0.05 if inflight else 0.5)
@@ -786,10 +825,12 @@ class VehicleDetectorYOLO11x:
             return VehicleTracker()      # old tracks would be stale after the pause
         frame, result, latency_ms = done
         # Not on the AI worker: its latency includes queueing, and thinning to it cost a third of the frames
-        pipe.detect_s = 0.0 if is_remote(self.engine.model) else latency_ms / 1000.0
+        pipe.answered_remote = getattr(result, 'answered_remote', self._frames_go_remote())
+        pipe.detect_s = 0.0 if pipe.answered_remote else latency_ms / 1000.0
         try:
             dets, stats, new_vehicles = tracker.update(result, frame, video_t)
             stats['latency_ms'] = round(latency_ms, 1)
+            stats['model'] = getattr(result, 'model_name', self.model_name)
             flagged = {}
             if self.violations:
                 try:

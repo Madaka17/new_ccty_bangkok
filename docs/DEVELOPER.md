@@ -75,6 +75,10 @@ BMA_SCAN_WORKERS=5
 BMA_SCAN_INTERVAL=120
 # กล้อง AI ที่ผู้ชมเปิดเพิ่มได้พร้อมกัน นอกจากกล้องหลัก: จำลอง GPU 36 ms/เฟรม รับได้ 2 ขณะสแกน กทม. (ถ้าเปิด AI_MOTO_MODEL รับได้น้อยกว่านี้)
 AI_LIVE_MAX_STREAMS=2
+# (ไม่บังคับ) เครื่อง Mac ที่รันภาพกล้องสด: URL, โทเค็น, ชื่อโมเดล (ค่าเริ่มต้น yolo26m.pt ใน weights/); ไม่ตั้ง = ใช้เครื่องหลัก
+# AI_LIVE_WORKER_URL=http://192.168.1.50:8100
+# AI_LIVE_WORKER_TOKEN=
+# AI_LIVE_MODEL=yolo26m.pt
 # ตรวจย้อนศร: โมเดลทิศทางรถ (เทรนด้วย local\pipeline\wrongway_pipeline.bat), งบ AI ต่อชั่วโมง, จำนวนรถขั้นต่ำต่อช่องก่อนตัดสิน
 WRONGWAY_DET=wrongway_det.pt
 WRONGWAY_MAX_PER_HOUR=120
