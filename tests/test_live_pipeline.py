@@ -2,7 +2,7 @@
 video time and the width cap. Pure logic: no threads, no network. The clock is a fake that the test moves."""
 import numpy as np
 
-from backend.vision.live_pipeline import BUFFER, SHOW, WAIT, FrameThinner, PlayerClock, shrink
+from backend.vision.live_pipeline import BUFFER, FROZEN_S, SHOW, WAIT, FrameThinner, FrozenCheck, PlayerClock, shrink
 
 
 class FakeClock:
@@ -150,3 +150,28 @@ def test_thinner_a_smaller_step_takes_effect_at_once():
     assert thin.keep(0.0)
     thin.step = 0.1                     # detection is fast again
     assert thin.keep(0.1)
+
+
+def test_frozen_check_first_frame_is_not_stuck():
+    assert FrozenCheck().stuck(np.zeros((4, 4, 3), np.uint8), now=100.0) is False
+
+
+def test_frozen_check_same_picture_early_is_not_stuck():
+    f, a = FrozenCheck(), np.zeros((4, 4, 3), np.uint8)
+    f.stuck(a, now=100.0)
+    assert f.stuck(a, now=100.0 + FROZEN_S - 1) is False
+
+
+def test_frozen_check_same_picture_late_is_stuck():
+    f, a = FrozenCheck(), np.zeros((4, 4, 3), np.uint8)
+    f.stuck(a, now=100.0)
+    assert f.stuck(a, now=100.0 + FROZEN_S + 1) is True
+
+
+def test_frozen_check_a_new_picture_resets_the_clock():
+    f = FrozenCheck()
+    old, new = np.zeros((4, 4, 3), np.uint8), np.full((4, 4, 3), 200, np.uint8)
+    f.stuck(old, now=100.0)
+    assert f.stuck(new, now=100.0 + FROZEN_S + 1) is False
+    assert f.stuck(new, now=100.0 + FROZEN_S + 2) is False   # new picture seen just now: not stuck
+    assert f.stuck(new, now=100.0 + 2 * FROZEN_S + 3) is True

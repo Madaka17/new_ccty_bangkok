@@ -1,6 +1,8 @@
 """Province and district totals of area_traffic: score, too-little-road cut-off, change against an hour ago."""
 import time
 
+import pytest
+
 from backend.traffic import area_traffic
 from backend.traffic.area_traffic import AreaTraffic, _stats
 
@@ -28,3 +30,12 @@ def test_publish_sums_districts_into_provinces(monkeypatch, tmp_path):
     bkk = next(p for p in s["provinces"] if p["code"] == "10")
     assert bkk["flow"] is None and bkk["amphoes"][0]["flow"] is None
     assert s["national"]["flow"] == 75 and s["online"]
+
+
+@pytest.mark.parametrize("content", ["null", "[]"])
+def test_a_state_file_that_is_not_an_object_is_ignored(monkeypatch, tmp_path, content):
+    f = tmp_path / "area_traffic.json"
+    f.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(area_traffic, "STATE_FILE", str(f))
+    a = AreaTraffic()
+    assert a.state == {"ready": False} and a.history == []

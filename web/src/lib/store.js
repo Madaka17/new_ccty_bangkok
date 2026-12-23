@@ -5,12 +5,13 @@ const ACTIVE_KEY = 'bkk_cctv_active_slots';
 const NAME_KEY = 'bkk_cctv_user_name';
 const DEFAULT_NAME = 'เพื่อนบ้าน';
 
-function readJSON(key, fallback) {
+// A stored list, or [] when there is none or it is not an array (old or hand-edited storage)
+export function readList(key) {
   try {
-    const v = localStorage.getItem(key);
-    return v ? JSON.parse(v) : fallback;
+    const v = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(v) ? v : [];
   } catch {
-    return fallback;
+    return [];
   }
 }
 
@@ -21,7 +22,7 @@ function writeJSON(key, value) {
 }
 
 export function useFavorites() {
-  const [favs, setFavs] = useState(() => new Set(readJSON(FAV_KEY, [])));
+  const [favs, setFavs] = useState(() => new Set(readList(FAV_KEY)));
   useEffect(() => writeJSON(FAV_KEY, Array.from(favs)), [favs]);
   const toggle = useCallback((id) => {
     setFavs((prev) => {
@@ -35,7 +36,7 @@ export function useFavorites() {
 }
 
 export function useActiveCameras() {
-  const [list, setList] = useState(() => readJSON(ACTIVE_KEY, []));
+  const [list, setList] = useState(() => readList(ACTIVE_KEY));
   useEffect(() => writeJSON(ACTIVE_KEY, list), [list]);
   const toggle = useCallback((id) => {
     setList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(-9)));

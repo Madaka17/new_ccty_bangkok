@@ -5,6 +5,7 @@ import threading
 import time
 from collections import deque
 
+from backend.vision.live_pipeline import FrozenCheck
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import VehicleTracker, frame_video_time, skip_elapsed_frames
 from backend.core.log import get_logger
@@ -87,6 +88,8 @@ class CountManager:
         RATE_WINDOW = 300.0
         events = deque()
         started = time.time()
+        frozen = FrozenCheck()     # kept across reopens: a camera that serves the same old video again is stuck
+        check_next = False         # the next frame read is the first after an open
 
         while not stop.is_set():
             try:
@@ -105,6 +108,7 @@ class CountManager:
                         status.update(active=False, error='เปิดสตรีมไม่ได้')
                         stop.wait(5.0)
                         continue
+                    check_next = True
 
                 t_start = time.time()
                 ret, frame = cap.read()
@@ -119,6 +123,19 @@ class CountManager:
                         cap = None
                     stop.wait(2.0)
                     continue
+                if check_next:
+                    # Checked before inference, so a stuck feed never adds its old vehicles to the log again
+                    check_next = False
+                    if frozen.stuck(frame):
+                        status.update(active=False, error='ภาพกล้องค้าง')
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        cap = None
+                        tracker = VehicleTracker()
+                        stop.wait(10.0)
+                        continue
                 # Skip background duplicate inference if user is actively watching this camera
                 if self._live_for(camid) is not None:
                     stop.wait(interval)

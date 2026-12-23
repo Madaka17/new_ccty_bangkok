@@ -27,6 +27,14 @@ describe('nextFeedState', () => {
     expect(nextFeedState({ active: true, preview: true }, 'preview')).toBe('live');
   });
 
+  it('is error when the AI is switched off', () => {
+    expect(nextFeedState({ stream_error: 'yolo_off' }, 'loading')).toBe('error');
+  });
+
+  it('gives active priority over yolo_off', () => {
+    expect(nextFeedState({ active: true, stream_error: 'yolo_off' }, 'loading')).toBe('live');
+  });
+
   it('gives stream_error priority over preview', () => {
     expect(nextFeedState({ stream_error: 'offline', preview: true }, 'preview')).toBe('offline');
   });
