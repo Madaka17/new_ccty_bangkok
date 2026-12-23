@@ -95,3 +95,18 @@ def test_labels_move_after_midnight():
     assert [d["label"] for d in out["days"]] == ["วันนี้", "พรุ่งนี้"]
     # the cached result is not changed
     assert [d["label"] for d in result["days"]] == ["วันนี้", "พรุ่งนี้", "มะรืนนี้"]
+
+
+def test_ratio_uses_the_24h_mean_of_the_model_not_the_current_hour():
+    # strong daily cycle: 50 at 08-19, 10 otherwise, so the 24 h mean is 30 and the peak hour is 50
+    cycle = [50 if 8 <= h <= 19 else 10 for h in range(24)]
+    model = hourly(datetime(2026, 10, 16, 0), cycle * 3)
+    out = build(model, 30.0, datetime(2026, 10, 17, 12, 0))
+    assert out["ratio"] == 1.0
+
+
+def test_yesterday_is_not_in_days_or_hours():
+    model = hourly(datetime(2026, 10, 16, 0), [90] * 24 + [10] * 24 + [20] * 24 + [30] * 24)
+    out = build(model, None, datetime(2026, 10, 17, 12, 0))
+    assert [d["date"] for d in out["days"]] == ["2026-10-17", "2026-10-18", "2026-10-19"]
+    assert all(h["t"] >= int(datetime(2026, 10, 17, 12, tzinfo=BKK).timestamp()) for h in out["hours"])

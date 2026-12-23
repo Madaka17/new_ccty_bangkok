@@ -50,6 +50,6 @@ export const PAGE_TITLES = {
 // One-liners per page for tooltips and page search
 export const PAGE_HINTS = {
   ...Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items).map((i) => [i.id, i.hint])),
-  air: 'ค่าฝุ่น PM2.5 ตอนนี้',
+  air: 'ค่าฝุ่น PM2.5 ชั่วโมงล่าสุดและเฉลี่ย 24 ชม.',
   district: 'ข่าวสารเขตที่คุณเลือก',
 };

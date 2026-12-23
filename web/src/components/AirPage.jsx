@@ -134,21 +134,46 @@ export function OutlookChart({ hours, label = 'กราฟแนวโน้ม
   );
 }
 
-function Summary({ avg }) {
+// The 24 h mean drives the level and advice; the latest hour (when the server has it) shows beside it
+function Summary({ avg, hourly }) {
   if (avg === undefined) return <Skeleton className="h-16 w-48" />;
   if (avg === null) return <p className="text-base text-slate-700">ยังไม่มีข้อมูลฝุ่น</p>;
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <LevelPill color={avg.color} level={avg.level}>
-          <span className="text-base">{avg.label}</span>
-        </LevelPill>
-        <span className="text-2xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
-          {avg.pm25}
-        </span>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        {hourly && (
+          <div className="flex flex-col gap-1">
+            <span className="text-xs text-slate-600">{`ชั่วโมงล่าสุด (${fmtTime(hourly.ts)} น.)`}</span>
+            <span className="text-xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
+              {hourly.pm25}
+            </span>
+            <span className="text-xs text-slate-600">{`จาก ${hourly.points} จุดวัด`}</span>
+          </div>
+        )}
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-slate-600">เฉลี่ย 24 ชม.</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <LevelPill color={avg.color} level={avg.level}>
+              <span className="text-base">{avg.label}</span>
+            </LevelPill>
+            <span className="text-2xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
+              {avg.pm25}
+            </span>
+          </div>
+        </div>
       </div>
       <p className="text-sm text-slate-700">{airAdvice(avg.level)}</p>
     </div>
+  );
+}
+
+// "ตอนนี้" only when the latest hour is there; an older server sends no hour and the card reads as the 24 h figure
+export function NowCard({ avg, hourly }) {
+  return (
+    <Card className="p-4 lg:col-span-2">
+      <h3 className="text-[15px] font-semibold text-slate-900 mb-2">{hourly ? 'ตอนนี้ใน กทม.' : 'ฝุ่นใน กทม.'}</h3>
+      <Summary avg={avg} hourly={hourly} />
+    </Card>
   );
 }
 
@@ -199,10 +224,7 @@ export default function AirPage({ isActive, onNavigate }) {
       {failed && !stations && <ErrorState message="โหลดข้อมูลฝุ่นไม่สำเร็จ ระบบจะลองใหม่เอง" />}
 
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-        <Card className="p-4 lg:col-span-2">
-          <h3 className="text-[15px] font-semibold text-slate-900 mb-2">ตอนนี้ใน กทม.</h3>
-          <Summary avg={avg} />
-        </Card>
+        <NowCard avg={avg} hourly={stations?.bkk_1h} />
 
         {forecast && (
           <Card className="p-4">
@@ -226,6 +248,7 @@ export default function AirPage({ isActive, onNavigate }) {
 
         <Card className="p-4">
           <h3 className="text-[15px] font-semibold text-slate-900">เขตที่ฝุ่นมากที่สุด</h3>
+          <p className="text-xs text-slate-500">ค่าเฉลี่ย 24 ชม.</p>
           {stations && ranking.length === 0 && <p className="text-sm text-slate-700 mt-3">ยังไม่มีข้อมูลฝุ่น</p>}
           {!stations && <Skeleton className="h-40 mt-3" />}
           <ul className="mt-3 flex flex-col gap-2">
