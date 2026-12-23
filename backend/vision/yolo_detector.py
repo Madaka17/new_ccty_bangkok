@@ -9,7 +9,6 @@ except Exception:
     pass
 import time
 import os
-import hashlib
 import queue
 import threading
 import concurrent.futures
@@ -29,7 +28,7 @@ from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
                                             frame_video_time)
-from backend.vision.live_pipeline import FROZEN_S, JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, Pipe, PlayerClock, shrink
+from backend.vision.live_pipeline import JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, FrozenCheck, Pipe, PlayerClock, shrink
 from backend.core.log import get_logger
 
 log = get_logger("AI")
@@ -574,8 +573,7 @@ class VehicleDetectorYOLO11x:
         fail_count = 0
         thin = FrameThinner(self.target_fps)
         last_read = None
-        first_frame = None     # digest of the first frame after an open, kept across opens: the same again means stuck
-        first_seen = 0.0       # monotonic time that digest was first seen
+        frozen = FrozenCheck()  # the first frame after each open, kept across opens: the same again means stuck
         check_next = False     # the next frame read is the first after an open
         behind = 0.0           # seconds spent waiting for detection and not yet won back by waiting for the camera
 
@@ -631,16 +629,12 @@ class VehicleDetectorYOLO11x:
                 if check_next:
                     # A live HLS playlist has moved on within FROZEN_S: the same first frame again means old video
                     check_next = False
-                    digest = hashlib.md5(frame.tobytes()).digest()
-                    now = time.monotonic()
-                    if digest == first_frame and now - first_seen > FROZEN_S:
+                    if frozen.stuck(frame):
                         with self.lock:
                             pipe.frozen = True
                         fail("Stream is stuck (the same picture as before)")
                         continue
-                    if digest != first_frame:
-                        first_frame, first_seen = digest, now
-                        pipe.frozen = False
+                    pipe.frozen = False
                     fail_count = 0
                 video_t = frame_video_time(cap, t_start)
                 if last_read is not None and (video_t < last_read or video_t - last_read > JUMP_S):

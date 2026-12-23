@@ -86,6 +86,9 @@ free_port_if_needed(PORT)
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+
+from backend.vision.frame_utils import BadId
 
 from backend import services   # builds the detector, scanner, watchers and agents (see backend/services.py)
 from backend.api import bma, cameras, chat, flood, insights, live_ai, patrols, site, system, traffic, water, weather
@@ -93,6 +96,11 @@ from backend.core import access_guard, security_log
 from backend.services import WEB_BUILT, WEB_DIST, detector
 
 app = FastAPI(title="BKK StreetSmart CCTV & YOLO Vehicle Detection")
+
+# A bad id in a URL (see safe_id) is a client error, not a server error
+@app.exception_handler(BadId)
+async def _bad_id(request, exc):
+    return JSONResponse({"detail": "bad id"}, status_code=400)
 
 # CORS: the UI is served from this same origin (and Vite dev proxies /api), so no other website may
 # read the API from a visitor's browser. ALLOWED_ORIGINS (comma separated) adds origins if ever needed.
@@ -152,8 +160,9 @@ if __name__ == "__main__":
     try:
         # One console line per request costs the one server process real time under load (Windows console
         # writes are slow); ACCESS_LOG=1 in .env brings the per-request lines back for debugging.
+        # timeout_graceful_shutdown: an endless camera stream would otherwise hold up a restart until it is killed
         uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info", server_header=False,
-                    access_log=os.getenv("ACCESS_LOG", "0") == "1")
+                    access_log=os.getenv("ACCESS_LOG", "0") == "1", timeout_graceful_shutdown=5)
     except BaseException as e:
         log.info(f"Exited with {type(e).__name__}: {e}")
         import traceback

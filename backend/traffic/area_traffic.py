@@ -99,7 +99,7 @@ class AreaTraffic:
             with open(STATE_FILE, encoding="utf-8") as f:
                 saved = json.load(f)
             self.state, self.history = saved["state"], saved.get("history", [])
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):   # TypeError: the file holds null or a list, not an object
             pass
 
     def _save_state(self):

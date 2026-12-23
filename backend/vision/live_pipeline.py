@@ -3,6 +3,7 @@ to keep for the target fps, how wide a frame may be. No threads and no network, 
 
 HLS cameras deliver frames in bursts (a ~5 s segment, then a stall). The reader stamps each frame with its video
 time; the player shows it when its video time comes round, after a buffer of video is in hand."""
+import hashlib
 import time
 
 import cv2
@@ -50,6 +51,23 @@ class PlayerClock:
             return WAIT
         self._last = video_t
         return SHOW
+
+
+class FrozenCheck:
+    """Spots a camera that serves the same old video again after a reopen: feed it the first frame after each open.
+    The same picture for longer than FROZEN_S means stuck; a new picture resets the clock."""
+
+    def __init__(self):
+        self.digest = None
+        self.seen = 0.0           # monotonic time the current digest was first seen
+
+    def stuck(self, frame, now=None):
+        digest = hashlib.md5(frame.tobytes()).digest()
+        now = time.monotonic() if now is None else now
+        if digest == self.digest:
+            return now - self.seen > FROZEN_S
+        self.digest, self.seen = digest, now
+        return False
 
 
 class FrameThinner:

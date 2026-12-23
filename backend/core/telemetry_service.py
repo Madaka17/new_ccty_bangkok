@@ -46,6 +46,24 @@ class Telemetry:
     def __init__(self, path=DB_PATH):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.lock = threading.Lock()
+        self.conn = None
+        try:
+            self._open(path)
+        except sqlite3.OperationalError:   # locked or disk full: not corruption, so keep the file as it is
+            raise
+        except sqlite3.DatabaseError as e:
+            # corrupt file: move it aside (never delete) and start a new one
+            if self.conn is not None:
+                self.conn.close()
+            stamp = int(time.time())
+            for p in (path, path + "-wal", path + "-shm"):
+                if os.path.exists(p):
+                    os.replace(p, f"{p}.broken-{stamp}")
+            log.warning(f"telemetry db unreadable ({e}); moved aside as *.broken-{stamp} and starting a new one")
+            self._open(path)
+        self._pruned = 0
+
+    def _open(self, path):
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.execute("CREATE TABLE IF NOT EXISTS views (ts INTEGER NOT NULL, sid TEXT NOT NULL, view TEXT NOT NULL)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS views_ts ON views (ts)")
@@ -53,11 +71,12 @@ class Telemetry:
         # browsers whose old views were deleted, kept for the all-time total
         self.conn.execute("CREATE TABLE IF NOT EXISTS visitors (sid TEXT PRIMARY KEY, first_ts INTEGER NOT NULL)")
         self.conn.commit()
-        self._pruned = 0
 
     @staticmethod
     def _ok(sid, view):
-        return isinstance(sid, str) and 8 <= len(sid) <= 64 and isinstance(view, str) and 0 < len(view) <= 40
+        # isprintable: a lone surrogate from the JSON body cannot be stored as UTF-8
+        return (isinstance(sid, str) and 8 <= len(sid) <= 64 and isinstance(view, str) and 0 < len(view) <= 40
+                and (sid + view).isprintable())
 
     def view(self, sid, view):
         if not self._ok(sid, view):

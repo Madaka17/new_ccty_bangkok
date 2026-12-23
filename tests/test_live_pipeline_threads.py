@@ -13,6 +13,7 @@ import torch
 from ultralytics.engine.results import Results
 
 from backend.vision import yolo_detector
+from backend.vision import live_pipeline
 from backend.vision.live_pipeline import Pipe
 from backend.vision.vehicle_tracker import VehicleTracker
 from backend.vision.yolo_switch import YoloOff
@@ -487,7 +488,7 @@ class StuckCap(FakeCap):
 
 
 def test_a_stuck_camera_is_not_shown_as_live(make_detector, monkeypatch):
-    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(live_pipeline, "FROZEN_S", 0.5)
     monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
     monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: StuckCap(frames=20))
     d = make_detector(PicModel())
@@ -501,7 +502,7 @@ def test_a_stuck_camera_is_not_shown_as_live(make_detector, monkeypatch):
 
 
 def test_a_stuck_camera_recovers_when_new_video_comes(make_detector, monkeypatch):
-    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(live_pipeline, "FROZEN_S", 0.5)
     monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
     opens = []
 
@@ -521,7 +522,7 @@ def test_a_stuck_camera_recovers_when_new_video_comes(make_detector, monkeypatch
 
 
 def test_a_healthy_camera_that_reconnects_is_never_marked_offline(make_detector, monkeypatch):
-    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(live_pipeline, "FROZEN_S", 0.5)
     monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
     opens = []
 
