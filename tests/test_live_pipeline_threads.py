@@ -1,6 +1,7 @@
 """The live pipeline running for real (threads), with a fake capture and fake models: frames are tracked in order
 even when detection finishes out of order, YOLO off keeps the stream open, an unexpected error does not stop
 it, and a new stream stops the old pipeline."""
+import math
 import queue
 import threading
 import time
@@ -397,3 +398,210 @@ def test_the_ai_worker_latency_does_not_thin_the_picture(make_detector, monkeypa
     got = sorted(seen)
     assert max(b - a for a, b in zip(got, got[1:])) <= 3, got    # 10 FPS from 25 FPS: 2-3 frames apart
     d.stop_event.set()
+
+
+class BurstCap(FakeCap):
+    """An HLS-like camera at 25 fps: the first 0.75 s of video at once, then 0.25 s of video every 0.25 s."""
+
+    def __init__(self, fps=25.0):
+        super().__init__(fps)
+        self.start = time.monotonic()
+
+    def read(self):
+        v = (self.i + 1) / self.fps                  # video time of the frame about to be read
+        due = 0.0 if v <= 0.75 else 0.25 * math.ceil((v - 0.75) / 0.25 - 1e-9)
+        wait = self.start + due - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        return super().read()
+
+
+class RecordingPipe(Pipe):
+    """A Pipe that keeps every video time the player put on screen (history), and every pipe made."""
+    made = []
+
+    def __init__(self):
+        self.history = []
+        RecordingPipe.made.append(self)
+        super().__init__()
+
+    def __setattr__(self, name, value):
+        if name == "shown" and value is not None:
+            self.history.append(value)
+        super().__setattr__(name, value)
+
+
+def test_a_bursty_camera_shows_no_hole_in_the_video(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: BurstCap())
+    RecordingPipe.made.clear()
+    monkeypatch.setattr(yolo_detector, "Pipe", RecordingPipe)
+    d = make_detector(PicModel())
+    d.buffer_s = 0.3
+    d.start_stream("https://cams.example/burst.m3u8", {"camid": "burst"})
+    assert wait_for(lambda: RecordingPipe.made and RecordingPipe.made[-1].shown is not None
+                    and RecordingPipe.made[-1].shown >= 3.0, timeout=7)
+    shown = RecordingPipe.made[-1].history
+    gaps = [b - a for a, b in zip(shown, shown[1:])]
+    assert len(shown) > 20
+    assert max(gaps) <= 0.2 + 1e-6, (max(gaps), shown[:40])   # no hole in the video the viewer sees
+    d.stop_event.set()
+
+
+def test_too_much_delay_jumps_to_the_newest_frame(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "MAX_DELAY_S", 1.0)
+    d = make_detector(PicModel())
+    d.buffer_s = 0.3
+    pipe = RecordingPipe()
+    out = queue.Queue()
+    none = {"cars": 0, "motorcycles": 0, "trucks": 0}
+    video = [round(k * 0.1, 2) for k in range(101)]           # 0.0 .. 10.0 queued at once: 10 s behind
+    for t in video:
+        out.put((b"f", {"total": 0}, t, none))
+    pipe.newest_out = video[-1]
+    stop = threading.Event()
+    worker = threading.Thread(target=d._play, args=(out, {"camid": "j"}, stop, pipe), daemon=True)
+    worker.start()
+    assert wait_for(lambda: pipe.shown is not None and pipe.shown >= 9.9, timeout=5)   # the picture keeps playing
+    stop.set()
+    worker.join(2)
+    assert pipe.history[0] >= 9.4 - 1e-6                      # newest 10.0 minus 2 x buffer_s: nothing older shown
+    assert pipe.history == sorted(pipe.history)
+    assert d.latest_jpeg == b"f"
+
+
+class StuckCap(FakeCap):
+    """A camera whose source serves the same video from frame 0 on every open, then fails to read.
+    tag shifts the picture (a different video); frames=None serves on for ever."""
+
+    def __init__(self, tag=0, frames=None):
+        super().__init__()
+        self.tag = tag
+        self.stop_at = frames
+
+    def read(self):
+        if self.stop_at is not None and self.i >= self.stop_at:
+            return False, None
+        ok, frame = super().read()
+        frame[0, 0, 0] = (self.i + self.tag) % 250
+        return ok, frame
+
+
+def test_a_stuck_camera_is_not_shown_as_live(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: StuckCap(frames=20))
+    d = make_detector(PicModel())
+    d.start_stream("https://cams.example/stuck.m3u8", {"camid": "stuck"})
+    assert wait_for(lambda: d.get_stats()["stream_error"] == "offline", timeout=6)
+    end = time.monotonic() + 1.0
+    while time.monotonic() < end:
+        assert d.get_stats()["active"] is False          # the same old frames are never shown as live again
+        time.sleep(0.02)
+    d.stop_event.set()
+
+
+def test_a_stuck_camera_recovers_when_new_video_comes(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
+    opens = []
+
+    def open_cam(*a, **k):
+        opens.append(1)
+        if len(opens) <= 2:
+            return StuckCap(frames=20)                   # the stale video, twice
+        return StuckCap(tag=100)                         # then the camera is live again
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", open_cam)
+    d = make_detector(PicModel())
+    d.RETRY_BASE_S = 0.2                                 # the backoff after a stuck source is short here
+    d.start_stream("https://cams.example/recover.m3u8", {"camid": "recover"})
+    assert wait_for(lambda: d.get_stats()["stream_error"] == "offline", timeout=6)
+    assert wait_for(lambda: d.get_stats()["active"], timeout=6)
+    assert d.get_stats()["stream_error"] == ""
+    d.stop_event.set()
+
+
+def test_a_healthy_camera_that_reconnects_is_never_marked_offline(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.5)
+    monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
+    opens = []
+
+    def open_cam(*a, **k):
+        opens.append(1)
+        if len(opens) == 1:
+            return StuckCap(tag=0, frames=40)            # first connection: some video, then it drops
+        return StuckCap(tag=100)                         # reconnect: new video
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", open_cam)
+    d = make_detector(PicModel())
+    d.RETRY_BASE_S = 0.2
+    d.start_stream("https://cams.example/healthy.m3u8", {"camid": "healthy"})
+    assert wait_for(lambda: d.get_stats()["active"], timeout=6)
+    seen = []
+
+    def reconnected_and_live():
+        seen.append(d.get_stats()["stream_error"])        # sampled while the reconnect happens
+        return len(opens) >= 2 and d.get_stats()["active"]
+    assert wait_for(reconnected_and_live, timeout=8)
+    assert "offline" not in seen
+    d.stop_event.set()
+
+
+def test_frames_queued_while_the_camera_is_stuck_do_not_reactivate_it(make_detector):
+    d = make_detector(PicModel())
+    d.buffer_s = 0.0                          # show at once, so only the frozen flag keeps it from going live
+    pipe = Pipe()
+    pipe.frozen = True
+    pipe.newest_out = 1.0
+    out = queue.Queue()
+    out.put((b"jpg", {"total": 0}, 1.0, {"cars": 0, "motorcycles": 0, "trucks": 0}))
+    stop = threading.Event()
+    worker = threading.Thread(target=d._play, args=(out, {"camid": "x"}, stop, pipe), daemon=True)
+    worker.start()
+    time.sleep(0.3)
+    stop.set()
+    worker.join(2)
+    assert d.get_stats()["active"] is False
+
+
+def test_a_worker_slower_than_the_camera_does_not_fall_further_and_further_behind(make_detector, monkeypatch):
+    """The camera makes 25 frames a second whether they are read or not; the reader must stay near the newest one."""
+    monkeypatch.setattr(yolo_detector, "MAX_DELAY_S", 1.0)
+    caps = []
+
+    class LiveCap(FakeCap):
+        def __init__(self):
+            super().__init__()
+            self.start = time.monotonic()
+            caps.append(self)
+
+        def read(self):
+            wait = self.start + (self.i + 1) / self.fps - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            return super().read()
+
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", lambda *a, **k: LiveCap())
+    d = make_detector(PicModel(remote=True, delay=lambda k: 1.0))      # 4 a second at best, 10 wanted
+    d.start_stream("https://cams.example/a.m3u8", {"camid": "a"})
+    end, worst = time.monotonic() + 7, 0.0
+    while time.monotonic() < end:
+        d.mark_viewer()
+        if caps and time.monotonic() > end - 3:
+            worst = max(worst, time.monotonic() - caps[0].start - caps[0].i / caps[0].fps)
+        time.sleep(0.05)
+    assert worst < 2.0
+    assert d.get_stats()["active"]
+
+
+def test_vehicles_of_frames_dropped_at_a_reconnect_still_count(make_detector):
+    d = make_detector(PicModel())
+    d.latest_stats["passed_total"] = d.latest_stats["passed_cars"] = 0
+    pipe, out, stop = yolo_detector.Pipe(), yolo_detector.queue.Queue(), threading.Event()
+    out.put((b"old", {}, 50.0, {"cars": 2}))
+    pipe.newest_out = 1.0                      # the stream restarted: this frame is from before it
+    t = threading.Thread(target=d._play, args=(out, {"camid": "a"}, stop, pipe), daemon=True)
+    t.start()
+    try:
+        assert wait_for(lambda: d.latest_stats["passed_total"] == 2, timeout=2)
+    finally:
+        stop.set()
+        t.join()
