@@ -9,6 +9,7 @@ except Exception:
     pass
 import time
 import os
+import hashlib
 import queue
 import threading
 import concurrent.futures
@@ -28,7 +29,7 @@ from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
                                             frame_video_time)
-from backend.vision.live_pipeline import JUMP_S, SHOW, FrameThinner, Pipe, PlayerClock, shrink
+from backend.vision.live_pipeline import FROZEN_S, JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, Pipe, PlayerClock, shrink
 from backend.core.log import get_logger
 
 log = get_logger("AI")
@@ -221,6 +222,7 @@ class VehicleDetectorYOLO11x:
     # Raw frames (up to 1280 wide) waiting for detection: about 22 MB at 1280x720
     LIVE_QUEUE_FRAMES = 8
     MAX_FPS = 30.0
+    RETRY_BASE_S = 5.0       # first wait after a failed open or a stuck source; it grows 1.5x per failure, up to 30 s
     YOLO_OFF_RETRY_S = 2.0   # while YOLO is off, how long a frame waits before the stream checks again
 
     def _tiles(self, h, w):
@@ -558,7 +560,7 @@ class VehicleDetectorYOLO11x:
         log_ai_worker.info(f"Processing stream at target {self.target_fps} FPS...")
         pipe = Pipe()
         raw = queue.Queue(maxsize=self.LIVE_QUEUE_FRAMES)
-        out = queue.Queue(maxsize=int(2 * self.buffer_s * self.MAX_FPS) + 50)   # the fps can be raised while the stream is open
+        out = queue.Queue(maxsize=int((MAX_DELAY_S + 5) * self.MAX_FPS))   # the fps can be raised while the stream is open
         reader = threading.Thread(target=self._read_stream, args=(stream_url, stop_event, raw, pipe), daemon=True)
         player = threading.Thread(target=self._play, args=(out, cam_info, stop_event, pipe), daemon=True)
         self._pipeline_threads = (reader, player)
@@ -572,6 +574,28 @@ class VehicleDetectorYOLO11x:
         fail_count = 0
         thin = FrameThinner(self.target_fps)
         last_read = None
+        first_frame = None     # digest of the first frame after an open, kept across opens: the same again means stuck
+        first_seen = 0.0       # monotonic time that digest was first seen
+        check_next = False     # the next frame read is the first after an open
+        behind = 0.0           # seconds spent waiting for detection and not yet won back by waiting for the camera
+
+        def fail(reason):
+            """One failed try (a failed open, or a stuck source): the picture reads offline, the next try waits longer."""
+            nonlocal cap, fail_count
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+                cap = None
+            fail_count += 1
+            with self.lock:
+                if not stop_event.is_set():
+                    self.latest_stats.update(active=False, stream_error='offline')
+            backoff = min(30.0, self.RETRY_BASE_S * (1.5 ** min(fail_count, 4)))
+            log_ai_worker.warning(f"{reason}: {stream_url}. Retrying in {backoff:.0f}s (attempt #{fail_count})...")
+            stop_event.wait(backoff)
+
         while not stop_event.is_set():
             try:
                 # Open stream
@@ -582,28 +606,18 @@ class VehicleDetectorYOLO11x:
                     except Exception:
                         cap = None
                     if not cap or not cap.isOpened():
-                        if cap is not None:
-                            try:
-                                cap.release()
-                            except Exception:
-                                pass
-                            cap = None
-                        fail_count += 1
-                        with self.lock:
-                            if not stop_event.is_set():
-                                self.latest_stats.update(active=False, stream_error='offline')
-                        backoff = min(30.0, 5.0 * (1.5 ** min(fail_count, 4)))
-                        log_ai_worker.warning(f"Could not open stream: {stream_url}. Retrying in {backoff:.0f}s (attempt #{fail_count})...")
-                        stop_event.wait(backoff)
+                        fail("Could not open stream")
                         continue
                     try:
                         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
                     except Exception:
                         pass
-                    fail_count = 0
+                    behind = 0.0
+                    check_next = True      # fail_count resets only once the first frame proves the source is not stuck
 
                 t_start = time.time()
                 ret, frame = cap.read()
+                behind = max(0.0, behind - (time.time() - t_start))
                 if not ret or frame is None:
                     # Retry stream
                     log_ai_worker.warning("Frame read failed. Reconnecting...")
@@ -614,6 +628,20 @@ class VehicleDetectorYOLO11x:
                     cap = None
                     stop_event.wait(2.0)
                     continue
+                if check_next:
+                    # A live HLS playlist has moved on within FROZEN_S: the same first frame again means old video
+                    check_next = False
+                    digest = hashlib.md5(frame.tobytes()).digest()
+                    now = time.monotonic()
+                    if digest == first_frame and now - first_seen > FROZEN_S:
+                        with self.lock:
+                            pipe.frozen = True
+                        fail("Stream is stuck (the same picture as before)")
+                        continue
+                    if digest != first_frame:
+                        first_frame, first_seen = digest, now
+                        pipe.frozen = False
+                    fail_count = 0
                 video_t = frame_video_time(cap, t_start)
                 if last_read is not None and (video_t < last_read or video_t - last_read > JUMP_S):
                     pipe.shown = None          # the stream restarted: nothing to measure the delay against
@@ -621,16 +649,18 @@ class VehicleDetectorYOLO11x:
                 thin.step = max(1.0 / self.target_fps, pipe.detect_s)
                 if not thin.keep(video_t):
                     continue
+                if behind > MAX_DELAY_S and raw.full():
+                    continue      # detection cannot keep up: drop frames, or the picture falls further and further behind
                 frame = shrink(frame)
-                # Blocking put that gives up on a frame the picture is already too far behind (the cap on delay)
+                # Blocking put until the queue has room: the player skips video that is too far behind (MAX_DELAY_S)
+                put_start = time.monotonic()
                 while not stop_event.is_set():
-                    if pipe.shown is not None and video_t - pipe.shown > 2 * self.buffer_s:
-                        break
                     try:
                         raw.put((frame, video_t), timeout=0.1)
                         break
                     except queue.Full:
                         continue
+                behind += time.monotonic() - put_start
             except Exception as e:
                 log_ai_worker.warning(f"Processing error: {e}")
                 stop_event.wait(1.0)
@@ -787,7 +817,19 @@ class VehicleDetectorYOLO11x:
         """Shows each picture at its video time (PlayerClock). Holds the last picture when none is ready."""
         clock = PlayerClock(self.buffer_s, clock=time.monotonic)
         pending = None
+        skip_to = None         # video time the player jumps to after too much delay: frames before it are not shown
         shown_at = deque()
+
+        def count_passed(new_vehicles):      # call with self.lock held
+            for k, v in new_vehicles.items():
+                self.latest_stats['passed_' + k] += v
+            self.latest_stats['passed_total'] += sum(new_vehicles.values())
+
+        def discard(new_vehicles):           # not shown, but tracked once, so its vehicles still count
+            with self.lock:
+                if not stop_event.is_set():
+                    count_passed(new_vehicles)
+
         while not stop_event.is_set():
             if pending is None:
                 try:
@@ -801,14 +843,27 @@ class VehicleDetectorYOLO11x:
                                 self.latest_stats['fps'] = 0.0
                     continue
             jpeg, stats, video_t, new_vehicles = pending
-            if pipe.yolo_off:                   # YOLO is off: a frame queued before that is not shown as live
+            if pipe.yolo_off or pipe.frozen:    # YOLO is off, or the camera is stuck: a frame queued before that is not shown as live
+                discard(new_vehicles)
                 pending = None
+                skip_to = None
                 continue
             buffered = 0.0 if pipe.newest_out is None else pipe.newest_out - video_t
             if buffered < 0:    # newer frames carry an older video time: a reconnect, this frame is from before it
+                discard(new_vehicles)
                 pending = None
                 clock.reset()
+                skip_to = None
                 continue
+            if buffered > MAX_DELAY_S:      # too far behind: jump to near the newest frame instead of freezing
+                skip_to = pipe.newest_out - 2 * self.buffer_s
+                clock.reset()
+            if skip_to is not None:
+                if video_t < skip_to:
+                    discard(new_vehicles)
+                    pending = None
+                    continue
+                skip_to = None
             if clock.step(video_t, buffered) != SHOW:
                 time.sleep(0.005)
                 continue
@@ -819,14 +874,13 @@ class VehicleDetectorYOLO11x:
             with self.lock:
                 if stop_event.is_set():
                     break
-                if pipe.yolo_off:
+                if pipe.yolo_off or pipe.frozen:
+                    count_passed(new_vehicles)
                     pending = None
                     continue
                 self.latest_jpeg = jpeg
                 self.latest_stats.update(stats)
-                for k, v in new_vehicles.items():
-                    self.latest_stats['passed_' + k] += v
-                self.latest_stats['passed_total'] += sum(new_vehicles.values())
+                count_passed(new_vehicles)
                 self.latest_stats['active'] = True
                 self.latest_stats['preview'] = False
                 self.latest_stats['stream_error'] = ''

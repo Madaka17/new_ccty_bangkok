@@ -9,6 +9,8 @@ import cv2
 
 MAX_WIDTH = 1280        # wider frames are shrunk before detection (and before they are held in the queue)
 JUMP_S = 10.0           # a video-time jump this big (a reconnect) restarts the clock
+MAX_DELAY_S = 30.0      # video waiting to be shown beyond this is skipped, oldest first; a healthy HLS camera reaches about 20 s
+FROZEN_S = 15.0         # a healthy HLS playlist has moved on by then, so the same first frame again means the source is stuck
 WAIT, SHOW, BUFFER = 'wait', 'show', 'buffer'
 
 
@@ -91,4 +93,5 @@ class Pipe:
         self.newest_out = None
         self.shown = None
         self.yolo_off = False     # set while YOLO is off: frames queued before then are not shown as live
+        self.frozen = False       # set while the camera serves the same old video again: queued frames are not shown as live
         self.detect_s = 0.0       # seconds one frame takes on a local model, 0 on the AI worker; the reader thins to it
