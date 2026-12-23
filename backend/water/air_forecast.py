@@ -3,7 +3,8 @@
 Open-Meteo's air-quality model gives hourly PM2.5 for the city. The model runs high or low, so each
 hour is scaled by the ratio of the station average (a 24 h mean) to the model's 24 h mean up to now
 (clamped to 0.5-2.0).
-Refreshed hourly. On error the last good outlook is kept.
+Refreshed hourly. On error the last good outlook is kept. At start it waits briefly for the station
+first load, and an outlook that is not scaled to the stations is retried sooner.
 """
 import json
 import threading
@@ -19,7 +20,8 @@ log = get_logger("AirForecast")
 FORECAST_URL = ("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=13.75&longitude=100.52"
                 "&hourly=pm2_5&timezone=Asia%2FBangkok&forecast_days=3&past_days=1")
 REFRESH_SECONDS = 3600
-RETRY_SECONDS = 300       # after a failed refresh
+RETRY_SECONDS = 300       # after a failed or unscaled refresh
+STATION_WAIT_SECONDS = 60  # at start, how long to wait for the first station load
 MAX_AGE_SECONDS = 6 * 3600  # an older outlook is hidden, not shown as today
 BKK_TZ = timezone(timedelta(hours=7))
 DAY_LABELS = ["วันนี้", "พรุ่งนี้", "มะรืนนี้"]
@@ -125,15 +127,22 @@ class AirForecast:
         with self.lock:
             self.result = result
         log.info(f"{len(result['days'])} days, ratio {result['ratio']}")
+        return station_avg is not None
 
     def _delay(self, ok):
         return REFRESH_SECONDS if ok else RETRY_SECONDS
 
+    def _wait_for_stations(self):
+        """Give the station thread a moment to load, so the first outlook is scaled."""
+        deadline = time.monotonic() + STATION_WAIT_SECONDS
+        while air.status()["updated_at"] is None and time.monotonic() < deadline:
+            time.sleep(1)
+
     def _loop(self):
+        self._wait_for_stations()
         while True:
             try:
-                self.refresh()
-                ok = True
+                ok = self.refresh()
             except Exception as e:
                 ok = False
                 log.warning(f"refresh error: {e}")

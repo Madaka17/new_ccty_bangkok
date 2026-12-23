@@ -23,7 +23,7 @@
 | เฉลี่ย 24 ชม., รายเขต | AirBKK (กทม.) + Air4Thai (กรมควบคุมมลพิษ) | 10 นาที | `backend/water/air_service.py` → `GET /api/air/stations` |
 | ชั่วโมงล่าสุด | Air4Thai getHistoryData (สถานี กทม. ใช้รหัส `bkp{MeasIndex}t`) | 10 นาที | `backend/water/air_service.py` (`_hourly`, `bkk_1h`) |
 | จังหวัดทั่วประเทศ (การ์ดจังหวัด, หมุดบนแผนที่) | Air4Thai getNewAQI_JSON (ทุกสถานีในไทย) | 10 นาที | `backend/water/air_service.py` → `GET /api/air/national` |
-| 3 วันข้างหน้า | Open-Meteo (แบบจำลอง CAMS, ไม่ต้องใช้ key) | 1 ชม. (ล้มเหลว: ลองใหม่ 5 นาที) | `backend/water/air_forecast.py` → `GET /api/air/forecast` |
+| 3 วันข้างหน้า | Open-Meteo (แบบจำลอง CAMS, ไม่ต้องใช้ key) | 1 ชม. (ล้มเหลวหรือยังไม่มีค่าจุดวัด: ลองใหม่ 5 นาที) | `backend/water/air_forecast.py` → `GET /api/air/forecast` |
 
 **วิธีคิดค่าพยากรณ์:**
 - แบบจำลองมักไม่ตรงกับจุดวัดจริง จึงปรับด้วยอัตราส่วน `ratio = ค่าเฉลี่ย 24 ชม. ของจุดวัด กทม. / ค่าเฉลี่ย 24 ชม. ของแบบจำลองถึงชั่วโมงนี้` (ค่าแบบจำลอง 24 ชั่วโมงที่ผ่านมารวมชั่วโมงนี้, ข้ามค่าว่าง; จำกัด 0.5–2.0; ไม่มีค่าจุดวัดหรือไม่มีค่าแบบจำลองในช่วงนั้น = 1.0)
