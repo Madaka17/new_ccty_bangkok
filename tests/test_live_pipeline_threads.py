@@ -255,6 +255,43 @@ def test_a_frame_from_before_a_reconnect_does_not_freeze_the_picture(make_detect
     assert pipe.shown is not None and pipe.shown < 3.5
 
 
+def _detected(d, seconds_read, detected_s, shown_wait=1.5):
+    """Player with buffer_s = 6: detected video 0.0 .. detected_s queued, reader is seconds_read ahead of 0."""
+    d.buffer_s = 6.0
+    pipe = Pipe()
+    out = queue.Queue()
+    none = {"cars": 0, "motorcycles": 0, "trucks": 0}
+    for k in range(round(detected_s / 0.1) + 1):
+        out.put((b"f", {"total": 0}, round(k * 0.1, 2), none))
+    pipe.newest_out = round(detected_s, 2)
+    pipe.newest_read = seconds_read
+    stop = threading.Event()
+    worker = threading.Thread(target=d._play, args=(out, {"camid": "d"}, stop, pipe), daemon=True)
+    worker.start()
+    wait_for(lambda: pipe.shown is not None, timeout=shown_wait)
+    stop.set()
+    worker.join(2)
+    return pipe
+
+
+def test_the_picture_starts_when_one_second_is_detected_and_buffer_is_read(make_detector):
+    d = make_detector(PicModel())
+    pipe = _detected(d, seconds_read=6.0, detected_s=1.0)   # 6 s read ahead of 1 s detected
+    assert pipe.shown is not None
+
+
+def test_the_picture_waits_when_only_one_second_was_read(make_detector):
+    d = make_detector(PicModel())
+    pipe = _detected(d, seconds_read=1.0, detected_s=1.0, shown_wait=0.5)   # only 1 s read: buffer_s not in hand
+    assert pipe.shown is None
+
+
+def test_the_picture_waits_for_one_second_of_detected_video(make_detector):
+    d = make_detector(PicModel())
+    pipe = _detected(d, seconds_read=6.0, detected_s=0.5, shown_wait=0.5)
+    assert pipe.shown is None
+
+
 def _run_detect(d, raw, seconds=0.3):
     out, pipe, stop = queue.Queue(), Pipe(), threading.Event()
     worker = threading.Thread(target=d._detect_in_order, args=(raw, out, {"camid": "i"}, stop, pipe), daemon=True)
@@ -287,6 +324,113 @@ def test_a_viewer_sends_frames_to_yolo(make_detector, monkeypatch):
     raw.put((np.zeros((4, 4, 3), np.uint8), 0.0))
     _run_detect(d, raw)
     assert len(calls) == 1
+
+
+def _marked(k):
+    """A frame whose first pixel is k, at video time k * 0.04 s."""
+    frame = np.zeros((4, 4, 3), np.uint8)
+    frame[0, 0, 0] = k
+    return frame, k * 0.04
+
+
+def _seen(frame):
+    return frame, PicModel()(frame)[0], 1.0
+
+
+def _start_idle_detect(d, raw, monkeypatch, answer=_seen, pipe=None):
+    sent = []
+    monkeypatch.setattr(d, "_detect_one", lambda frame, stop: sent.append(int(frame[0, 0, 0])) or answer(frame))
+    out, pipe, stop = queue.Queue(), pipe or Pipe(), threading.Event()
+    worker = threading.Thread(target=d._detect_in_order, args=(raw, out, {"camid": "i"}, stop, pipe), daemon=True)
+    worker.start()
+    return sent, stop, worker
+
+
+def test_frames_held_while_idle_go_to_detection_first_oldest_first(make_detector, monkeypatch):
+    d = make_detector(PicModel())
+    d.buffer_s = 0.5
+    d.last_viewer = 0.0                       # idle: the newest frames are held, nothing goes to YOLO
+    raw = queue.Queue()
+    for k in range(40):                       # 0.00 .. 1.56 s of video while nobody watches
+        raw.put(_marked(k))
+    sent, stop, worker = _start_idle_detect(d, raw, monkeypatch)
+    assert wait_for(raw.empty)
+    time.sleep(0.1)
+    assert sent == []
+    d.mark_viewer()
+    for k in range(40, 48):                   # newer frames arrive once the viewer is there
+        raw.put(_marked(k))
+    assert wait_for(lambda: 47 in sent)
+    stop.set()
+    worker.join(2)
+    held = [k for k in sent if k < 40]
+    assert held and sent[:len(held)] == held
+    assert sent == sorted(sent) and len(set(sent)) == len(sent)     # held frames first, then the new ones, in video order
+    assert sent[len(held):] == list(range(40, 48))
+    assert (39 - held[0]) * 0.04 <= d.buffer_s + 0.04 + 1e-9        # no more than buffer_s of video was kept
+
+
+def test_a_video_restart_while_idle_clears_what_was_held(make_detector, monkeypatch):
+    d = make_detector(PicModel())
+    d.buffer_s = 0.5
+    d.last_viewer = 0.0
+    raw = queue.Queue()
+    for k in range(10):                       # the old connection: video 5.00 .. 5.36
+        frame, _ = _marked(k)
+        raw.put((frame, 5.0 + k * 0.04))
+    sent, stop, worker = _start_idle_detect(d, raw, monkeypatch)
+    assert wait_for(raw.empty)
+    time.sleep(0.1)
+    for k in range(100, 110):                 # the stream restarted: video from 0.00 again
+        raw.put(_marked(k))
+    assert wait_for(raw.empty)
+    time.sleep(0.1)
+    d.mark_viewer()
+    assert wait_for(lambda: len(sent) >= 10)
+    time.sleep(0.2)
+    stop.set()
+    worker.join(2)
+    assert sent == list(range(100, 110))      # nothing from before the restart
+
+
+@pytest.mark.parametrize("case", ["no frame for a while", "stuck camera"])
+def test_video_held_from_before_an_outage_is_not_played_as_live(make_detector, monkeypatch, case):
+    d = make_detector(PicModel())
+    d.last_viewer = 0.0
+    if case == "no frame for a while":
+        monkeypatch.setattr(yolo_detector, "FROZEN_S", 0.2)
+    raw, pipe = queue.Queue(), Pipe()
+    for k in range(5):
+        raw.put(_marked(k))
+    sent, stop, worker = _start_idle_detect(d, raw, monkeypatch, pipe=pipe)
+    assert wait_for(raw.empty)
+    time.sleep(0.4)                           # the camera went away
+    pipe.frozen = case == "stuck camera"
+    d.mark_viewer()
+    time.sleep(0.2)
+    raw.put(_marked(9))
+    assert wait_for(lambda: sent)
+    stop.set()
+    worker.join(2)
+    assert sent == [9]
+
+
+def test_held_video_is_dropped_when_yolo_turns_out_to_be_off(make_detector, monkeypatch):
+    d = make_detector(PicModel())             # a local model: one frame in flight
+    d.last_viewer = 0.0
+    raw = queue.Queue()
+    for k in range(5):
+        raw.put(_marked(k))
+    sent, stop, worker = _start_idle_detect(d, raw, monkeypatch, answer=lambda frame: None)
+    assert wait_for(raw.empty)
+    time.sleep(0.1)
+    d.mark_viewer()
+    assert wait_for(lambda: sent)
+    raw.put(_marked(9))
+    assert wait_for(lambda: 9 in sent)
+    stop.set()
+    worker.join(2)
+    assert sent == [0, 9]
 
 
 def test_the_first_raw_picture_shows_before_any_video_is_played(make_detector):

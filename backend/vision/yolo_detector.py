@@ -28,7 +28,8 @@ from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
                                             frame_video_time)
-from backend.vision.live_pipeline import JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, FrozenCheck, Pipe, PlayerClock, shrink
+from backend.vision.live_pipeline import (FROZEN_S, JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, FrozenCheck, Pipe,
+                                          PlayerClock, shrink)
 from backend.core.log import get_logger
 
 log = get_logger("AI")
@@ -48,7 +49,7 @@ def stream_answers(url):
 
 
 class VehicleDetectorYOLO11x:
-    # no viewer for this long: frames are dropped instead of sent to YOLO
+    # no viewer for this long: the newest buffer_s of frames is kept (not sent to YOLO) so a viewer's picture starts at once
     LIVE_IDLE_S = float(os.getenv("AI_LIVE_IDLE_S", "60"))
 
     def __init__(self, model_path=None, target_fps=10.0, conf_threshold=0.15, vehicle_log=None, load_models=True,
@@ -682,6 +683,8 @@ class VehicleDetectorYOLO11x:
         # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
         tracker = VehicleTracker()
         inflight = deque()     # (video time, future), oldest first: results are consumed in this order
+        held = deque()         # (frame, video time): the newest buffer_s of video while nobody watches; a viewer's picture starts from it at once
+        held_at = 0.0          # monotonic time the newest held frame came
         last_sent = None       # video time of the frame sent to detection last
         was_idle = False
         try:
@@ -691,12 +694,21 @@ class VehicleDetectorYOLO11x:
                     continue
                 if not self.watched() and not inflight:
                     try:
-                        raw.get(timeout=0.5)     # discard: nobody is watching, YOLO stays free
+                        frame, video_t = raw.get(timeout=0.5)     # nobody is watching: YOLO stays free, the newest buffer_s is kept
                     except queue.Empty:
                         pass
+                    else:
+                        if held and (video_t < held[-1][1] or video_t - held[-1][1] > JUMP_S):
+                            held.clear()                          # the stream restarted: what was held is from before it
+                        held.append((frame, video_t))
+                        held_at = time.monotonic()
+                        while len(held) > 1 and video_t - held[1][1] >= self.buffer_s:
+                            held.popleft()
                     was_idle = True
                     continue
                 if was_idle:
+                    if pipe.frozen or time.monotonic() - held_at > FROZEN_S:
+                        held.clear()             # the camera went away while nobody watched: this is old video, not live
                     tracker = VehicleTracker()   # old tracks are stale after the idle gap
                     was_idle = False
                 # 4 frames in flight on the AI worker, 1 on a local GPU; read each loop, the model can change
@@ -704,7 +716,7 @@ class VehicleDetectorYOLO11x:
                 limit = (4 if self.engine is self else 2) if self.engine.model is not None and is_remote(self.engine.model) else 1
                 if len(inflight) < limit:
                     try:
-                        frame, video_t = raw.get(timeout=0.05 if inflight else 0.5)
+                        frame, video_t = held.popleft() if held else raw.get(timeout=0.05 if inflight else 0.5)
                     except queue.Empty:
                         pass
                     else:
@@ -723,6 +735,8 @@ class VehicleDetectorYOLO11x:
                     continue
                 inflight.popleft()
                 tracker = self._publish_in_order(fut, video_t, tracker, cam_info, stop_event, out, pipe)
+                if pipe.yolo_off:
+                    held.clear()     # by the time YOLO is back this is old video
         finally:
             pool.shutdown(wait=False)
 
@@ -858,7 +872,10 @@ class VehicleDetectorYOLO11x:
                     pending = None
                     continue
                 skip_to = None
-            if clock.step(video_t, buffered) != SHOW:
+            ahead = buffered     # video read but not detected yet is in hand too, once the player has started on detected video
+            if buffered >= clock.rebuffer_s and pipe.newest_read is not None:
+                ahead = max(buffered, pipe.newest_read - video_t)
+            if clock.step(video_t, ahead) != SHOW:
                 time.sleep(0.005)
                 continue
             now = time.monotonic()
