@@ -16,6 +16,8 @@ def test_six_regions_hold_77_provinces():
 @pytest.mark.parametrize("raw, name", [
     ("ชลบุรี", "ชลบุรี"), ("จ.ชลบุรี", "ชลบุรี"), ("จังหวัดปทุมธานี", "ปทุมธานี"),
     ("กรุงเทพฯ", "กรุงเทพมหานคร"), ("อยุธยา", "พระนครศรีอยุธยา"), ("Pattaya", ""), ("", ""), (None, ""),
+    # Air4Thai misspells these two: a vowel and a mark swapped in กาฬสินธุ์ (escaped so the order survives editing), and an extra ิ
+    ("\u0e01\u0e32\u0e2c\u0e2a\u0e34\u0e19\u0e18\u0e4c\u0e38", "กาฬสินธุ์"), ("ประจวบคิรีขันธ์", "ประจวบคีรีขันธ์"),
 ])
 def test_normalize(raw, name):
     assert t.normalize(raw) == name

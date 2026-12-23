@@ -1,4 +1,4 @@
-"""PM2.5 / AQI for Bangkok and the surrounding provinces.
+"""PM2.5 / AQI for Bangkok and the surrounding provinces (status), and for all of Thailand (national).
 
 Sources, both official and keyless:
 - AirBKK (BMA Air Quality & Noise Management Division): the ~86 BMA stations.
@@ -16,6 +16,7 @@ import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from backend.core import thai_regions
 from backend.core.log import get_logger
 from backend.core.tls import extra_ca_context
 
@@ -95,10 +96,10 @@ def _get(url, body=None):
 
 
 def _item(source, sid, name, area, province, lat, lon, pm25, pm10, ts, now, extra=None):
-    """One station in the shape the UI and chat read; None if it is outside the area or offline."""
+    """One station in the shape the UI and chat read; None if it is outside Thailand or offline."""
     if pm25 is None or ts is None or lat is None or lon is None:
         return None
-    if not (BBOX[0] <= lat <= BBOX[2] and BBOX[1] <= lon <= BBOX[3]):
+    if not thai_regions.in_thailand(lat, lon):
         return None
     if not (-3600 <= now - ts <= MAX_AGE_H * 3600):
         return None
@@ -110,7 +111,7 @@ def _item(source, sid, name, area, province, lat, lon, pm25, pm10, ts, now, extr
         "source_label": SOURCES[source],
         "name": (name or "").strip(),
         "area": (area or "").strip(),
-        "province": (province or "").strip().replace("กรุงเทพฯ", "กรุงเทพมหานคร"),
+        "province": thai_regions.normalize(province) or (province or "").strip(),
         "lat": lat, "lng": lon,
         "pm25": round(pm25, 1),
         "pm25_aqi": aqi,
@@ -206,7 +207,7 @@ def _load_air4thai(now, skip_bma, bma_items=None, feed=None):
             lat, lon = float(s["lat"]), float(s["long"])
         except (KeyError, TypeError, ValueError):
             continue
-        if BBOX[0] <= lat <= BBOX[2] and BBOX[1] <= lon <= BBOX[3]:
+        if thai_regions.in_thailand(lat, lon):
             if skip_bma and _is_bma_twin(lat, lon, bma_items):
                 continue
             stations.append((s, lat, lon))
@@ -234,11 +235,36 @@ def _load_air4thai(now, skip_bma, bma_items=None, feed=None):
     return items
 
 
+def _in_box(it):
+    """In Bangkok and the provinces next to it: the area status() and the alerts speak for."""
+    return BBOX[0] <= it["lat"] <= BBOX[2] and BBOX[1] <= it["lng"] <= BBOX[3]
+
+
+NATIONAL_FIELDS = ("id", "name", "area", "province", "lat", "lng", "pm25", "level", "label", "color", "ts",
+                   "source_label", "pm25_1h", "pm25_1h_ts")
+
+
+def province_ranking(items):
+    """One row per known province (one of the 77): the mean of its stations' 24 h means, highest first."""
+    groups = {}
+    for it in items:
+        if thai_regions.region_of(it.get("province")):
+            groups.setdefault(it["province"], []).append(it["pm25"])
+    rows = []
+    for province, vals in groups.items():
+        pm25 = round(sum(vals) / len(vals), 1)
+        lv = LEVELS[_pm25_band(pm25)]
+        rows.append({"province": province, "region": thai_regions.region_of(province), "pm25": pm25,
+                     "points": len(vals), "level": lv["level"], "label": lv["label"], "color": lv["color"]})
+    return sorted(rows, key=lambda r: (-r["pm25"], r["province"]))
+
+
 class AirService:
     def __init__(self):
         self.lock = threading.Lock()
-        self.by_source = {}  # source -> last good list of items
-        self.items = []
+        self.by_source = {}  # source -> last good list of items, all of Thailand
+        self.items = []  # Bangkok and nearby, sorted: status() and the alerts
+        self.wide = []  # all of Thailand, sorted: national()
         self.updated_at = None
         self.source_ts = None
         self.error = None
@@ -268,17 +294,19 @@ class AirService:
             ids = [f"bkp{it['id'].split(':')[1]}t" for it in by_source["bma"]]
             by_source["bma"] = _with_hourly(by_source["bma"], _hourly([i for i in ids if i in relayed], now))
 
-        items = [it for src in by_source.values() for it in src]
-        items.sort(key=lambda i: -i["pm25"])
+        wide = sorted((it for src in by_source.values() for it in src), key=lambda i: -i["pm25"])
+        items = [i for i in wide if _in_box(i)]
         latest = max((i["ts"] for i in items), default=None)
         with self.lock:
             self.by_source = by_source
             self.items = items
+            self.wide = wide
             self.updated_at = now
             self.source_ts = latest
             self.error = "; ".join(errors) or None
-        counts = ", ".join(f"{k} {len(v)}" for k, v in by_source.items())
-        log.info(f"{len(items)} stations ({counts}), max PM2.5 {items[0]['pm25'] if items else '-'} µg/m³")
+        counts = ", ".join(f"{k} {sum(map(_in_box, v))}" for k, v in by_source.items())
+        log.info(f"{len(items)} stations ({counts}), max PM2.5 {items[0]['pm25'] if items else '-'} µg/m³, "
+                 f"{len(wide)} nationwide")
         if len(errors) == len(SOURCES):
             raise RuntimeError(self.error)
 
@@ -298,11 +326,19 @@ class AirService:
             counts = {}
             for it in items:
                 counts[it["level"]] = counts.get(it["level"], 0) + 1
-            sources = {k: {"label": SOURCES[k], "count": len(v)} for k, v in self.by_source.items()}
+            sources = {k: {"label": SOURCES[k], "count": sum(map(_in_box, v))} for k, v in self.by_source.items()}
             avg = round(sum(i["pm25"] for i in items) / len(items), 1) if items else None
             return {"updated_at": self.updated_at, "source_ts": self.source_ts, "error": self.error,
                     "total": len(items), "avg_pm25": avg, "bkk_1h": bkk_1h(items, int(time.time())),
                     "counts": counts, "sources": sources, "items": items}
+
+    def national(self):
+        with self.lock:
+            wide = list(self.wide)
+            updated_at, error = self.updated_at, self.error
+        items = [{k: it[k] for k in NATIONAL_FIELDS if k in it} for it in wide]
+        return {"updated_at": updated_at, "error": error, "total": len(items), "items": items,
+                "provinces": province_ranking(items)}
 
 
 air = AirService()

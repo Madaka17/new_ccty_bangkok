@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import AirPage, { NowCard } from './AirPage.jsx';
+import AirPage, { NowCard, ProvinceCard } from './AirPage.jsx';
 
 // Local 14:05 on 26 Nov 2026 as a unix time, so the page's HH:MM is 14:05 in any zone the tests run in
 const T_1H = new Date(2026, 10, 26, 14, 5).getTime() / 1000;
@@ -41,5 +41,42 @@ describe('AirPage district ranking', () => {
     const html = renderToStaticMarkup(<AirPage isActive={false} onNavigate={() => {}} />);
     expect(html).toContain('เขตที่ฝุ่นมากที่สุด');
     expect(html).toContain('ค่าเฉลี่ย 24 ชม.');
+  });
+});
+
+describe('AirPage now card layout', () => {
+  const html = renderToStaticMarkup(<NowCard avg={AVG} hourly={{ pm25: 33.3, points: 4, ts: T_1H }} />);
+
+  it('shows the latest hour and the 24 h mean as numbers of the same size on one line each', () => {
+    expect(html).toMatch(/class="text-2xl[^"]*"[^>]*>33\.3</);
+    expect(html).toMatch(/class="text-2xl[^"]*"[^>]*>20</);
+  });
+
+  it('keeps each label on one line', () => {
+    expect(html).toMatch(/whitespace-nowrap">ชั่วโมงล่าสุด/);
+    expect(html).toMatch(/whitespace-nowrap">เฉลี่ย 24 ชม\./);
+  });
+});
+
+describe('AirPage province card', () => {
+  const PROVINCES = Array.from({ length: 12 }, (_, i) => ({
+    province: `จังหวัด${i}`, region: 'ภาคกลาง', pm25: 50 - i, points: 2,
+    level: 'unhealthy', label: 'เริ่มมีผลต่อสุขภาพ', color: '#FF8C00',
+  }));
+
+  it('is hidden when the nationwide request has not arrived or failed', () => {
+    expect(renderToStaticMarkup(<ProvinceCard national={null} />)).toBe('');
+    expect(renderToStaticMarkup(<ProvinceCard national={undefined} />)).toBe('');
+  });
+
+  it('lists the top 10 provinces with a show-all button and the station count in each title', () => {
+    const html = renderToStaticMarkup(<ProvinceCard national={{ provinces: PROVINCES }} />);
+    expect(html).toContain('จังหวัดที่ฝุ่นมากที่สุด');
+    expect(html).toContain('ค่าเฉลี่ย 24 ชม. ทั่วประเทศ');
+    expect(html).toContain('>จังหวัด9<');
+    expect(html).not.toContain('>จังหวัด10<');
+    expect(html).toContain('ดูทุกจังหวัด');
+    expect(html).toContain('title="จังหวัด0 · 2 จุดวัด"');
+    expect(html).toContain('หลายจังหวัดมีจุดวัดเดียว ค่าอาจไม่แทนทั้งจังหวัด');
   });
 });
