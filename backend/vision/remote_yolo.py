@@ -19,6 +19,7 @@ import cv2
 import requests
 
 from backend.core.instance import BASE_DIR, alternate_model_rel
+from backend.vision.mps import on_mps
 from backend.vision.yolo_switch import NOT_ALLOWED, YoloOff, yolo_allowed
 
 TIMEOUT = (1, 10)        # connect, read seconds
@@ -104,8 +105,9 @@ class RemoteYolo:
 
 def load_yolo(path, local_factory=None, get=requests.get):
     """The model for a weights file: remote when AI_WORKER_URL is set, else a local ultralytics YOLO
-    (local_factory, when given, builds the local one). Remote: sends the spelling ("x.pt" or "weights/x.pt")
-    that the worker lists, so this side and the worker can move to weights/ at different times."""
+    (local_factory, when given, builds the local one; on an Apple Silicon Mac it runs on MPS). Remote: sends
+    the spelling ("x.pt" or "weights/x.pt") that the worker lists, so this side and the worker can move to
+    weights/ at different times."""
     url = worker_url()
     if url:
         rel = os.path.relpath(os.path.abspath(path), BASE_DIR).replace(os.sep, "/")
@@ -117,7 +119,7 @@ def load_yolo(path, local_factory=None, get=requests.get):
         raise YoloOff(NOT_ALLOWED)
     if local_factory is None:
         from ultralytics import YOLO as local_factory
-    return local_factory(path)
+    return on_mps(local_factory(path))
 
 
 WEIGHTS_CACHE_S = 60.0

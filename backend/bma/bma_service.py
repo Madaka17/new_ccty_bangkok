@@ -24,6 +24,7 @@ from backend.bma.bma_session import BmaSession
 from backend.core.env_flags import flag_on
 
 from backend.vision.yolo_switch import YoloOff
+from backend.vision.mps import on_mps
 from backend.core.instance import BASE_DIR, model_path  # project root
 from backend.core.instance import thai_font
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
@@ -227,7 +228,7 @@ class BmaScanner:
             m_path = model_path('yolo26x.pt')
             if not os.path.exists(m_path):
                 m_path = 'yolo26m.pt'   # stock name: ultralytics downloads it
-            self._local_model = YOLO(m_path)
+            self._local_model = on_mps(YOLO(m_path))
         r = self._local_model(img, conf=0.08, classes=[0, 1, 2, 3, 5, 7], imgsz=960, verbose=False)[0]
         return [(int(c), float(cf), int(x1), int(y1), int(x2), int(y2))
                 for (x1, y1, x2, y2), cf, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]

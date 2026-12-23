@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from backend.core.log import get_logger
+from backend.vision.mps import free_mps
 
 log = get_logger("YOLO")
 
@@ -107,6 +108,7 @@ class YoloSwitch:
                 self.cuda.empty_cache()
         except Exception:  # noqa: BLE001
             pass
+        free_mps()
 
     def set(self, enabled):
         enabled = bool(enabled)
