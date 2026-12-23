@@ -232,6 +232,22 @@ def test_the_in_flight_limit_follows_the_model_in_use(make_detector):
     d.stop_event.set()
 
 
+def test_with_the_live_worker_down_a_local_main_model_gets_one_frame_at_a_time(make_detector, monkeypatch):
+    """Four fallback frames queued on model_lock made the measured latency 4x too long, and the picture as slow."""
+    d = make_detector(PicModel(delay=lambda k: 0.05))
+    down = PicModel(remote=True, yolo_off=True)
+    down.rel_path = "weights/yolo26m.pt"
+    d.live_model = down
+    pipes = []
+    monkeypatch.setattr(yolo_detector, "Pipe", lambda: pipes.append(Pipe()) or pipes[-1])
+    d.start_stream("https://cams.example/fb.m3u8", {"camid": "fb"})
+    assert wait_for(lambda: d.get_stats()["active"])
+    time.sleep(1.0)      # the first frames, sent before any answer, are through
+    assert pipes[0].answered_remote is False
+    assert 0.05 <= pipes[0].detect_s < 0.12
+    d.stop_event.set()
+
+
 def test_a_frame_from_before_a_reconnect_does_not_freeze_the_picture(make_detector):
     # A reconnect restarts video time at 0: a frame left from the old connection (9.72) then sits ahead of every
     # new one (newest 3.36), so "video in hand" was negative for ever and the player, queue and reader all stopped.

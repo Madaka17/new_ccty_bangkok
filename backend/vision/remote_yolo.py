@@ -6,6 +6,8 @@ through load_yolo(), gets a RemoteYolo, and calls it exactly like a local model:
 returns a list of ultralytics Results with boxes / probs / names. The images go to the worker as PNG (lossless: a JPEG round trip, even at quality 100, changes
 YOLO results on the small 352x288 BMA frames); the
 Results are rebuilt here on the CPU, so the detector, the trackers and the patrols work unchanged.
+The live camera pictures use a second worker (AI_LIVE_WORKER_URL, live_yolo): images are shrunk to LIVE_SIDE and sent
+as JPEG, so the Wi-Fi hop is short; the boxes come back scaled to the original picture.
 
 When the worker cannot be reached every call raises YoloOff, which callers already treat as "YOLO is off".
 After a failure the worker is left alone for BREAKER_S seconds, so threads do not queue behind the timeout.
@@ -24,22 +26,29 @@ from backend.vision.yolo_switch import NOT_ALLOWED, YoloOff, yolo_allowed
 TIMEOUT = (1, 10)        # connect, read seconds
 BREAKER_S = 30.0
 PNG_LEVEL = 1          # fastest lossless compression
+LIVE_SIDE = 640        # longest side of a live picture sent to the live worker
+LIVE_JPEG_QUALITY = 95
 OFFLINE = "AI worker offline"
+
+
+def _url(env, name):
+    """The variable without a trailing slash, or None when unset or empty."""
+    return (env.get(name) or "").strip().rstrip("/") or None
 
 
 def worker_url(env=os.environ):
     """AI_WORKER_URL without a trailing slash, or None when unset or empty."""
-    url = (env.get("AI_WORKER_URL") or "").strip().rstrip("/")
-    return url or None
+    return _url(env, "AI_WORKER_URL")
 
 
 class RemoteYolo:
     remote = True
 
-    def __init__(self, rel_path, url, token, post=requests.post, clock=time.monotonic):
+    def __init__(self, rel_path, url, token, post=requests.post, clock=time.monotonic, live_side=None):
         self.rel_path = rel_path
         self.url = url.rstrip("/")
         self.token = token
+        self.live_side = live_side      # set: send JPEG, longest side capped here; None: PNG as is
         self._post = post
         self._clock = clock
         self._names = None
@@ -70,10 +79,18 @@ class RemoteYolo:
                 raise YoloOff(OFFLINE)
         files = {}
         for i, img in enumerate(images):
-            ok, buf = cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, PNG_LEVEL])
+            sh, sw = self._sent_hw(img)
+            if (sh, sw) != img.shape[:2]:
+                img = cv2.resize(img, (sw, sh), interpolation=cv2.INTER_LINEAR)
+            if self.live_side is None:
+                ok, buf = cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, PNG_LEVEL])
+                kind, mime = "png", "image/png"
+            else:
+                ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, LIVE_JPEG_QUALITY])
+                kind, mime = "jpg", "image/jpeg"
             if not ok:
                 raise ValueError("cannot encode image")
-            files[f"image{i}"] = (f"{i}.png", buf.tobytes(), "image/png")
+            files[f"image{i}"] = (f"{i}.{kind}", buf.tobytes(), mime)
         meta = json.dumps({"model": self.rel_path, "kwargs": kwargs})
         try:
             reply = self._post(f"{self.url}/predict", data={"meta": meta}, files=files,
@@ -92,14 +109,36 @@ class RemoteYolo:
             self._names = names
         return rows
 
+    def _sent_hw(self, img):
+        """Height and width the image is sent at: its longest side capped at live_side, aspect kept."""
+        h, w = img.shape[:2]
+        if self.live_side is None or max(h, w) <= self.live_side:
+            return h, w
+        f = self.live_side / max(h, w)
+        return round(h * f), round(w * f)
+
     def _result(self, img, row):
         import torch
         from ultralytics.engine.results import Results
         boxes = row.get("boxes")
         probs = row.get("probs")
+        if boxes is not None:
+            boxes = torch.tensor(boxes, dtype=torch.float32).reshape(-1, 6)
+            sh, sw = self._sent_hw(img)
+            boxes[:, [0, 2]] *= img.shape[1] / sw     # back to the original picture's pixels
+            boxes[:, [1, 3]] *= img.shape[0] / sh
         return Results(img, path="", names=self._names,
-                       boxes=None if boxes is None else torch.tensor(boxes, dtype=torch.float32).reshape(-1, 6),
+                       boxes=boxes,
                        probs=None if probs is None else torch.tensor(probs, dtype=torch.float32))
+
+
+def live_yolo(env=os.environ):
+    """The live camera pictures' model on the AI live worker (AI_LIVE_WORKER_URL), or None when it is not set."""
+    url = _url(env, "AI_LIVE_WORKER_URL")
+    if url is None:
+        return None
+    return RemoteYolo("weights/" + (env.get("AI_LIVE_MODEL") or "yolo26m.pt"), url,
+                      env.get("AI_LIVE_WORKER_TOKEN") or "", live_side=LIVE_SIDE)
 
 
 def load_yolo(path, local_factory=None, get=requests.get):

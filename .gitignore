@@ -13,6 +13,7 @@ __pycache__/
 # Large Model Weights (YOLO auto-downloads if missing, avoids GitHub 100MB limit)
 *.pt
 *.onnx
+*.mlpackage/
 *.engine
 
 # Dependencies

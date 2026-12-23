@@ -223,3 +223,41 @@ def test_load_yolo_sends_the_spelling_the_worker_lists(monkeypatch):
     remote_yolo._weights_cache.clear()
     get = FakeGet(Reply(200, {"ok": True, "loaded": [], "weights": ["weights/yolo26x.pt"]}))
     assert load_yolo(os.path.join(BASE_DIR, "weights", "yolo26x.pt"), get=get).rel_path == "weights/yolo26x.pt"
+
+
+def test_live_side_sends_a_jpeg_at_live_size_and_scales_boxes_back():
+    import cv2
+    reply = Reply(200, {"names": NAMES, "results": [{"boxes": [[100, 50, 300, 200, 0.9, 2]], "probs": None}]})
+    post = FakePost(reply)
+    r = RemoteYolo("weights/yolo26m.pt", "http://pc:8100", "secret", post=post, live_side=640)(img(720, 1280))
+    name, data, mime = post.calls[0]["files"]["image0"]
+    sent = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    assert (name, mime, sent.shape) == ("0.jpg", "image/jpeg", (360, 640, 3))
+    assert r[0].boxes.xyxy.tolist() == [[200, 100, 600, 400]]
+    assert r[0].orig_shape == (720, 1280)
+
+
+def test_live_side_does_not_enlarge_a_small_image():
+    import cv2
+    post = FakePost(boxes_reply())
+    RemoteYolo("yolo26m.pt", "http://pc:8100", "secret", post=post, live_side=640)(img(240, 320))
+    _, data, _ = post.calls[0]["files"]["image0"]
+    assert cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR).shape == (240, 320, 3)
+
+
+def test_default_still_sends_png():
+    post = FakePost(boxes_reply())
+    make(post)(img())
+    assert post.calls[0]["files"]["image0"][0] == "0.png"
+
+
+def test_live_yolo_unset_is_none():
+    assert remote_yolo.live_yolo({}) is None
+    assert remote_yolo.live_yolo({"AI_LIVE_WORKER_URL": "  "}) is None
+
+
+def test_live_yolo_reads_its_own_url_model_and_token():
+    live = remote_yolo.live_yolo({"AI_LIVE_WORKER_URL": "http://mac:8100/", "AI_LIVE_WORKER_TOKEN": "tok"})
+    assert (live.rel_path, live.url, live.token, live.live_side) == ("weights/yolo26m.pt", "http://mac:8100", "tok", 640)
+    other = remote_yolo.live_yolo({"AI_LIVE_WORKER_URL": "http://mac:8100", "AI_LIVE_MODEL": "yolo26s.pt"})
+    assert other.rel_path == "weights/yolo26s.pt" and other.token == ""
