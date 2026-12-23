@@ -377,6 +377,11 @@ export async function fetchAirForecast() {
   return res.json();
 }
 
+// PM2.5 for every station in Thailand (map pins) and the 24 h mean per province; the PM2.5 page and map
+export async function fetchAirNational() {
+  return fetchJson('/api/air/national', 'air_national');
+}
+
 // PM2.5 by road (the road page); null until the server's first read (202)
 export async function fetchRoadAir() {
   const res = await fetch('/api/air/roads');

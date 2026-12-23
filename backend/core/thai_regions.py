@@ -49,7 +49,9 @@ PROVINCES = {
 }
 _REGION = dict(PROVINCES.values())
 _ALIASES = {"กรุงเทพ": BANGKOK, "กรุงเทพฯ": BANGKOK, "กทม": BANGKOK, "กทม.": BANGKOK, "Bangkok": BANGKOK,
-            "อยุธยา": "พระนครศรีอยุธยา"}
+            "อยุธยา": "พระนครศรีอยุธยา",
+            "กาฬสิน\u0e18\u0e4c\u0e38": "กาฬสินธุ์",  # Air4Thai: ์ before ุ (escaped so the wrong order survives editing)
+            "ประจวบคิรีขันธ์": "ประจวบคีรีขันธ์"}
 # Names found anywhere in a text: only the long ones, since short ones sit inside other words
 # (ตาก in ตากสิน, เลย in "เลยแยก", แพร่ in เผยแพร่)
 _LONG_NAMES = sorted((n for n in _REGION if len(n) >= 5), key=len, reverse=True)

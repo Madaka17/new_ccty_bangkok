@@ -64,6 +64,7 @@ ROUTES = [  # (router module, attribute the handler reads, path)
     ("traffic", "analytics_service", "/api/analytics/summary"),
     ("water", "water_service", "/api/water/summary"),
     ("weather", "air", "/api/air/stations"),
+    ("weather", "air", "/api/air/national"),
     ("flood", "flood_roads", "/api/flood/status"),
     ("flood", "traffy_reports", "/api/flood/reports"),
     ("insights", "news_feed", "/api/news?kind=flood"),

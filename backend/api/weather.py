@@ -30,6 +30,11 @@ def air_stations(request: Request):
     """PM2.5 / AQI per monitoring station in Bangkok + surrounding provinces (Air4Thai)."""
     return cached_json(request, ("air/stations",), air.status)
 
+@router.get("/api/air/national")
+def air_national(request: Request):
+    """PM2.5 for every station in Thailand (Air4Thai) for the map, and the 24 h mean per province."""
+    return cached_json(request, ("air/national",), air.national)
+
 @router.get("/api/air/forecast")
 def air_forecast_route(request: Request):
     """PM2.5 outlook for today, tomorrow and the day after, scaled to the live stations (air_forecast.py).
