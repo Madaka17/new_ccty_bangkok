@@ -138,8 +138,9 @@ def _epoch(value):
 
 
 def _is_live(ts, now=None):
-    """A reading is live while it is at most STALE_MINUTES old by the clock; no timestamp is not live."""
-    return bool(ts) and (time.time() if now is None else now) - ts <= STALE_MINUTES * 60
+    """A reading is live while it is at most STALE_MINUTES old by the clock; no timestamp is not live, and one
+    more than an hour in the future is not trusted either."""
+    return bool(ts) and -3600 <= (time.time() if now is None else now) - ts <= STALE_MINUTES * 60
 
 
 def _num(value):
