@@ -163,7 +163,7 @@ def _river_level(diff_text, storage_pct, diff_bank):
         return "overflow"
     if diff_bank is not None and diff_bank <= 0.5:
         return "high"
-    if storage_pct is not None and storage_pct >= 90:
+    if storage_pct is not None and storage_pct >= 80:   # the published "น้ำมาก" starts at 80 % of the bank
         return "high"
     if storage_pct is not None and storage_pct < 10:
         return "low"
