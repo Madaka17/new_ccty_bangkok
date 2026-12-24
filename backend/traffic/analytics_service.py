@@ -253,7 +253,7 @@ def _flood_section():
         "updated_at": w.get("updated_at"),
         "stale": w.get("stale"),
         "station_counts": {"river": w.get("river_counts"), "canal": w.get("canal_counts"), "canal_total": w.get("canal_total")},
-        "flood_roads": {k: roads.get(k) for k in ("flooding", "slight", "normal")},
+        "flood_roads": {k: roads.get(k) for k in ("flooding", "slight", "normal")} if w.get("flood_roads") is not None else None,
         "alert_stations": sorted(alert, key=lambda s: (s["level"] != "overflow", -(s["storage_pct"] or 0)))[:20],
         "urgent_districts": urgent[:12],
         "prediction": prediction,

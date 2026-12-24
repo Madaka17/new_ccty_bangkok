@@ -39,10 +39,13 @@ def water_context(w):
     if not w:
         return ["ข้อมูลน้ำท่วม/ฝน: ยังโหลดไม่สำเร็จ"]
     lines = [f"สถานการณ์น้ำและฝน (อัปเดต {time.strftime('%H:%M', time.localtime(w['updated_at']))}):"]
-    roads = w.get("flood_roads") or {}
-    lines.append(f"เซ็นเซอร์น้ำท่วมถนน กทม.: ท่วม {roads.get('flooding', 0)} จุด, ท่วมเล็กน้อย {roads.get('slight', 0)} จุด, ปกติ {roads.get('normal', 0)} จุด")
-    for r in (roads.get("items") or [])[:6]:
-        lines.append(f"  - {r['name']} เขต{r['district']}: {r['depth_cm']:.0f} ซม.")
+    roads = w.get("flood_roads")
+    if roads is None:
+        lines.append("เซ็นเซอร์น้ำท่วมถนน กทม.: ยังไม่มีข้อมูล")
+    else:
+        lines.append(f"เซ็นเซอร์น้ำท่วมถนน กทม.: ท่วม {roads.get('flooding', 0)} จุด, ท่วมเล็กน้อย {roads.get('slight', 0)} จุด, ปกติ {roads.get('normal', 0)} จุด")
+        for r in (roads.get("items") or [])[:6]:
+            lines.append(f"  - {r['name']} เขต{r['district']}: {r['depth_cm']:.0f} ซม.")
     rc, cc = w.get("river_counts", {}), w.get("canal_counts", {})
     lines.append(f"แม่น้ำ: ล้นตลิ่ง {rc.get('overflow', 0)} สถานี ใกล้เต็ม {rc.get('high', 0)} สถานี | คลอง: ล้น {cc.get('overflow', 0)} ใกล้เต็ม {cc.get('high', 0)} จาก {w.get('canal_total', 0)}")
     for r in [x for x in w.get("river", []) + w.get("canals", []) if x["level"] in ("overflow", "high")][:8]:

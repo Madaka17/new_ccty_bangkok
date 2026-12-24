@@ -697,7 +697,7 @@ def _zone_watch(zones, river, canals, roads, rain_warnings, radius_km=9.0):
         near = lambda r: _km(z["lat"], z["lng"], r.get("lat"), r.get("lng")) <= radius_km
         z["stations_overflow"] = [r["name"] for r in river + canals if r["level"] == "overflow" and near(r)][:4]
         z["stations_high"] = [r["name"] for r in river + canals if r["level"] == "high" and near(r)][:4]
-        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in roads.get("items", []) if near(r)][:4]
+        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in (roads or {}).get("items", []) if near(r)][:4]
         if z["id"].startswith("bkk"):
             in_zone = lambda w: w.get("province") == "กรุงเทพมหานคร" and any(a in (w.get("district") or "") for a in z["areas"].split())
         else:
@@ -786,7 +786,7 @@ def _build_summary():
 
     river = _mark_stale_rivers(parts.get("river", []))
     canals = parts.get("canals", [])
-    roads = parts.get("flood_roads", {"flooding": 0, "slight": 0, "normal": 0, "items": []})
+    roads = parts.get("flood_roads")     # None when ThaiWater's road list failed: no data, not zero flooded roads
     weather = _zone_watch(parts.get("weather", []), river, canals, roads, parts.get("rain", []))
     return {
         "updated_at": int(time.time()),
