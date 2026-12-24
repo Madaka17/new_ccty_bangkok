@@ -20,6 +20,9 @@ export function waterCheck(water, flood) {
   if (flood && flood.total !== 0) flooding = (flood.counts?.flood || 0) + (flood.counts?.slight || 0);
   else if (roads) flooding = (roads.flooding || 0) + (roads.slight || 0);
   if (!water && !flood) return { tone: 'neutral', status: 'กำลังโหลด', flooding, known: false };
+  // no river / rain / storm data: only a flooded road can say anything; dry sensors are not "normal"
+  if (!water && !(flooding > 0)) return { tone: 'neutral', status: 'ยังไม่มีข้อมูลน้ำและฝน', flooding, known: false };
+  if (!water) return { tone: 'red', status: `ถนนน้ำท่วม ${flooding} จุด`, flooding, known: true };
 
   const river = water?.river || [];
   const bkkOverflow = river.filter((r) => r.province === BANGKOK && r.level === 'overflow').length;

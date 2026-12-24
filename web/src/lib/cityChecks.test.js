@@ -48,6 +48,16 @@ describe('waterCheck', () => {
     expect(waterCheck(w, noFlood)).toMatchObject({ tone: 'green', status: 'ปกติ', bkkOverflow: 0 });
   });
 
+  test('no water data: dry sensors do not make the row green', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 0, slight: 0, normal: 5 } }))
+      .toMatchObject({ tone: 'neutral', known: false });
+  });
+
+  test('no water data: a positive flooding count still shows as red', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 2, slight: 0 } }))
+      .toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 2 จุด', flooding: 2, known: true });
+  });
+
   test('nothing loaded yet', () => {
     expect(waterCheck(null, null)).toMatchObject({ tone: 'neutral', known: false });
   });
