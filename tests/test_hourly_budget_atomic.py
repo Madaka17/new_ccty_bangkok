@@ -106,3 +106,19 @@ def test_wrongway_auto_check_is_not_sent_when_the_hourly_cap_is_used_up():
     assert m.updates and m.updates[0][0] == 7
     assert m.updates[0][1]["verdict"] == "pending"
     assert "ครบโควตาชั่วโมงนี้แล้ว" in m.updates[0][1]["note"]
+
+
+def test_helmet_operator_check_still_calls_the_model_with_a_full_budget():
+    m = _helmet_analyser()
+    _fill(m._budget, hsvc.MAX_PER_HOUR)
+    m._update = lambda *a, **k: None   # the store is not needed: only the call is under test
+    m._analyse(1, "cam", {"title": "c"}, np.zeros((40, 40, 3), np.uint8), None, agent="cloud")
+    assert len(m.asked) == 1
+    assert m.settled == []
+
+
+def test_wrongway_operator_check_still_calls_the_model_with_a_full_budget():
+    m = _wrongway_analyser()
+    _fill(m._budget, wsvc.MAX_PER_HOUR)
+    m._analyse(7, "cam", {"title": "c"}, np.zeros((40, 40, 3), np.uint8), np.zeros((40, 40, 3), np.uint8), agent="cloud")
+    assert len(m.asked) == 1
