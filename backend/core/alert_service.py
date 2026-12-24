@@ -324,9 +324,10 @@ class AlertService:
         """One pass: diff the candidates against what was sent, push the new ones. Returns the new alerts."""
         now = now or time.time()
         fresh = []
+        candidates = self.candidates(now)    # slow sources run outside the lock: status and recent stay quick
         with self.lock:
             found = {}
-            for c in self.candidates(now):
+            for c in candidates:
                 first = found.setdefault(c["key"], c)    # the same event from two feeds counts once
                 if not first.get("province") and c.get("province"):
                     first["province"] = c["province"]    # the nationwide feed knows where a Bangkok one is
