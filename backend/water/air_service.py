@@ -137,6 +137,8 @@ def _load_airbkk(now):
                    {"station_type": "ริมถนน" if str(r.get("Type")) == "11" else "พื้นที่ทั่วไป"})
         if it:
             items.append(it)
+    if not items:
+        raise RuntimeError("AirBKK: no usable station")
     return items
 
 
@@ -212,7 +214,7 @@ def _load_air4thai(now, skip_bma, bma_items=None, feed=None):
                 continue
             stations.append((s, lat, lon))
     if not stations:
-        return []
+        raise RuntimeError("Air4Thai: no usable station")
 
     hourly = _hourly([s["stationID"] for s, _, _ in stations], now)
     items = []
@@ -232,6 +234,8 @@ def _load_air4thai(now, skip_bma, bma_items=None, feed=None):
                    extra)  # no 24 h mean: dropped, one hour must not pass for a day
         if it:
             items.append(it)
+    if not items:
+        raise RuntimeError("Air4Thai: no usable station")
     return items
 
 
@@ -294,6 +298,8 @@ class AirService:
             ids = [f"bkp{it['id'].split(':')[1]}t" for it in by_source["bma"]]
             by_source["bma"] = _with_hourly(by_source["bma"], _hourly([i for i in ids if i in relayed], now))
 
+        # a station older than MAX_AGE_H is dropped here too, so the last good list cannot outlive its readings
+        by_source = {k: [i for i in v if now - i["ts"] <= MAX_AGE_H * 3600] for k, v in by_source.items()}
         wide = sorted((it for src in by_source.values() for it in src), key=lambda i: -i["pm25"])
         items = [i for i in wide if _in_box(i)]
         latest = max((i["ts"] for i in items), default=None)

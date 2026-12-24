@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime
 
 import backend.water.air_service as air
@@ -42,12 +43,14 @@ def test_pcd_station_shows_the_24h_mean_and_keeps_the_hourly_value(monkeypatch):
 
 def test_pcd_station_without_a_24h_mean_is_dropped(monkeypatch):
     fake_get(monkeypatch, [pcd_station(pm24=None)], hourly_pm25=80)
-    assert _load_air4thai(NOW, skip_bma=False) == []  # one bad hour must not read as a daily mean
+    with pytest.raises(RuntimeError):  # one bad hour must not read as a daily mean; no usable station is an error
+        _load_air4thai(NOW, skip_bma=False)
 
 
 def test_pcd_station_next_to_a_bma_station_is_dropped(monkeypatch):
     fake_get(monkeypatch, [pcd_station(lat=13.75 + 0.0009)], hourly_pm25=35.5)
-    assert _load_air4thai(NOW, skip_bma=True, bma_items=[BMA_POINT]) == []
+    with pytest.raises(RuntimeError):
+        _load_air4thai(NOW, skip_bma=True, bma_items=[BMA_POINT])
 
 
 def test_pcd_station_two_km_from_a_bma_station_is_kept(monkeypatch):
