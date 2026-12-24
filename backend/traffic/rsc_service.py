@@ -550,6 +550,12 @@ def get_points(camid=None, cameras=None, radius_m=None, lat=None, lon=None, limi
     return {"total": len(out), "radius_m": radius_m, "items": out}
 
 
+def usable_points():
+    """Accident points for the black spots: deduplicated, both years, the coarse ones left out."""
+    with _risk_lock:
+        return [p for p in _risk["points"] if not p.get("coarse")]
+
+
 def warm(cameras):
     """Load cached points and summary at startup without blocking; refresh in the background."""
     def _warm_summary():
