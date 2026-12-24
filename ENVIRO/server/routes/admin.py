@@ -1,3 +1,4 @@
+import math
 import os
 import shutil
 import sqlite3
@@ -14,6 +15,26 @@ from ..ws import broadcast
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 
 PROCESS_STARTED_AT = time.time()
+
+
+class _BadNumber(Exception):
+    pass
+
+
+def _num(value, cast=float):
+    """A request number. JSON accepts NaN and Infinity, so those are refused too."""
+    try:
+        n = cast(value)
+    except (ValueError, TypeError, OverflowError):
+        raise _BadNumber()
+    if isinstance(n, float) and not math.isfinite(n):
+        raise _BadNumber()
+    return n
+
+
+def _invalid_number():
+    return jsonify({"error": "invalid_number"}), 400
+
 
 UPTIME_BASELINE = {
     "API Gateway": 99.98, "Ingestion Service (MQTT)": 99.91, "Edge AI Model Service": 99.87,
@@ -65,7 +86,11 @@ def roles():
 @bp.get("/audit-log")
 @auth.require_role("admin", "operator", "auditor")
 def audit_log():
-    limit = min(int(request.args.get("limit", 25)), 200)
+    try:
+        limit = _num(request.args.get("limit", 25), int)
+    except _BadNumber:
+        limit = 25
+    limit = max(1, min(limit, 200))
     conn = dbmod.get_conn()
     rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     conn.close()
@@ -115,7 +140,10 @@ def run_backup():
 @auth.require_role("admin", "operator")
 def test_alert():
     body = request.get_json(silent=True) or {}
-    level = int(body.get("level", 1))
+    try:
+        level = _num(body.get("level", 1), int)
+    except _BadNumber:
+        return _invalid_number()
     region = body.get("region", "ทั่วประเทศ (สาธิต)")
     ts = dbmod.now_iso()
 
@@ -220,11 +248,21 @@ HISTORICAL_MAE_LAO_2014 = {
 @bp.post("/simulate-quake")
 @auth.require_role("admin", "operator")
 def simulate_quake():
+    try:
+        return _simulate_quake(request.get_json(silent=True) or {})
+    except _BadNumber:
+        return _invalid_number()
+
+
+def _simulate_quake(body):
     from ..seismology import solve_magnitude_for_mmi
 
-    body = request.get_json(silent=True) or {}
-    speed_multiplier = min(100.0, max(1.0, float(body.get("speed_multiplier", 1.0))))
+    # Numbers are parsed before any DB connection is opened, so a bad one leaks nothing
+    speed_multiplier = min(100.0, max(1.0, _num(body.get("speed_multiplier", 1.0))))
     target_level = body.get("target_level")
+    if target_level is not None:
+        target_level = max(1, min(6, _num(target_level, int)))
+    magnitude = min(9.0, max(3.0, _num(body.get("magnitude", 4.8))))
 
     if body.get("historical_event") == "myanmar_2025":
         d = HISTORICAL_MYANMAR_2025
@@ -269,7 +307,6 @@ def simulate_quake():
         # Solve for the magnitude that realistically produces this level's
         # MMI floor at the reference location, from a fixed nearby demo point
         # -- see DEMO_EPICENTER_NEAR_REFERENCE.
-        target_level = max(1, min(6, int(target_level)))
         level_row = conn.execute("SELECT lv, mmi_min FROM levels WHERE lv=?", (target_level,)).fetchone()
         if level_row is None:
             conn.close()
@@ -290,18 +327,16 @@ def simulate_quake():
         # faults (e.g. reproducing a real historical event elsewhere in the
         # region) -- lat/lng/depth/magnitude taken as given, not looked up.
         conn.close()
-        magnitude = min(9.5, max(3.0, float(custom.get("magnitude", 4.8))))
+        magnitude = min(9.5, max(3.0, _num(custom.get("magnitude", 4.8))))
         return _simulate_from_params(
-            lat=float(custom["lat"]), lng=float(custom["lng"]),
+            lat=_num(custom["lat"]), lng=_num(custom["lng"]),
             place=custom.get("place", "ตำแหน่งที่กำหนดเอง"), fault=custom.get("fault", "-"),
-            region=custom.get("region", "-"), depth=float(custom.get("depth", 10.0)),
+            region=custom.get("region", "-"), depth=_num(custom.get("depth", 10.0)),
             speed_multiplier=speed_multiplier, magnitude_solver=lambda dist_km: magnitude,
             note=custom.get("note", ""),
         )
 
     epicenter_key = str(body.get("epicenter_key", ""))
-    magnitude = float(body.get("magnitude", 4.8))
-    magnitude = min(9.0, max(3.0, magnitude))
 
     fault = conn.execute("SELECT id, name, region, lat1, lng1, lat2, lng2 FROM fault_lines WHERE id=?", (epicenter_key,)).fetchone()
     if fault is None:

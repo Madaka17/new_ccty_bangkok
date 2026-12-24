@@ -145,7 +145,7 @@ def test_non_string_username_or_password_is_bad_request_not_server_error(client,
 def test_json_body_that_is_not_an_object_is_bad_request(client):
     resp = client.post(LOGIN, json=["admin", "password"])
     assert resp.status_code == 400
-    assert resp.get_json() == {"error": "bad_request"}
+    assert resp.get_json() == {"error": "invalid_body"}  # answered by the app-wide check before the route
 
 
 def test_stale_keys_from_many_random_usernames_and_ips_are_swept(monkeypatch):
