@@ -4,8 +4,9 @@ import * as maplibregl from 'maplibre-gl';
 import Hls from 'hls.js';
 import { PIN, PIN_COLOR, esc, pinEl } from './markers.js';
 
-// on: the camera is open in the viewer; floodcam: mark the cameras near a high water gauge
-export function cameraMarker(map, c, on, floodcam) {
+// on: the camera is open in the viewer; floodcam: mark the cameras near a high water gauge;
+// latest(): the newest data of this camera, so a kept marker still opens the current stream
+export function cameraMarker(map, c, on, floodcam, latest = () => c) {
   const pinColor = PIN_COLOR[c.province] || PIN;
   const el = pinEl(pinColor, on, floodcam ? c.floodRisk : null);
   el.setAttribute('aria-label', c.short_title || c.title);
@@ -42,7 +43,8 @@ export function cameraMarker(map, c, on, floodcam) {
 
   let hls = null;
   popup.on('open', () => {
-    map.easeTo({ center: [c.longitude, c.latitude], offset: [0, 130], duration: 400 });
+    const cam = latest();
+    map.easeTo({ center: [cam.longitude, cam.latitude], offset: [0, 130], duration: 400 });
     const root = popup.getElement();
     const video = root?.querySelector(`video[data-live="${c.camid}"]`);
     const img = root?.querySelector(`img[data-img="${c.camid}"]`);
@@ -52,7 +54,7 @@ export function cameraMarker(map, c, on, floodcam) {
     const fail = () => status && (status.textContent = 'ยังดูภาพจากกล้องนี้ไม่ได้ ลองใหม่อีกครั้ง');
 
     // Snapshot fallback: iTIC Motion entries carry placeholder X.X.X.X urls, so only real hosts count
-    const still = [c.imgurl, c.vdourl].find((u) => u && !u.includes('X.X.X.X'));
+    const still = [cam.imgurl, cam.vdourl].find((u) => u && !u.includes('X.X.X.X'));
     const showImage = () => {
       if (!still) return fail();
       img.onload = hide;
@@ -61,11 +63,11 @@ export function cameraMarker(map, c, on, floodcam) {
     };
 
     // Prefer the HLS stream (works for every Longdo camera); same setup as VideoSlot
-    if (c.hls_url && Hls.isSupported()) {
+    if (cam.hls_url && Hls.isSupported()) {
       video.style.display = 'block';
       img.style.display = 'none';
       hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30, maxBufferLength: 10, manifestLoadingTimeOut: 8000 });
-      hls.loadSource(c.hls_url);
+      hls.loadSource(cam.hls_url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
       video.onplaying = hide;
@@ -77,10 +79,10 @@ export function cameraMarker(map, c, on, floodcam) {
         img.style.display = 'block';
         showImage();
       });
-    } else if (c.hls_url && video.canPlayType('application/vnd.apple.mpegurl')) {
+    } else if (cam.hls_url && video.canPlayType('application/vnd.apple.mpegurl')) {
       video.style.display = 'block';
       img.style.display = 'none';
-      video.src = c.hls_url;
+      video.src = cam.hls_url;
       video.onplaying = hide;
       video.onerror = showImage;
       video.play().catch(() => {});

@@ -22,6 +22,7 @@ import { useRoadEvents } from './map/roadEvents.js';
 import { useCalendarLayer } from './map/calendarLayer.js';
 import { readMapLayerRequest, clearMapLayerRequest } from '../lib/events.js';
 import { cameraMarker } from './map/cameraPin.js';
+import { cameraMarkerKey } from './map/cameraKey.js';
 
 // Vite bundles maplibre into one chunk, so its worker module must be served separately (see public/assets/)
 maplibregl.setWorkerUrl(`${window.location.origin}/assets/maplibre-gl-worker.mjs`);
@@ -30,6 +31,8 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   const mapEl = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef({});
+  const markerKeysRef = useRef({});   // camid -> cameraMarkerKey the marker was built from
+  const latestCamsRef = useRef({});   // camid -> newest camera data, read by the popup when it opens
   const [longdoCameras, setLongdoCameras] = useState([]);
   const [showTraffic, setShowTraffic] = useState(true);
   const [showRail, setShowRail] = useState(false);
@@ -248,18 +251,28 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   const radar = useRainRadar(mapRef, isActive);
   const { showRainRadar, setShowRainRadar, radarOpacity, setRadarOpacity, radarTime } = radar;
 
-  // Sync camera markers
+  // Sync camera markers: only a camera whose key changed is rebuilt, the others (and their open popups) stay
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    Object.values(markersRef.current).forEach((m) => m.remove());
-    markersRef.current = {};
-
-    currentCameras
-      .filter((c) => c.latitude && c.longitude && (pinsOn.cctv || (pinsOn.floodcam && c.floodRisk)))
-      .forEach((c) => {
-        markersRef.current[c.camid] = cameraMarker(map, c, active.includes(c.camid), pinsOn.floodcam);
-      });
+    const shown = currentCameras.filter((c) => c.latitude && c.longitude && (pinsOn.cctv || (pinsOn.floodcam && c.floodRisk)));
+    const keys = {};
+    shown.forEach((c) => {
+      keys[c.camid] = cameraMarkerKey(c, active.includes(c.camid), pinsOn.floodcam);
+      latestCamsRef.current[c.camid] = c;
+    });
+    Object.keys(markersRef.current).forEach((id) => {
+      if (keys[id] !== markerKeysRef.current[id]) {
+        markersRef.current[id].remove();
+        delete markersRef.current[id];
+      }
+    });
+    shown.forEach((c) => {
+      if (!markersRef.current[c.camid]) {
+        markersRef.current[c.camid] = cameraMarker(map, c, active.includes(c.camid), pinsOn.floodcam, () => latestCamsRef.current[c.camid]);
+      }
+    });
+    markerKeysRef.current = keys;
   }, [currentCameras, active, isActive, pinsOn.cctv, pinsOn.floodcam]);
 
   const { incidentList, closures, flyToClosure, flyToIncident, nationFloods } = useRoadEvents(mapRef, isActive, incidents, pinsOn, setPinsOn);
