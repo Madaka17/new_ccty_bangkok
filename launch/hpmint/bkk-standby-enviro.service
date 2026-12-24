@@ -1,0 +1,23 @@
+# ENVIRO Seismic Command STANDBY on HP Mint (:5050). A cold copy of the Pi's ENVIRO in
+# /srv/bkk/standby/ENVIRO, refreshed nightly by standby-sync.timer. It runs only when a person fails over
+# (no failover script exists yet). Installed, not enabled and not started: never start it while the Acer serves ENVIRO.
+[Unit]
+Description=ENVIRO Seismic Command standby (:5050, failover only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=user
+WorkingDirectory=/srv/bkk/standby/ENVIRO
+Environment=PORT=5050
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/srv/bkk/standby/ENVIRO/.venv/bin/python /srv/bkk/standby/launch/enviro/lock_accounts.py
+ExecStart=/srv/bkk/standby/ENVIRO/.venv/bin/python main.py
+Restart=always
+RestartSec=5
+MemoryHigh=2G
+MemoryMax=3G
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

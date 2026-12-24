@@ -1,0 +1,47 @@
+# BKK StreetSmart TEST server on the HP Mint laptop: http://192.168.1.127:8001 (LAN only, no tunnel).
+# It runs from its own checkout, /srv/bkk/test, on branch mint-test. The PC pushes branches to it
+# (git push hpmint <branch>), then build_web.sh and a restart put the new code live on the test port.
+# Data lives in /srv/bkk/test/instances/test (seeded from the NAS mirror by seed-test.sh).
+# The web UI is built on the laptop with Node (build_web.sh) into instances/test/dist.
+# YOLO stays off (no GPU) and nothing is fetched from BMA (production already does, on the same public IP).
+# AI is off: test shares the production gateway key and its daily, weekly and monthly budget.
+# Install: sudo bash launch/hpmint/install.sh (copies this unit; not enabled at boot).
+# Start: sudo systemctl start bkk-test
+[Unit]
+Description=BKK StreetSmart test server (:8001, YOLO off, AI off, no BMA fetching)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=user
+WorkingDirectory=/srv/bkk/test
+# .env is read by server.py (python-dotenv, never overriding), so the values below win over it.
+Environment=PORT=8001
+Environment=INSTANCE_DIR=/srv/bkk/test/instances/test
+Environment=BMA_DATA_DIR=/srv/bkk/test/instances/test/data
+Environment=YOLO_ALLOWED=0
+Environment=BMA_FETCH=0
+# An empty model turns that model off; empty cloud keys stop the fallbacks from billing instead.
+# Remove these lines while testing AI features.
+Environment=LOCAL_LLM_MODEL=
+Environment=VISION_LLM_MODEL=
+Environment=CHAT_LLM_MODEL=
+Environment=GEMINI_API_KEY=
+Environment=GOOGLE_API_KEY=
+Environment=ANTHROPIC_API_KEY=
+Environment=ANTHROPIC_AUTH_TOKEN=
+Environment=AI_WORKER_URL=
+Environment=OPENCV_FFMPEG_LOGLEVEL=-8
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/bin/mkdir -p /srv/bkk/test/instances/test/data
+ExecStart=/srv/bkk/venv/bin/python server.py
+Restart=always
+RestartSec=5
+# A leak slows the server at 2 GB and restarts it at 2500 MB instead of freezing the laptop.
+# failover-up stops bkk-test, so the standby never runs beside it. Docker uses about 1.8 GB of 7.2 GB.
+MemoryHigh=2G
+MemoryMax=2500M
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target

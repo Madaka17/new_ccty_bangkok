@@ -1,0 +1,10 @@
+# Runs standby-sync.service every night at 05:30. Persistent catches up a run missed while the laptop was off.
+[Unit]
+Description=Nightly standby sync at 05:30
+
+[Timer]
+OnCalendar=*-*-* 05:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
