@@ -24,6 +24,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from backend.core.instance import alternate_model_rel
 from backend.core.log import get_logger
+from backend.vision.mps import free_mps, on_mps
 
 log = get_logger("AI worker")
 
@@ -75,7 +76,7 @@ def _default_factory(path):
             model.to("cuda").half()
     except Exception as e:  # noqa: BLE001 - FP16 is a speed-up, not a requirement
         log.info(f"FP16 skipped for {path}: {e}")
-    return model
+    return on_mps(model)
 
 
 class ModelPool:
@@ -143,6 +144,7 @@ class ModelPool:
                     torch.cuda.empty_cache()
             except Exception:  # noqa: BLE001
                 pass
+            free_mps()
         return dropped
 
     def weights(self):

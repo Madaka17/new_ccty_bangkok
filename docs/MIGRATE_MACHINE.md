@@ -135,7 +135,9 @@ memory ของ Claude Code (ให้ Claude จำเรื่องเดิ
 ถ้าใส่ชื่อไฟล์ใน `AI_MODEL` ผิด `backend\services.py` จะกลับไปใช้ `yolo26x.pt` เอง
 ให้ดู log ว่ามีบรรทัด `[AI] ... not found, falling back to yolo26x.pt` หรือไม่
 
-ไม่มี GPU NVIDIA: โค้ดใช้ CPU ให้เอง แต่ช้ามาก ใช้ได้แค่ `yolo26n.pt` หรือ `yolo26s.pt` หรือปิด YOLO
+Mac ที่ใช้ชิป Apple Silicon ใช้ GPU ของเครื่องผ่าน MPS อัตโนมัติ ไม่ต้องตั้งค่าเพิ่ม
+
+ไม่มีทั้ง GPU NVIDIA และ Apple Silicon: โค้ดใช้ CPU ให้เอง แต่ช้ามาก ใช้ได้แค่ `yolo26n.pt` หรือ `yolo26s.pt` หรือปิด YOLO
 
 ### 5.2 ทดสอบบน test server
 

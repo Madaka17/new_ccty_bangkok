@@ -81,7 +81,7 @@ and never passes old data off as live.
 - Windows 10/11 or macOS
 - Python 3 (the live server runs 3.14)
 - Node.js 18 or newer (to build the web pages)
-- An NVIDIA GPU is optional, but the vision AI is much slower without one (on a Mac it runs on the CPU)
+- An NVIDIA GPU is optional, but the vision AI is much slower without one (on an Apple Silicon Mac it uses the Mac's GPU through MPS)
 
 ### Install (Windows)
 
