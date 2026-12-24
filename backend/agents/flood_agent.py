@@ -221,6 +221,8 @@ class FloodAgent:
         f = self._call("flood")
         if not f:
             return {"error": "เซ็นเซอร์น้ำบนถนนโหลดไม่สำเร็จ"}
+        if f.get("stale"):   # no live station: say so, never "0 จุด"
+            return {"error": "ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน"}
         wet = [s for s in f.get("wet") or [] if not district or (s.get("district") or "") == district]
         return {
             "feed_time": f.get("feed_time"), "counts": f.get("counts"), "thresholds_cm": f.get("thresholds"),
@@ -448,7 +450,8 @@ class FloodAgent:
         c = road.get("counts") or {}
         return {
             "overall_level": level,
-            "headline": f"{LEVEL_TH[level]}: ถนนน้ำท่วม {c.get('flood', 0)} จุด ท่วมเล็กน้อย {c.get('slight', 0)} จุด"
+            "headline": f"{LEVEL_TH[level]}: " + ("ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน" if road.get("error") else
+                        f"ถนนน้ำท่วม {c.get('flood', 0)} จุด ท่วมเล็กน้อย {c.get('slight', 0)} จุด")
                         + (f" คลองล้นตลิ่ง {len(over)} จุด" if over else ""),
             "summary": outlook,
             "districts": districts,

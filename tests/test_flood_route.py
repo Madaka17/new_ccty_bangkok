@@ -106,6 +106,12 @@ def test_sensor_spots_read_the_real_status():
     assert spots[0]["name"] == "ถนนตรง" and spots[0]["source"] == "เซ็นเซอร์น้ำ กทม."
 
 
+def test_no_live_road_sensor_is_missing_not_checked():
+    # a feed with no live station must not read as "checked, nothing wet"
+    spots, missing = fr.gather([("เซ็นเซอร์น้ำ กทม.", lambda: fr.sensor_spots(_flood_roads_with([]).status()))])
+    assert (spots, missing) == (None, ["เซ็นเซอร์น้ำ กทม."])
+
+
 def test_gather_keeps_the_sources_that_answer():
     def down():
         raise KeyError("items")

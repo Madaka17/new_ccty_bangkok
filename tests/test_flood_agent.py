@@ -103,3 +103,12 @@ def test_critical_report_raises_zone_alert(tmp_path, monkeypatch):
 def test_report_schema_is_strict_ready():
     assert REPORT_SCHEMA["additionalProperties"] is False
     assert set(REPORT_SCHEMA["required"]) == set(REPORT_SCHEMA["properties"])
+
+
+def test_no_live_road_sensor_is_no_data_not_zero_points(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch)
+    agent.sources["flood"] = lambda: {"counts": {"flood": 0, "slight": 0, "normal": 0, "offline": 0}, "total": 0,
+                                      "stale": True, "wet": [], "districts": []}
+    assert "error" in agent.tool_road_sensors()
+    rep = FloodAgent._rules({"get_road_sensors": {"error": "x"}}, None)
+    assert "0 จุด" not in rep["headline"] and "ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน" in rep["headline"]

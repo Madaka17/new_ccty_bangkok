@@ -51,6 +51,21 @@ describe('waterCheck', () => {
   test('nothing loaded yet', () => {
     expect(waterCheck(null, null)).toMatchObject({ tone: 'neutral', known: false });
   });
+
+  test('no live BMA sensor: ThaiWater road counts stand in', () => {
+    const w = { river: [], weather: [], flood_roads: { flooding: 2, slight: 1, normal: 0 } };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 3 จุด', flooding: 3 });
+  });
+
+  test('neither road source has data: neutral, not "normal"', () => {
+    const c = waterCheck({ river: [], weather: [], flood_roads: null }, { total: 0, counts: { flood: 0, slight: 0 } });
+    expect(c).toMatchObject({ tone: 'neutral', status: 'ยังไม่มีข้อมูลถนนน้ำท่วม', flooding: null });
+  });
+
+  test('river overflow still shows when no road data exists', () => {
+    const w = { river: [gauge('กรุงเทพมหานคร', 'overflow')], weather: [], flood_roads: null };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'yellow', status: 'น้ำล้นตลิ่ง 1 จุด' });
+  });
 });
 
 describe('incidentCheck', () => {

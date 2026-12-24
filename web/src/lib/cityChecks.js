@@ -14,11 +14,12 @@ const WATCH_RANK = { green: 0, yellow: 1, orange: 2, red: 3 };
 // never red) when Bangkok has no overflow of its own, and are named as รอบ กทม.
 // The rain-watch zones (green / yellow / orange / red, the worst one leads) also carry tomorrow's storm.
 export function waterCheck(water, flood) {
+  // BMA's own sensors decide; with no live BMA station ThaiWater's road counts stand in; null = neither has data
   const roads = water?.flood_roads;
-  const flooding = flood
-    ? (flood.counts?.flood || 0) + (flood.counts?.slight || 0)
-    : (roads?.flooding || 0) + (roads?.slight || 0);
-  if (!water && !flooding) return { tone: 'neutral', status: 'กำลังโหลด', flooding, known: false };
+  let flooding = null;
+  if (flood && flood.total !== 0) flooding = (flood.counts?.flood || 0) + (flood.counts?.slight || 0);
+  else if (roads) flooding = (roads.flooding || 0) + (roads.slight || 0);
+  if (!water && !flood) return { tone: 'neutral', status: 'กำลังโหลด', flooding, known: false };
 
   const river = water?.river || [];
   const bkkOverflow = river.filter((r) => r.province === BANGKOK && r.level === 'overflow').length;
@@ -51,6 +52,9 @@ export function waterCheck(water, flood) {
   } else if (nearOverflow > 0) {
     tone = 'yellow';
     status = `รอบ กทม. น้ำล้นตลิ่ง ${nearOverflow} จุด`;
+  } else if (flooding === null) {
+    tone = 'neutral';
+    status = 'ยังไม่มีข้อมูลถนนน้ำท่วม';
   }
   return { tone, status, flooding, bkkOverflow, nearOverflow, heavyRain, watch, known: true };
 }

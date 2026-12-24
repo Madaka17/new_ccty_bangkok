@@ -160,7 +160,9 @@ def _road_key(name):
 # ---------------------------------------------------------------- flood sources
 def sensor_spots(status):
     """BMA road sensors, from FloodRoads.status(): its wet stations (key "wet"), to avoid when deep enough to
-    stop a car, otherwise only mentioned."""
+    stop a car, otherwise only mentioned. No live station raises: gather then names the source as missing."""
+    if status.get("stale"):
+        raise RuntimeError("no live road sensor")
     return [{"lat": s["lat"], "lng": s["lng"], "name": s.get("short_name") or s.get("road") or s.get("name"),
              "source": "เซ็นเซอร์น้ำ กทม.", "depth_cm": s.get("level_cm"), "avoid": s.get("status") == "flood"}
             for s in status["wet"] if s.get("lat") and s.get("lng")]
