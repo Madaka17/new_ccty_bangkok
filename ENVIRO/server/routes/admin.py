@@ -20,12 +20,6 @@ def _invalid_number():
     return jsonify({"error": "invalid_number"}), 400
 
 
-UPTIME_BASELINE = {
-    "API Gateway": 99.98, "Ingestion Service (MQTT)": 99.91, "Edge AI Model Service": 99.87,
-    "Alert Dispatch Engine": 99.52, "Calibration Service": 99.99, "Database / Storage Cluster": 99.95,
-}
-
-
 def _fmt_uptime_duration():
     secs = int(time.time() - PROCESS_STARTED_AT)
     h, rem = divmod(secs, 3600)
@@ -48,7 +42,6 @@ def services():
         status = r["forced_status"] or "good"
         out.append({
             "name": r["name"], "status": status,
-            "uptime_pct": UPTIME_BASELINE.get(r["name"], 99.9),
             "process_uptime": _fmt_uptime_duration(),
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "note": r["note"],
