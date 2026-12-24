@@ -65,7 +65,7 @@ export default function useWeatherScene() {
     const load = () => {
       fetchWeatherNow(spot?.lat, spot?.lng)
         .then((d) => { if (alive && d) setNow(d); })
-        .catch(() => {});
+        .catch(() => { if (alive) setNow(null); });   // no old reading kept after a failed request
     };
     load();   // Bangkok centre first; the viewer's own spot replaces it when location is already granted
     grantedSpot().then((p) => { if (alive && p) { spot = p; load(); } });
