@@ -19,6 +19,7 @@ import urllib.request
 
 import mapbox_vector_tile
 
+from backend.core.geo import flat_km
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.core.instance import PRODUCTION_DIR
 from backend.core.log import get_logger
@@ -54,6 +55,11 @@ ROAD_TYPES = {
     "nu:motorway_link", "nu:trunk_link", "nu:primary_link", "nu:expressway",
 }
 MAX_HISTORY = 864  # 864 x 1 min = 14.4 h
+JAM_JOIN_M = 40          # red pieces whose ends are this close (same direction) form one stretch
+JAM_MIN_RUN_KM = 0.5     # a red stretch shorter than this is a light / stop, not a jam
+CAM_NEAR_KM = 0.6        # a BMA camera this close to a red stretch can confirm or clear it
+CAM_ROAD_KM = 0.06       # and it must stand this close to that road, or it counts another road
+CAM_FRESH_S = 45 * 60    # BMA camera counts older than this are ignored (scan cycle is up to ~25 min)
 
 for d in (TRAFFIC_TILE_DIR, BASE_TILE_DIR, OSM_TILE_DIR):
     os.makedirs(d, exist_ok=True)
@@ -107,6 +113,93 @@ def seg_length_km(points):
         dy = (lat2 - lat1) * 110.57
         total += math.hypot(dx, dy)
     return total
+
+
+def _end_dist_m(p, q):
+    """Equirectangular distance in metres between two lon/lat points (fine for Bangkok)."""
+    return math.hypot((p[0] - q[0]) * 108000, (p[1] - q[1]) * 111000)
+
+
+def red_runs(pieces, join_m=JAM_JOIN_M):
+    """pieces: list of (direction, line) for the RED pieces of one road; direction is "f" or "r",
+    line is a list of (lon, lat). Pieces of the same direction whose end points lie within join_m metres
+    are joined (union-find, transitively). Returns a list of runs, longest first, each
+    {"km": float, "lat": float, "lon": float} where lat/lon is the km-weighted centre of the run's piece mid-points."""
+    n = len(pieces)
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    info = []
+    for direction, line in pieces:
+        info.append((direction, line[0], line[-1], seg_length_km(line), line[len(line) // 2]))
+    # Bucket piece ends on a grid of join_m cells, so only ends in neighbouring cells are compared
+    # (a long expressway can have hundreds of red pieces; pairwise would hold the GIL on the Pi)
+    cell_lon, cell_lat = join_m / 108000, join_m / 111000
+    grid = {}
+    for i, (direction, s, e, _, _) in enumerate(info):
+        for p in (s, e):
+            key = (direction, int(p[0] // cell_lon), int(p[1] // cell_lat))
+            grid.setdefault(key, []).append((i, p))
+    for (direction, cx, cy), ends in grid.items():
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j, q in grid.get((direction, cx + dx, cy + dy), ()):
+                    for i, p in ends:
+                        if i < j and _end_dist_m(p, q) <= join_m:
+                            parent[find(i)] = find(j)
+
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(info[i])
+    runs = []
+    for members in groups.values():
+        km = sum(m[3] for m in members)
+        if km <= 0:
+            continue
+        lat = sum(m[4][1] * m[3] for m in members) / km
+        lon = sum(m[4][0] * m[3] for m in members) / km
+        runs.append({"km": km, "lat": lat, "lon": lon})
+    runs.sort(key=lambda r: -r["km"])
+    return runs
+
+
+def camera_verdict(jam_spots, cams, now, on_road, near_km=CAM_NEAR_KM, fresh_s=CAM_FRESH_S):
+    """Fresh online BMA cameras within near_km of any jam spot and on the jammed road (on_road(lon, lat) is true).
+    Returns {"state": "clear"|"partial"|"confirmed"|"none", "cameras": [{"camid","title","total","level"}...]} :
+    "none" when no such camera; "confirmed" when any such camera is not free; "partial" when the cameras
+    are all free but some jam spot has no camera near it (that jam still counts); "clear" when every jam
+    spot has a camera near it and all of them are free."""
+    near = []
+    covered = set()
+    for c in cams or []:
+        try:
+            lat, lon = float(c["latitude"]), float(c["longitude"])
+            ts = float(c["ts"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if c.get("status") != "online" or ts < now - fresh_s:
+            continue
+        dists = [flat_km(s["lat"], s["lon"], lat, lon) for s in jam_spots or []]
+        close = {k for k, d in enumerate(dists) if d <= near_km}
+        if not close or not on_road(lon, lat):   # a free side street says nothing about this road
+            continue
+        covered |= close
+        near.append((min(dists), c))
+    if not near:
+        return {"state": "none", "cameras": []}
+    near.sort(key=lambda x: x[0])
+    cameras = [{"camid": c.get("camid"), "title": c.get("title"), "total": c.get("total"), "level": c.get("level")}
+               for _, c in near[:3]]
+    if not all(c.get("level") == "free" for _, c in near):
+        state = "confirmed"
+    else:
+        state = "clear" if len(covered) == len(jam_spots) else "partial"
+    return {"state": state, "cameras": cameras}
 
 
 # ---------------------------------------------------------------- fetching
@@ -257,6 +350,8 @@ class TrafficService:
         self.road_index = None
         self.summary = {"ready": False, "updated_at": None, "roads": [], "history": []}
         self.history = self._load_history()
+        # Optional callable -> list of BMA camera count dicts (see camera_verdict); wired in services.py
+        self.camera_counts = None
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.online = True
 
@@ -324,14 +419,18 @@ class TrafficService:
                         continue
                     mid = line[len(line) // 2]
                     name = self.road_index.nearest(*mid) if self.road_index else None
-                    for cls in (classify_color(props.get("fillcolor")), classify_color(props.get("fillcolor_r"))):
+                    for direction, color in (("f", props.get("fillcolor")), ("r", props.get("fillcolor_r"))):
+                        cls = classify_color(color)
                         if not cls:
                             continue
                         totals[cls] += km
                         if name:
                             r = roads.setdefault(name, {"name": name, "green": 0.0, "yellow": 0.0, "red": 0.0,
-                                                       "spots": {}, "clat": 0.0, "clon": 0.0, "ckm": 0.0})
+                                                       "spots": {}, "clat": 0.0, "clon": 0.0, "ckm": 0.0,
+                                                       "red_pieces": []})
                             r[cls] += km
+                            if cls == "red":
+                                r["red_pieces"].append((direction, line))
                             # km-weighted centre of the whole road, so every road has a position
                             # (hotspots below exist only where it is red)
                             r["clat"] += mid[1] * km
@@ -346,6 +445,12 @@ class TrafficService:
                                 sp["lon"] += mid[0] * km
 
         total_km = sum(totals.values())
+        now = time.time()
+        try:
+            cams = self.camera_counts() if self.camera_counts else []
+        except Exception as e:
+            log.warning(f"camera counts failed: {e}")
+            cams = []
         road_list = []
         for r in roads.values():
             length = r["green"] + r["yellow"] + r["red"]
@@ -353,7 +458,22 @@ class TrafficService:
                 continue
             score = (r["green"] * 1.0 + r["yellow"] * 0.5) / length
             hotspots = sorted(r["spots"].values(), key=lambda sp: -sp["km"])[:3]
+            runs = red_runs(r["red_pieces"])
+            jam_runs = [run for run in runs if run["km"] >= JAM_MIN_RUN_KM]
+            all_spots = [{"lat": round(run["lat"], 5), "lon": round(run["lon"], 5), "km": round(run["km"], 1)}
+                         for run in jam_runs]
+            jam_spots = all_spots[:3]
+            jam_km = round(sum(run["km"] for run in jam_runs), 1)
+            # every jam stretch is checked, not only the three kept for the page
+            camera = camera_verdict(
+                all_spots, cams, now,
+                lambda lon, lat, name=r["name"]: self.road_index.distance_to_road(name, lon, lat, CAM_ROAD_KM) is not None,
+            ) if jam_km > 0 else {"state": "none", "cameras": []}
             road_list.append({
+                "jam_km": jam_km,
+                "longest_red_km": round(runs[0]["km"], 1) if runs else 0,
+                "jam_spots": jam_spots,
+                "camera": camera,
                 "name": r["name"],
                 "lat": round(r["clat"] / r["ckm"], 5) if r["ckm"] else None,
                 "lng": round(r["clon"] / r["ckm"], 5) if r["ckm"] else None,
@@ -371,7 +491,6 @@ class TrafficService:
         road_list.sort(key=lambda r: (-r["red_km"], r["flow"]))
 
         flow_index = round(100 * (totals["green"] + 0.5 * totals["yellow"]) / total_km) if total_km else None
-        now = time.time()
         with self.lock:
             self.online = stale_tiles < len(bbox_tiles(z)) / 2
             if not total_km and self.summary.get("roads"):
@@ -416,7 +535,10 @@ class TrafficService:
             s = dict(self.summary)
             roads = s.get("roads", [])
             # Only roads that are actually slow; a long free-flowing road can still have the most red km
-            s["congested"] = [r for r in roads if r["level"] != "โล่ง"][:top]
+            # Only continuous red stretches count as a jam, and a road whose fresh BMA cameras say it is free is dropped
+            congested = [r for r in roads if r["level"] != "โล่ง" and r.get("jam_km", 0) >= JAM_MIN_RUN_KM
+                         and r.get("camera", {}).get("state") != "clear"]
+            s["congested"] = sorted(congested, key=lambda r: (-r["jam_km"], r["flow"]))[:top]
             s["free_flow"] = sorted([r for r in roads if r["flow"] >= 85], key=lambda r: -r["length_km"])[:top]
             s["history"] = list(self.history)
             s.pop("roads", None)

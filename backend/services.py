@@ -139,6 +139,8 @@ camera_health = CameraHealth(lambda: cameras_data)
 
 # BMA Traffic Scanner & YOLO Vehicle Counter for all cameras
 bma_scanner = BmaScanner(detector=detector)
+# The avoid-roads list drops a Longdo red stretch when the BMA cameras on it count a free road
+traffic.camera_counts = lambda: bma_scanner.db.get_all_latest()
 # Helmet patrol over every BMA camera: motorcycle crops -> helmet agent -> evidence on the data drive
 helmet = HelmetPatrol(os.path.join(DATA_DIR, "vehicle_counts.db"), vision=incidents, scanner=bma_scanner, load_models=yolo.enabled)
 bma_scanner.helmet = helmet

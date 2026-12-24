@@ -89,12 +89,12 @@ def rule_based_reply(traffic, question, water=None, extra=None):
     out = []
     if mentioned:
         for r in mentioned:
-            jam = f" ติดยาว {r['red_km']} กม." if r.get("red_km") else ""
+            jam = f" ติดยาว {r.get('jam_km', r.get('red_km'))} กม." if r.get("jam_km", r.get("red_km")) else ""
             out.append(f"• {r['name']}: {flow_th(r['flow'])}{jam}")
     else:
         out.append(f"ภาพรวมตอนนี้: {flow_th(s['flow_index'])} (ถนนที่ติดขัด {s['red_pct']}% ของระยะที่มีข้อมูล)")
         out.append("ถนนที่ควรเลี่ยง (ติดมากสุด):")
-        out += [f"• {r['name']} ติดยาว {r['red_km']} กม." for r in s["congested"][:4]]
+        out += [f"• {r['name']} ติดยาว {r.get('jam_km', r.get('red_km'))} กม." for r in s["congested"][:4]]
     worst = min(mentioned or s["congested"][:1] or [None], key=lambda r: r["flow"] if r else 0)
     if worst and worst["flow"] < 45:
         out.append(f"แนะนำ: เลี่ยง {worst['name']} ไปก่อนนะ")
