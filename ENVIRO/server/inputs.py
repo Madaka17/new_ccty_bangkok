@@ -11,7 +11,7 @@ def num(value, cast=float):
     try:
         n = cast(value)
     except (ValueError, TypeError, OverflowError):
-        raise BadInput()
+        raise BadInput() from None
     if not -LIMIT < n < LIMIT:
         raise BadInput()
     return n
@@ -24,5 +24,5 @@ def text(value):
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise BadInput()
+        raise BadInput() from None
     return value

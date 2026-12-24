@@ -104,7 +104,7 @@ class ExchangeParsingTests(CollectTestBase):
                     + running_line("unsloth/qwen3.5-4b")
                     + total_time_line(856.14)
                     + prediction_block("unsloth/qwen3.5-4b", 749, 46, 0))
-        path = self.write_log("2026-11-20.1.log", log_text)
+        self.write_log("2026-11-20.1.log", log_text)
 
         result = self.run_collect()
 
