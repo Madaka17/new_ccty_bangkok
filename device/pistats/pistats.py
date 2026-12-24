@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -31,6 +32,7 @@ from desk import (
     MAX_PC_BODY,
     MAX_USAGE_BODY,
     SITES,
+    TCP_CHECKS,
     UNITS,
     HOSTS,
     build_status,
@@ -229,12 +231,22 @@ def fetch_hosts(get_json: Callable[[str], object] = http_json) -> dict:
     return out
 
 
+def tcp_ok(host: str, port: int, timeout: float = 3.0) -> bool:
+    """True when a TCP connection to (host, port) succeeds within timeout."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def check_status(
     run: Callable = subprocess.run,
-    get_code: Callable[[str], int | None] = http_code,
+    get_code: Callable[..., int | None] = http_code,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    check_tcp: Callable[[str, int, float], bool] = tcp_ok,
 ) -> dict:
-    """Service, container and site status for the desk screen. A failed command marks its group down."""
+    """Service, container, site and TCP status for the desk screen. A failed check marks its group down."""
     units = [unit for unit, _ in UNITS]
     try:
         out = run(["systemctl", "is-active", *units], capture_output=True, text=True, timeout=10).stdout
@@ -247,8 +259,16 @@ def check_status(
         running = parse_docker_ps(out)
     except (OSError, subprocess.SubprocessError):
         running = set()
-    sites = {url: site_ok(get_code(url)) for url, _ in SITES}
-    return build_status(unit_state, running, sites, now())
+    sites = {}
+    for url, _ in SITES:
+        tout = 3.0 if url.startswith("http://192.168.") else 8.0
+        try:
+            code = get_code(url, tout)
+        except TypeError:
+            code = get_code(url)
+        sites[url] = site_ok(code)
+    tcp = {label: check_tcp(host, port, 3.0) for host, port, label in TCP_CHECKS}
+    return build_status(unit_state, running, sites, now(), tcp=tcp)
 
 
 def run_once(job: Callable[[], dict], store: Callable[[dict], None]) -> bool:

@@ -22,6 +22,7 @@ token_ok = desk.token_ok
 ALL_UP_UNITS = {unit: True for unit, _ in desk.UNITS}
 ALL_UP_RUNNING = {name for name, _ in desk.CONTAINERS}
 ALL_UP_SITES = {url: True for url, _ in desk.SITES}
+ALL_UP_TCP = {label: True for _, _, label in desk.TCP_CHECKS}
 AT = datetime(2026, 12, 2, 10, 3, tzinfo=timezone.utc)
 
 
@@ -45,19 +46,27 @@ def test_site_ok_false(code):
 
 
 def test_build_status_all_ok():
-    status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, ALL_UP_SITES, AT)
+    status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, ALL_UP_SITES, AT, tcp=ALL_UP_TCP)
     assert status["ok"] is True
-    assert status["up"] == 15
-    assert status["total"] == 15
-    assert status["items"][0] == {"name": "production", "ok": True}
-    assert status["items"][-1]["name"] == "web-openplot"
+    assert status["up"] == 12
+    assert status["total"] == 12
+    assert status["items"][0] == {"name": "BKK Street", "ok": True}
+    assert status["items"][-1]["name"] == "Portainer"
     assert status["hm"] == "17:03"
 
 
 def test_build_status_missing_is_down():
     status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, {}, AT)
     assert status["ok"] is False
-    assert status["up"] == 11
+    assert [item["name"] for item in status["items"] if item["ok"]] == ["MQTT"]   # the one project with no site or port
+
+
+def test_every_project_check_is_collected():
+    for name, units, containers, sites, tcp in desk.PROJECTS:
+        assert set(units) <= set(ALL_UP_UNITS), name
+        assert set(containers) <= ALL_UP_RUNNING, name
+        assert set(sites) <= set(ALL_UP_SITES), name
+        assert set(tcp) <= set(ALL_UP_TCP), name
 
 
 PC_OK = (
@@ -241,7 +250,6 @@ def test_token_ok(header, expected, ok):
 
 def test_hosts_constant():
     assert desk.HOSTS == (
-        ("hp", "http://192.168.1.127:9101/stats"),
         ("rpi", "http://192.168.1.109:9101/stats"),
     )
 
