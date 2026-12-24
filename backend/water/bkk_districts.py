@@ -308,6 +308,8 @@ class BkkDistricts(AiReporter):
             "chao_phraya_over_in_7d": x["river"]["outlook_over"] or None,
             "road_cm": x["road_cm"] or None, "rain24": x["rain24"] or None, "rain_next24": x["rain_next24"] or None,
             "rain_3d": x["rain_3d"] or None, "reports": x["reports"] or None,
+            # no live road sensor: the model must not read the absence of water as a dry road
+            **({"road_sensors": "ไม่มีข้อมูลเครื่องวัดน้ำบนถนน"} if x["roads"] is None else {}),
         } for x in d["districts"]]
         def build():
             r = self._ask(PROMPT, facts, SCHEMA, 9000)

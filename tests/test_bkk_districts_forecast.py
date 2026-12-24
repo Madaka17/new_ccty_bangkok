@@ -50,3 +50,14 @@ def test_stale_road_sensors_are_no_data_not_zero(monkeypatch, tmp_path):
     o.refresh()
     assert o.data["totals"]["roads_wet"] is None
     assert all(d["roads"] is None and d["road_cm"] is None for d in o.data["districts"])
+
+
+def test_ai_facts_say_when_road_sensor_data_is_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(B, "rain_forecast", _boom)
+    o = B.BkkDistricts(str(tmp_path), {**_sources(), "roads": lambda: {"wet": [], "stale": True, "total": 0}})
+    o.refresh()
+    seen = []
+    monkeypatch.setattr(o, "_ask", lambda prompt, facts, schema, n: seen.append(facts) or {})
+    monkeypatch.setattr(o, "_write_ai", lambda sig, build: build())
+    o.analyse()
+    assert seen and all(f["road_sensors"] == "ไม่มีข้อมูลเครื่องวัดน้ำบนถนน" for f in seen[0])
