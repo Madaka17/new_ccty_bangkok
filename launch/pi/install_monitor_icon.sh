@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts a "BKK Monitor" icon on the Raspberry Pi's desktop and in its menu. It opens the monitor page
-# (bkk-monitor-web, 127.0.0.1:8090) in its own Chromium window. Run as the desktop user (test); safe to run again.
+# (bkk-monitor-web, 127.0.0.1:8090) in its own Chromium window. Run as the desktop user (user2); safe to run again.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ICON_DIR="$HOME/.local/share/icons"

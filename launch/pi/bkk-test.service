@@ -14,7 +14,7 @@ Wants=network-online.target
 RequiresMountsFor=/mnt/ssd
 
 [Service]
-User=test
+User=user2
 WorkingDirectory=/mnt/ssd/new_ccty_bangkok-test
 # .env is read by server.py (python-dotenv, never overriding), so the values below win over it.
 Environment=PORT=8001
