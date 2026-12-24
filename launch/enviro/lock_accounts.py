@@ -4,7 +4,8 @@ ENVIRO used to seed four demo accounts with the password "enviro2026" (it now se
 ENVIRO/data/initial_passwords.txt), and still seeds the PROTO-01 node with "enviro-proto-01-demo-key"; both
 are in git history. start.bat and the Pi's bkk-enviro.service run this before every start, so a database
 created by an older ENVIRO, or a fresh one with the demo node key, is locked again too.
-Each new password or node key is appended to ENVIRO\\data\\accounts.txt, which git ignores.
+Each new password or node key is appended to ENVIRO\\data\\accounts.txt, which git ignores. A fresh install
+writes its logins to ENVIRO\\data\\initial_passwords.txt (db.py seed); only its replaced node key lands in accounts.txt.
 """
 import os
 import secrets
@@ -45,12 +46,12 @@ def main():
     conn.close()
 
     if not lines:
-        print("[*] Demo accounts are already locked. Logins: ENVIRO\\data\\accounts.txt")
+        print("[*] Demo accounts are already locked. Logins: ENVIRO\\data\\accounts.txt (older database) or ENVIRO\\data\\initial_passwords.txt (fresh install)")
         return
     with open(ACCOUNTS_FILE, "a", encoding="utf-8") as f:
         f.write(f"# {datetime.now():%Y-%m-%d %H:%M} demo secrets replaced by launch\\enviro\\lock_accounts.py\n")
         f.write("\n".join(lines) + "\n\n")
-    print(f"[*] Replaced {len(lines)} demo secrets. New logins: ENVIRO\\data\\accounts.txt")
+    print(f"[*] Replaced {len(lines)} demo secrets. New logins: ENVIRO\\data\\accounts.txt (older database) or ENVIRO\\data\\initial_passwords.txt (fresh install)")
 
 
 if __name__ == "__main__":

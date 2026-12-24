@@ -30,7 +30,8 @@ next to BKK StreetSmart on the same address (whose "Earthquake" page shows it in
 through Cloudflare Tunnel (`launch\cloudflare`). The tunnel passes the /enviro prefix on, so
 `server/app.py` strips it; ENVIRO still works at / too (http://localhost:5050/). Before
 each start it replaces the demo passwords above and the PROTO-01 node key with
-random ones, and writes them to `data/accounts.txt` (not in git).
+random ones, and writes them to `data/accounts.txt` (not in git). On a fresh install the logins are in
+`data/initial_passwords.txt` (also not in git) instead.
 
 Visitors who have not logged in see the dashboard read-only as a guest
 (`server/auth.py: GUEST`). Sending alerts, simulating quakes and changing

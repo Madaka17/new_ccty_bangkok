@@ -18,12 +18,13 @@ def login():
         return jsonify({"error": "bad_request"}), 400
     username = raw_username.strip()
     ip = login_throttle.client_ip()
-    if not login_throttle.attempt(ip, username.lower()):
+    attempt = login_throttle.attempt(ip, username.lower())
+    if attempt is None:
         return jsonify({"error": "too_many_attempts", "message": login_throttle.BLOCKED_MESSAGE}), 429
     result = auth.login(username, password)
     if not result:
         return jsonify({"error": "invalid_credentials", "message": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"}), 401
-    login_throttle.clear(ip)
+    login_throttle.clear(ip, username.lower(), attempt)
     return jsonify(result)
 
 

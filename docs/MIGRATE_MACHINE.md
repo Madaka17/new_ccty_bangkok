@@ -84,7 +84,7 @@ robocopy "$SRC\instances\production" "$DST\instances\production" /E /XD dist_old
 robocopy "$SRC\instances\test" "$DST\instances\test" /E
 
 # ข้อมูล ENVIRO
-robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt
+robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt initial_passwords.txt
 
 # สถิติและรูปหลักฐาน (BMA_DATA_DIR ใน .env)
 robocopy 'E:\data smartstreet' '\\NEWPC\E$\data smartstreet' /E
@@ -183,7 +183,7 @@ Set-Service cloudflared -StartupType Disabled
 ```powershell
 robocopy "$SRC\instances\production" "$DST\instances\production" /E /XD dist_old dist_prev* dist_river_* dist_next
 robocopy "$SRC\instances\test" "$DST\instances\test" /E
-robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt
+robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt initial_passwords.txt
 robocopy 'E:\data smartstreet' '\\NEWPC\E$\data smartstreet' /E
 ```
 
@@ -364,6 +364,7 @@ C รอบแรกทำแล้ว 2026-11-02 ตอนเว็บบนค
 | `instances\production` (ไม่รวม `dist_old`, `dist_prev*`, `dist_river_*`, `dist_next`, `*.db`) | `/mnt/ssd/new_ccty_bangkok/instances/production` | 5.2 GB, ~177k ไฟล์ (ส่วนใหญ่เป็น cache รูปแผนที่) | 11 นาที |
 | `vehicle_counts.db`, `cache/telemetry.db`, `ENVIRO\data\enviro.db` (ทำสำเนาด้วย sqlite backup ก่อน) | ที่เดียวกัน | 970 MB | `integrity_check` ok ทั้ง 3 ตัว |
 | `ENVIRO\data\accounts.txt` | `ENVIRO/data/` (สิทธิ์ 600) | | |
+| `ENVIRO\data\initial_passwords.txt` (ฐานข้อมูลที่ติดตั้งใหม่) | `ENVIRO/data/` (สิทธิ์ 600) | | |
 | `E:\data smartstreet` ไม่รวม `backup\` | `/mnt/ssd/data_smartstreet` | 1.7 GB, 41,714 ไฟล์ ตรงกันทั้งสองฝั่ง | 38 วินาที |
 
 ไม่ได้คัดลอก: โฟลเดอร์ `backup\` (11 GB, ไฟล์สำรองเก่าของคอม Pi จะทำของตัวเอง) และไฟล์ `.pt` (YOLO รันบนคอม)

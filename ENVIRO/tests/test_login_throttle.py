@@ -243,3 +243,46 @@ def test_keys_are_capped_at_64_characters_and_normalised(monkeypatch):
     (ip_key,) = login_throttle._ip_failures.keys()
     assert user_key == ("a" * 64)
     assert len(ip_key) <= 64
+
+
+def test_ten_good_logins_then_one_typo_does_not_lock_the_user(client, make_user):
+    username, password = make_user()
+    ip = "198.51.100.110"
+
+    for _ in range(10):
+        assert _login(client, username, password, ip=ip).status_code == 200
+    assert _login(client, username, WRONG, ip=ip).status_code == 401
+
+    # Only the typo counts against the username; the earlier successes do not
+    assert _login(client, username, password, ip=ip).status_code == 200
+
+
+def test_success_as_another_user_does_not_reset_the_ip_limit(client, make_user):
+    make_user(username="boss", password="boss-pw-123")
+    partner, partner_pw = make_user(username="partner.test", password="partner-pw-123")
+    ip = "198.51.100.150"
+
+    for _ in range(4):
+        assert _login(client, "boss", WRONG, ip=ip).status_code == 401
+    assert _login(client, partner, partner_pw, ip=ip).status_code == 200
+
+    assert _login(client, "boss", WRONG, ip=ip).status_code == 401
+    assert _login(client, "boss", WRONG, ip=ip).status_code == 429
+
+
+def test_addresses_in_one_ipv6_64_share_the_ip_limit(client, make_user):
+    username, _ = make_user()
+
+    for ip in ["2001:db8:1::1", "2001:db8:1::1", "2001:db8:1::2", "2001:db8:1::2", "2001:db8:1:0:ffff::3"]:
+        assert _login(client, username, WRONG, ip=ip).status_code == 401
+    assert _login(client, username, WRONG, ip="2001:db8:1::4").status_code == 429
+
+
+def test_ipv4_mapped_ipv6_counts_as_its_ipv4_address(client, make_user):
+    username, _ = make_user()
+
+    for _ in range(3):
+        assert _login(client, username, WRONG, ip="198.51.100.170").status_code == 401
+    for _ in range(2):
+        assert _login(client, username, WRONG, ip="::ffff:198.51.100.170").status_code == 401
+    assert _login(client, username, WRONG, ip="198.51.100.170").status_code == 429
