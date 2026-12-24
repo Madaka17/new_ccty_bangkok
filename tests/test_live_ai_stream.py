@@ -184,3 +184,37 @@ def test_a_viewer_follows_the_camera_when_the_main_detector_takes_it_and_ends_wi
 
     first, second, rest = asyncio.run(run())
     assert b"extra" in first and b"main" in second and rest == []
+
+
+def _accuracy_post(module, detector, payload):
+    detector.get_stats.return_value = {"camid": "cam-1", "title": "Cam 1", "passed_total": 3}
+    module.vehicle_log = MagicMock(name="vehicle_log")
+    module.vehicle_log.add_accuracy_check.return_value = {"id": 1}
+    resp = module.add_ai_accuracy(payload)
+    return resp, module.vehicle_log.add_accuracy_check
+
+
+@pytest.mark.parametrize("payload", [
+    {"manual_count": 10**30, "ai_count": 1},
+    {"manual_count": 1, "ai_count": 10**30},
+    {"manual_count": True, "ai_count": 1},
+    {"manual_count": 1, "ai_count": False},
+    {"manual_count": 1, "ai_count": 1, "duration_s": {"a": 1}},
+    {"manual_count": 1, "ai_count": 1, "duration_s": 86400 * 7 + 1},
+    {"manual_count": 1, "ai_count": 1, "camid": 5},
+    {"manual_count": 1, "ai_count": 1, "title": ["x"]},
+    {"manual_count": 1, "ai_count": 1, "note": {"n": 1}},
+])
+def test_accuracy_post_rejects_values_sqlite_cannot_take(live, payload):
+    module, detector, _ = live
+    resp, add = _accuracy_post(module, detector, payload)
+    assert getattr(resp, "status_code", 200) == 400
+    add.assert_not_called()
+
+
+def test_accuracy_post_accepts_what_the_page_sends(live):
+    module, detector, _ = live
+    resp, add = _accuracy_post(module, detector, {"manual_count": "10", "ai_count": 3, "camid": "cam-1",
+                                                  "title": "Cam 1", "duration_s": 120, "note": "rain"})
+    add.assert_called_once_with("cam-1", "Cam 1", 10, 3, duration_s=120, note="rain")
+    assert resp == {"id": 1}

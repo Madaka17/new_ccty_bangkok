@@ -61,15 +61,24 @@ def get_ai_accuracy(limit: int = Query(50, ge=1, le=500)):
     """Manual-vs-AI checks: per-row absolute error / accuracy plus MAE and mean accuracy."""
     return vehicle_log.accuracy_checks(limit=limit)
 
+def _count(value, hi=1_000_000):
+    """An int from the page (JSON int or numeric string) in 0..hi, else None. Refuses bool: an int in Python, and SQLite rejects big ints."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        n = int(value)
+    except ValueError:
+        return None
+    return n if 0 <= n <= hi else None
+
 @router.post("/api/ai/accuracy")
 def add_ai_accuracy(payload: dict = Body(...)):
     """Save one check. ai_count defaults to the live camera's passed_total since the last reset."""
-    try:
-        manual = int(payload.get("manual_count"))
-    except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={"error": "manual_count must be an integer"})
-    if manual < 0:
-        return JSONResponse(status_code=400, content={"error": "manual_count must be >= 0"})
+    manual = _count(payload.get("manual_count"))
+    if manual is None:
+        return JSONResponse(status_code=400, content={"error": "manual_count must be an integer 0..1000000"})
+    if any(payload.get(k) is not None and not isinstance(payload.get(k), str) for k in ("camid", "title", "note")):
+        return JSONResponse(status_code=400, content={"error": "camid, title and note must be strings"})
     st = detector.get_stats()
     camid = payload.get("camid") or st.get("camid") or ""
     stream = live_streams.get(camid) if camid else None
@@ -80,16 +89,20 @@ def add_ai_accuracy(payload: dict = Body(...)):
         title = cam.get("short_title", cam.get("title")) if cam else camid
     ai = payload.get("ai_count")
     duration = payload.get("duration_s")
+    if duration is not None:
+        duration = _count(duration, hi=86400 * 7)
+        if duration is None:
+            return JSONResponse(status_code=400, content={"error": "duration_s must be an integer 0..604800 or null"})
     if ai is None:
         if camid != st.get("camid"):
             return JSONResponse(status_code=400, content={"error": "ai_count required when camera is not the live one"})
         ai = st.get("passed_total", 0)
         if duration is None and st.get("passed_since"):
             duration = int(time.time()) - int(st["passed_since"])
-    try:
-        ai = int(ai)
-    except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={"error": "ai_count must be an integer"})
+    else:
+        ai = _count(ai)
+        if ai is None:
+            return JSONResponse(status_code=400, content={"error": "ai_count must be an integer 0..1000000"})
     row = vehicle_log.add_accuracy_check(camid, title, manual, ai, duration_s=duration, note=(payload.get("note") or None))
     return row
 
