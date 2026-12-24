@@ -16,7 +16,9 @@ What we build from them:
 
 Points are cached on disk per (district, year). Victim names are dropped before caching.
 """
+import glob
 import json
+import re
 from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
 import os
@@ -368,6 +370,16 @@ def _district_codes():
     return sorted(d["geocode"] for d in data)
 
 
+def _cached_district_codes():
+    """The district codes in the point files already on disk (named points_<year>_<code>.json)."""
+    codes = set()
+    for path in glob.glob(os.path.join(CACHE_DIR, "points_*_*.json")):
+        m = re.match(r"points_\d{4}_(\w+)\.json$", os.path.basename(path))
+        if m:
+            codes.add(m.group(1))
+    return sorted(codes)
+
+
 # ---------------------------------------------------------------- camera risk
 _risk_lock = threading.RLock()
 _risk = {
@@ -461,7 +473,12 @@ def _camera_rows(cameras, points, years, radius_m):
 def _build(cameras, years, radius_m, force):
     from concurrent.futures import ThreadPoolExecutor
     try:
-        codes = _district_codes()
+        try:
+            codes = _district_codes()
+        except Exception:  # noqa: BLE001 - the list is down: the files from earlier builds still name the districts
+            codes = _cached_district_codes()
+            if not codes:
+                raise
         jobs = [(y, c) for y in years for c in codes]
         with _risk_lock:
             _risk.update(status="running", progress=0, total=len(jobs), error=None, years=years, radius_m=radius_m)
