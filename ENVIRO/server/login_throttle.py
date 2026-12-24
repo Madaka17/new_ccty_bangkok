@@ -1,7 +1,10 @@
 """Throttle failed logins per client IP and per username.
 
-Sliding window of failed attempts (WINDOW_SECONDS). Once an IP has MAX_FAILURES_PER_IP failures, or a
-username has MAX_FAILURES_PER_USER, further attempts are refused with 429 before the password is checked.
+Sliding window of failed attempts (WINDOW_SECONDS). Once an IP has MAX_FAILURES_PER_IP failures, further
+attempts from it are refused with 429. A username is refused only from an IP that already has a failure of
+its own, once the username has MAX_FAILURES_PER_USER failures, so outsiders cannot lock the real user out
+from fresh IPs. Each attempt is checked and recorded under one lock before the password is checked, so
+parallel wrong passwords cannot all pass the check. A successful login clears its IP's failures.
 Behind Cloudflare Tunnel the peer is loopback, so the real client IP is read from CF-Connecting-IP.
 """
 import ipaddress
@@ -78,27 +81,32 @@ def _count(table, key, now):
     return len(dq)
 
 
-def is_blocked(ip, username):
-    now = _clock()
-    with _lock:
-        return (
-            _count(_ip_failures, _ip_key(ip), now) >= MAX_FAILURES_PER_IP
-            or _count(_user_failures, _user_key(username), now) >= MAX_FAILURES_PER_USER
-        )
-
-
-def record_failure(ip, username):
+def _sweep_if_due(now):
     global _last_sweep
+    if _last_sweep is None or now - _last_sweep >= SWEEP_INTERVAL_SECONDS:
+        _sweep_stale(now)
+        _last_sweep = now
+
+
+def attempt(ip, username):
+    """Count one login attempt before its password is checked. False means refused (429).
+
+    A refused attempt is not recorded. An allowed one is recorded as a failure; a successful login then calls clear().
+    """
     now = _clock()
+    ip_key, user_key = _ip_key(ip), _user_key(username)
     with _lock:
-        if _last_sweep is None or now - _last_sweep >= SWEEP_INTERVAL_SECONDS:
-            _sweep_stale(now)
-            _last_sweep = now
-        _ip_failures.setdefault(_ip_key(ip), deque()).append(now)
-        _user_failures.setdefault(_user_key(username), deque()).append(now)
+        _sweep_if_due(now)
+        ip_failures = _count(_ip_failures, ip_key, now)
+        user_failures = _count(_user_failures, user_key, now)
+        if ip_failures >= MAX_FAILURES_PER_IP or (ip_failures and user_failures >= MAX_FAILURES_PER_USER):
+            return False
+        _ip_failures.setdefault(ip_key, deque()).append(now)
+        _user_failures.setdefault(user_key, deque()).append(now)
+        return True
 
 
-def clear(ip, username):
+def clear(ip):
+    # Only this IP's failures: the username counter must survive a success from a fresh IP
     with _lock:
         _ip_failures.pop(_ip_key(ip), None)
-        _user_failures.pop(_user_key(username), None)

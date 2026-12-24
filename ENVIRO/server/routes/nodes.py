@@ -8,6 +8,7 @@ from .. import auth
 from .. import db as dbmod
 from .. import signal as dsp
 from ..ws import broadcast
+from ..inputs import BadInput, num
 
 # Real physical hardware nodes (e.g. firmware/prototype_node) reporting their
 # OWN onboard sensors -- separate from server/routes/stations.py, which is
@@ -104,10 +105,10 @@ def _ingest_wave(node_id, wave):
     with _wave_lock:
         for i in range(n):
             try:
-                bufs["x"].append(float(wx[i]))
-                bufs["y"].append(float(wy[i]))
-                bufs["z"].append(float(wz[i]))
-            except (TypeError, ValueError):
+                bufs["x"].append(num(wx[i]))
+                bufs["y"].append(num(wy[i]))
+                bufs["z"].append(num(wz[i]))
+            except BadInput:
                 pass  # one malformed sample shouldn't drop the rest of the batch
 
 
@@ -161,7 +162,7 @@ def set_node_location(node_id):
     try:
         lat = float(body.get("lat"))
         lng = float(body.get("lng"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return jsonify({"error": "invalid_location", "message": "ต้องระบุ lat/lng เป็นตัวเลข"}), 400
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         return jsonify({"error": "invalid_location", "message": "ค่าพิกัดอยู่นอกช่วงที่ถูกต้อง"}), 400
@@ -230,7 +231,7 @@ def edit_node(node_id):
         try:
             lat = float(body.get("lat", row["lat"]))
             lng = float(body.get("lng", row["lng"]))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             conn.close()
             return jsonify({"error": "invalid_location", "message": "ต้องระบุ lat/lng เป็นตัวเลข"}), 400
         if not (-90 <= lat <= 90 and -180 <= lng <= 180):
@@ -294,6 +295,25 @@ def edit_node(node_id):
     return jsonify(public)
 
 
+def _is_number(value):
+    try:
+        num(value)
+    except BadInput:
+        return False
+    return True
+
+
+def _has_bad_number(body):
+    """True when a reading field or a wave sample is not a finite number SQLite can store."""
+    if any(body.get(f) is not None and not _is_number(body.get(f)) for f in NODE_FIELDS):
+        return True
+    wave = body.get("wave")
+    if not isinstance(wave, dict):
+        return False
+    return any(isinstance(samples, list) and not all(_is_number(x) for x in samples)
+               for samples in (wave.get("x"), wave.get("y"), wave.get("z")))
+
+
 def apply_node_telemetry(node_id, body):
     """Writes one telemetry reading for `node_id` -- the DB row, its log
     entry, its wave buffer -- and broadcasts it, exactly the same whether it
@@ -316,8 +336,8 @@ def apply_node_telemetry(node_id, body):
         if v is None:
             continue
         try:
-            values[f] = float(v)
-        except (TypeError, ValueError):
+            values[f] = num(v)
+        except BadInput:
             pass  # malformed field on one reading shouldn't drop the rest of the upload
     if "battery_pct" in values:
         values["battery_pct"] = int(round(values["battery_pct"]))
@@ -378,6 +398,8 @@ def post_telemetry(node_id):
         return jsonify({"error": "unauthorized", "message": "X-Node-Key ไม่ถูกต้องหรือไม่มี"}), 401
 
     body = request.get_json(silent=True) or {}
+    if _has_bad_number(body):
+        return jsonify({"error": "invalid_number", "message": "ค่าตัวเลขไม่ถูกต้อง"}), 400
     apply_node_telemetry(node_id, body)
     return jsonify({"ok": True})
 

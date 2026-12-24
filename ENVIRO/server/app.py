@@ -60,7 +60,13 @@ def create_app():
     @app.before_request
     def _json_body_must_be_object():
         # Route code reads a JSON body as a dict; a list or number would crash it
-        if request.is_json and not isinstance(request.get_json(silent=True), (dict, type(None))):
+        if not request.is_json:
+            return None
+        try:
+            body = request.get_json(silent=True)
+        except RecursionError:  # nested too deep to parse
+            return jsonify({"error": "invalid_body"}), 400
+        if not isinstance(body, (dict, type(None))):
             return jsonify({"error": "invalid_body"}), 400
 
     register_ws(app, lambda: app.config["SIMULATOR"])

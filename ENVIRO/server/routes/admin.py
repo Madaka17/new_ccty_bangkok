@@ -1,4 +1,3 @@
-import math
 import os
 import shutil
 import sqlite3
@@ -10,26 +9,12 @@ from flask import Blueprint, jsonify, request, current_app
 from .. import db as dbmod
 from .. import auth
 from .. import telegram_notify
+from ..inputs import BadInput, num, text
 from ..ws import broadcast
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 
 PROCESS_STARTED_AT = time.time()
-
-
-class _BadNumber(Exception):
-    pass
-
-
-def _num(value, cast=float):
-    """A request number. JSON accepts NaN and Infinity, so those are refused too."""
-    try:
-        n = cast(value)
-    except (ValueError, TypeError, OverflowError):
-        raise _BadNumber()
-    if isinstance(n, float) and not math.isfinite(n):
-        raise _BadNumber()
-    return n
 
 
 def _invalid_number():
@@ -87,8 +72,8 @@ def roles():
 @auth.require_role("admin", "operator", "auditor")
 def audit_log():
     try:
-        limit = _num(request.args.get("limit", 25), int)
-    except _BadNumber:
+        limit = num(request.args.get("limit", 25), int)
+    except BadInput:
         limit = 25
     limit = max(1, min(limit, 200))
     conn = dbmod.get_conn()
@@ -141,8 +126,8 @@ def run_backup():
 def test_alert():
     body = request.get_json(silent=True) or {}
     try:
-        level = _num(body.get("level", 1), int)
-    except _BadNumber:
+        level = num(body.get("level", 1), int)
+    except BadInput:
         return _invalid_number()
     region = body.get("region", "ทั่วประเทศ (สาธิต)")
     ts = dbmod.now_iso()
@@ -250,7 +235,7 @@ HISTORICAL_MAE_LAO_2014 = {
 def simulate_quake():
     try:
         return _simulate_quake(request.get_json(silent=True) or {})
-    except _BadNumber:
+    except BadInput:
         return _invalid_number()
 
 
@@ -258,11 +243,11 @@ def _simulate_quake(body):
     from ..seismology import solve_magnitude_for_mmi
 
     # Numbers are parsed before any DB connection is opened, so a bad one leaks nothing
-    speed_multiplier = min(100.0, max(1.0, _num(body.get("speed_multiplier", 1.0))))
+    speed_multiplier = min(100.0, max(1.0, num(body.get("speed_multiplier", 1.0))))
     target_level = body.get("target_level")
     if target_level is not None:
-        target_level = max(1, min(6, _num(target_level, int)))
-    magnitude = min(9.0, max(3.0, _num(body.get("magnitude", 4.8))))
+        target_level = max(1, min(6, num(target_level, int)))
+    magnitude = min(9.0, max(3.0, num(body.get("magnitude", 4.8))))
 
     if body.get("historical_event") == "myanmar_2025":
         d = HISTORICAL_MYANMAR_2025
@@ -322,16 +307,23 @@ def _simulate_quake(body):
         )
 
     custom = body.get("custom_epicenter")
-    if custom:
+    if custom is not None:
         # A specific real-world epicenter that isn't one of the seeded Thai
         # faults (e.g. reproducing a real historical event elsewhere in the
         # region) -- lat/lng/depth/magnitude taken as given, not looked up.
         conn.close()
-        magnitude = min(9.5, max(3.0, _num(custom.get("magnitude", 4.8))))
+        if not isinstance(custom, dict):
+            return jsonify({"error": "invalid_epicenter"}), 400
+        lat, lng = num(custom.get("lat")), num(custom.get("lng"))
+        depth = num(custom.get("depth", 10.0))
+        # The simulator thread dies on a depth such as 1e200, so the range is checked here
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180 and 0 <= depth <= 700):
+            raise BadInput()
+        magnitude = min(9.5, max(3.0, num(custom.get("magnitude", 4.8))))
         return _simulate_from_params(
-            lat=_num(custom["lat"]), lng=_num(custom["lng"]),
+            lat=lat, lng=lng,
             place=custom.get("place", "ตำแหน่งที่กำหนดเอง"), fault=custom.get("fault", "-"),
-            region=custom.get("region", "-"), depth=_num(custom.get("depth", 10.0)),
+            region=custom.get("region", "-"), depth=depth,
             speed_multiplier=speed_multiplier, magnitude_solver=lambda dist_km: magnitude,
             note=custom.get("note", ""),
         )
@@ -407,12 +399,17 @@ def telegram_get():
 @auth.require_role("admin")
 def telegram_set():
     body = request.get_json(silent=True) or {}
+    try:
+        raw_token = text(body.get("bot_token") or "")
+        raw_chat = text(body.get("chat_id") or "")
+    except BadInput:
+        return jsonify({"error": "bad_request"}), 400
     cfg = telegram_notify.get_config()
-    submitted_token = (body.get("bot_token") or "").strip()
+    submitted_token = raw_token.strip()
     # An unchanged masked value (or a blank field when a token is already saved)
     # means "keep the existing token" -- the UI never round-trips the real secret.
     bot_token = cfg["bot_token"] if (not submitted_token or submitted_token == telegram_notify.mask_token(cfg["bot_token"])) else submitted_token
-    chat_id = (body.get("chat_id") or "").strip()
+    chat_id = raw_chat.strip()
     enabled = bool(body.get("enabled"))
     telegram_notify.set_config(bot_token, chat_id, enabled)
 
