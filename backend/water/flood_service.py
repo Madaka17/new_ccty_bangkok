@@ -91,7 +91,7 @@ VEHICLE_RULES = (
 )
 SOURCE_NAME = "สำนักการระบายน้ำ กทม."
 _NUM = re.compile(r"\d+(?:\.\d+)?")
-_CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b")
+_CLOCK = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)")
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
@@ -105,9 +105,10 @@ def unsupported_numbers(texts, *sources):
     A source number also allows its rounding, so 12.6 in the facts lets the AI write 13."""
     given, text = (" ".join(t).translate(_THAI_DIGITS) for t in (sources, texts))
     # A clock time is one value: 12:45 in the facts backs "12:45" and "12.45 น.", never a depth of 45 cm
-    clocks = set(_CLOCK.findall(given))
-    allowed = {float(c.replace(":", ".")) for c in clocks}
-    given, text = _CLOCK.sub(" ", given), _CLOCK.sub(lambda m: " " if m[0] in clocks else m[0], text)
+    clock = lambda m: float(f"{m[1]}.{m[2]}")
+    allowed = {clock(m) for m in _CLOCK.finditer(given)}
+    clocks = set(allowed)
+    given, text = _CLOCK.sub(" ", given), _CLOCK.sub(lambda m: " " if clock(m) in clocks else m[0], text)
     for n in _NUM.findall(given):
         allowed |= {float(n), float(round(float(n))), float(int(float(n)))}
     said = {float(n) for n in _NUM.findall(text)}
