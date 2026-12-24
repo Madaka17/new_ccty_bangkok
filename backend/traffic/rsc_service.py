@@ -50,6 +50,8 @@ RADIUS_M = 300          # accident points counted for a camera
 COARSE_COORD_CASES = 20
 SUMMARY_TTL = 3600      # province / district aggregates
 POINTS_TTL_CURRENT = 6 * 3600   # current-year points refresh
+RISK_EVERY_S = 6 * 3600        # camera risk rebuild
+RISK_RETRY_S = 600             # after a failed rebuild
 FETCH_WORKERS = 4
 
 # thairsc.com serves a certificate chain that Python cannot verify; the data is public
@@ -556,6 +558,15 @@ def usable_points():
         return [p for p in _risk["points"] if not p.get("coarse")]
 
 
+def _risk_loop(cameras):
+    """The one loop that rebuilds the camera risk: every 6 hours, and 10 minutes after a failed build."""
+    while True:
+        build_camera_risk(cameras, background=False)
+        with _risk_lock:
+            failed = _risk["status"] == "error"
+        time.sleep(RISK_RETRY_S if failed else RISK_EVERY_S)
+
+
 def warm(cameras):
     """Load cached points and summary at startup without blocking; refresh in the background."""
     def _warm_summary():
@@ -565,4 +576,4 @@ def warm(cameras):
             log.info(f"Summary warm note: {e}")
 
     threading.Thread(target=_warm_summary, daemon=True, name="rsc-summary-warm").start()
-    build_camera_risk(cameras, background=True)
+    threading.Thread(target=_risk_loop, args=(cameras,), daemon=True, name="rsc-risk").start()
