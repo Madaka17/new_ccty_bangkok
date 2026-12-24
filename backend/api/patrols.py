@@ -4,17 +4,18 @@ Helmet and wrong-way patrols over the BMA cameras: status, findings, evidence pi
 import asyncio
 import os
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from backend.core import access_guard
 from backend.services import helmet, wrongway
 
 router = APIRouter()
 
 
 @router.get("/api/helmet/status")
-def helmet_status():
-    return helmet.status()
+def helmet_status(request: Request):
+    return access_guard.without_paths(request, helmet.status())
 
 @router.get("/api/helmet/recent")
 def helmet_recent(hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|helmet|no_helmet|suspect|unclear|error)$"),
@@ -56,8 +57,8 @@ def helmet_frame(hid: str):
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
 
 @router.get("/api/wrongway/status")
-def wrongway_status():
-    return wrongway.status()
+def wrongway_status(request: Request):
+    return access_guard.without_paths(request, wrongway.status())
 
 @router.get("/api/wrongway/recent")
 def wrongway_recent(hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|wrong_way|ok|unclear|error)$"),

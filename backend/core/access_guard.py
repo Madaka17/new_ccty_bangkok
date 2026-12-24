@@ -232,6 +232,11 @@ def is_trusted(request: Request) -> bool:
     return _is_trusted_ip(client_ip(request))
 
 
+def without_paths(request: Request, body: dict) -> dict:
+    """A status answer without the archive folder's path, unless the caller is trusted."""
+    return body if is_trusted(request) else {**body, "archive_dir": ""}
+
+
 def _from_own_page(request: Request) -> bool:
     """True when a browser fetched this from one of this site's pages."""
     site = request.headers.get("sec-fetch-site")

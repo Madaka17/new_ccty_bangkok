@@ -227,14 +227,14 @@ async def video_feed(request: Request, camid: str = None):
     return StreamingResponse(generate_mjpeg_stream(camid), media_type=media)
 
 @router.get("/api/ai/violations")
-def ai_violations(hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):
+def ai_violations(request: Request, hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):
     """Logged violations from the live AI camera, newest first, with evidence image links."""
-    return violations.recent(hours=hours, camid=camid, kind=kind, limit=limit)
+    return access_guard.without_paths(request, violations.recent(hours=hours, camid=camid, kind=kind, limit=limit))
 
 @router.get("/api/ai/violations/status")
-def ai_violations_status(camid: str = Query(None)):
+def ai_violations_status(request: Request, camid: str = Query(None)):
     """How much of each camera's direction-of-travel map is learned, and whether helmet checks are on."""
-    return violations.status(camid=camid)
+    return access_guard.without_paths(request, violations.status(camid=camid))
 
 @router.get("/api/ai/violations/{vid}/image")
 def ai_violation_image(vid: str):

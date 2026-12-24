@@ -135,3 +135,16 @@ def test_drive_d_status_hides_names_from_untrusted(bma):
     assert body["folders"]["daily"] == {"count": 1}
     assert "latest" not in body["folders"]["daily"]
     assert body["total_files"] == 1
+
+
+def test_archive_folder_reaches_only_trusted_callers(services_stub):
+    body = {"archive_dir": "/srv/archive", "archive_ok": True}
+    fake = SimpleNamespace(status=lambda **kw: body, recent=lambda **kw: body)
+    services_stub.helmet = services_stub.wrongway = services_stub.violations = fake
+    app = FastAPI()
+    for name in ("patrols", "live_ai"):
+        app.include_router(importlib.import_module(f"backend.api.{name}").router)
+    c = TestClient(app, client=("198.51.100.7", 5000))
+    for path in ("/api/helmet/status", "/api/wrongway/status", "/api/ai/violations", "/api/ai/violations/status"):
+        assert c.get(path).json() == {"archive_dir": "", "archive_ok": True}, path
+        assert c.get(path, headers=TRUSTED).json() == body, path
