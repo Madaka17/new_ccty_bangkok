@@ -112,3 +112,27 @@ def test_no_live_road_sensor_is_no_data_not_zero_points(tmp_path, monkeypatch):
     assert "error" in agent.tool_road_sensors()
     rep = FloodAgent._rules({"get_road_sensors": {"error": "x"}}, None)
     assert "0 จุด" not in rep["headline"] and "ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน" in rep["headline"]
+
+
+def _quiet(tmp_path, monkeypatch, flood):
+    monkeypatch.setattr(local_llm.default, "model", "")
+    sources = _sources()
+    sources.update({"flood": lambda: flood, "water": lambda: {"river": [], "canals": [], "weather": []},
+                    "forecast": lambda: {"prediction": []}, "traffy": lambda: {"items": []}})
+    return FloodAgent(str(tmp_path), sources)
+
+
+DRY = {"counts": {"flood": 0, "slight": 0, "normal": 5, "offline": 0}, "total": 5, "wet": [], "districts": []}
+NO_DATA = {"counts": {"flood": 0, "slight": 0, "normal": 0, "offline": 0}, "total": 0, "stale": True, "wet": [], "districts": []}
+
+
+def test_missing_road_sensors_lift_normal_to_watch(tmp_path, monkeypatch):
+    rep = _quiet(tmp_path, monkeypatch, NO_DATA).run(force=True)
+    assert rep["overall_level"] == "watch" and "0 จุด" not in rep["headline"]
+
+
+def test_dry_then_no_data_is_not_skipped(tmp_path, monkeypatch):
+    agent = _quiet(tmp_path, monkeypatch, DRY)
+    assert agent.run(force=True)["overall_level"] == "normal"
+    agent.sources["flood"] = lambda: NO_DATA
+    assert agent.run()["overall_level"] == "watch"
