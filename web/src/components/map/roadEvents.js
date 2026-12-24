@@ -58,7 +58,7 @@ export function useRoadEvents(mapRef, isActive, incidents, pinsOn, setPinsOn) {
       incidentMarkersRef.current.push(m);
       incidentByIdRef.current[i.id] = m;
     });
-  }, [incidentList, isActive, pinsOn.accident, pinsOn.breakdown]);
+  }, [incidentList, isActive, pinsOn.accident, pinsOn.breakdown, mapRef]);
 
   // Sync closed-road markers
   useEffect(() => {
@@ -82,7 +82,7 @@ export function useRoadEvents(mapRef, isActive, incidents, pinsOn, setPinsOn) {
       closureMarkersRef.current.push(m);
       closureByIdRef.current[c.id] = m;
     });
-  }, [closures, isActive, pinsOn.closure]);
+  }, [closures, isActive, pinsOn.closure, mapRef]);
 
   // Flooded places in every province. An impassable road is already a closed-road pin while those are shown.
   const nationFloodPoints = useMemo(
@@ -107,7 +107,7 @@ export function useRoadEvents(mapRef, isActive, incidents, pinsOn, setPinsOn) {
       const popup = new maplibregl.Popup({ offset: 14, closeButton: true, maxWidth: '300px', anchor: 'bottom' }).setHTML(html);
       nationFloodMarkersRef.current.push(new maplibregl.Marker({ element: nationFloodEl(f) }).setLngLat([f.lng, f.lat]).setPopup(popup).addTo(map));
     });
-  }, [nationFloodPoints, isActive, pinsOn.flood]);
+  }, [nationFloodPoints, isActive, pinsOn.flood, mapRef]);
 
   const flyToClosure = (c) => {
     const map = mapRef.current;

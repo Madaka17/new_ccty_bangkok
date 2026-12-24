@@ -44,7 +44,7 @@ export default function BmaComparison({ data, period, onPeriod, cycle, loading }
   const [filterType, setFilterType] = useState('all'); // 'all' | 'cars' | 'motorcycles' | 'trucks'
 
   const m = data?.metrics;
-  const chart = data?.chart_data || [];
+  const chart = useMemo(() => data?.chart_data || [], [data]);
 
   const max = useMemo(() => {
     if (!chart.length) return 1;

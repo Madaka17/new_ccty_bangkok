@@ -82,7 +82,7 @@ export function useRoadFloodLayer(mapRef, isActive) {
       );
       floodMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([st.lng, st.lat]).setPopup(popup).addTo(map));
     }
-  }, [floodPoints, showFlood]);
+  }, [floodPoints, showFlood, mapRef]);
   return { floodCounts, floodTop, showFlood, setShowFlood, floodDry, setFloodDry, flood };
 }
 
@@ -143,7 +143,7 @@ export function useCamFloodLayer(mapRef, isActive) {
       const place = wet ? { anchor: 'bottom', offset: [0, -10] } : {};
       camFloodMarkersRef.current.push(new maplibregl.Marker({ element: el, ...place }).setLngLat([c.lng, c.lat]).setPopup(popup).addTo(map));
     }
-  }, [camFlood, showCamFlood]);
+  }, [camFlood, showCamFlood, mapRef]);
   return { showCamFlood, setShowCamFlood, camFloodDry, setCamFloodDry, camFlood };
 }
 
@@ -189,7 +189,7 @@ export function useUserReportLayer(mapRef, isActive) {
       );
       userReportMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([u.lng, u.lat]).setPopup(popup).addTo(map));
     }
-  }, [userReports, showUserReports]);
+  }, [userReports, showUserReports, mapRef]);
   return { showUserReports, setShowUserReports, userReports };
 }
 
@@ -255,7 +255,7 @@ export function useTraffyReportLayer(mapRef, isActive) {
       );
       reportMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([r.lng, r.lat]).setPopup(popup).addTo(map));
     }
-  }, [reportPoints, showReports]);
+  }, [reportPoints, showReports, mapRef]);
   return { reportPoints, reportFresh, reportDistricts, showReports, setShowReports, reports, reportsFailed };
 }
 
@@ -317,7 +317,7 @@ export function useHdmsLayer(mapRef, isActive) {
       );
       hdmsMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([h.lng, h.lat]).setPopup(popup).addTo(map));
     }
-  }, [hdmsPoints, showHdms]);
+  }, [hdmsPoints, showHdms, mapRef]);
   return { hdmsPoints, hdmsActive, hdmsAreas, showHdms, setShowHdms, hdms };
 }
 
@@ -376,6 +376,6 @@ export function useGaugeLayer(mapRef, waterSummary) {
       );
       gaugeMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([g.lng, g.lat]).setPopup(popup).addTo(map));
     }
-  }, [gauges, showGauges]);
+  }, [gauges, showGauges, mapRef]);
   return { gauges, gaugeCounts, provinceCount, showGauges, setShowGauges };
 }

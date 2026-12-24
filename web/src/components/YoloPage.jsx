@@ -65,6 +65,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
     setStats(EMPTY);
     setStreamSrc(aiStreamUrl(cam.camid));
     requestedAt.current = Date.now();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cam is a new object on each camera list reload; only camid should restart the stream
   }, [active, cam?.camid]);
 
   useEffect(() => {

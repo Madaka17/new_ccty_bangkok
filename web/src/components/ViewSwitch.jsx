@@ -36,7 +36,6 @@ export default function ViewSwitch({ tabs, value, onChange, label }) {
     if (er.left >= tr.left + m && er.right <= tr.right - m) return;   // already fully visible
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     t.scrollTo?.({ left: t.scrollLeft + (er.left - tr.left) - m, behavior: reduce ? 'auto' : 'smooth' });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, long, tabs.length]);
 
   const tablist = (

@@ -58,6 +58,7 @@ export default function AiPage({ active, pendingQuestion, onQuestionConsumed }) 
       onQuestionConsumed?.();
       ask(pendingQuestion);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ask is rebuilt on every render, so listing it would run this on every render
   }, [active, pendingQuestion]);
 
   useEffect(() => {

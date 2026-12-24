@@ -120,7 +120,7 @@ export function useRainRadar(mapRef, isActive) {
         console.warn('[map] rain radar error:', e);
       }
     });
-  }, [isActive, frames, radarIndex, showRainRadar, radarOpacity]);
+  }, [isActive, frames, radarIndex, showRainRadar, radarOpacity, mapRef]);
 
   // Playback: step every 600 ms, hold 1.5 s on the newest frame, loop. Never starts by itself.
   useEffect(() => {

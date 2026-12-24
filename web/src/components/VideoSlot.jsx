@@ -141,6 +141,7 @@ export default function VideoSlot({ cam, status: aiStatus, incident, onClose, on
     return () => {
       if (hls) hls.destroy();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- vdourl only picks the MJPEG fallback; a new vdourl must not restart the stream
   }, [cam?.hls_url, cam?.source, cam?.media, cam?.video_url, attempt]);
 
   useEffect(() => {
