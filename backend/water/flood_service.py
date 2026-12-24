@@ -91,6 +91,7 @@ VEHICLE_RULES = (
 )
 SOURCE_NAME = "สำนักการระบายน้ำ กทม."
 _NUM = re.compile(r"\d+(?:\.\d+)?")
+_CLOCK = re.compile(r"\b\d{1,2}:\d{2}\b")
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
@@ -102,10 +103,14 @@ def vehicle_advice(cm):
 def unsupported_numbers(texts, *sources):
     """Numbers in the AI's texts that appear in none of the sources (the facts it was given, the prompt).
     A source number also allows its rounding, so 12.6 in the facts lets the AI write 13."""
-    allowed = set()
-    for n in _NUM.findall(" ".join(sources).translate(_THAI_DIGITS)):
+    given, text = (" ".join(t).translate(_THAI_DIGITS) for t in (sources, texts))
+    # A clock time is one value: 12:45 in the facts backs "12:45" and "12.45 น.", never a depth of 45 cm
+    clocks = set(_CLOCK.findall(given))
+    allowed = {float(c.replace(":", ".")) for c in clocks}
+    given, text = _CLOCK.sub(" ", given), _CLOCK.sub(lambda m: " " if m[0] in clocks else m[0], text)
+    for n in _NUM.findall(given):
         allowed |= {float(n), float(round(float(n))), float(int(float(n)))}
-    said = {float(n) for n in _NUM.findall(" ".join(texts).translate(_THAI_DIGITS))}
+    said = {float(n) for n in _NUM.findall(text)}
     return sorted(said - allowed)
 
 

@@ -40,6 +40,9 @@ def test_numbers_not_in_the_data_are_caught():
     assert fs.unsupported_numbers(["น้ำลึก 25 ซม. ที่ ซ. 101/1 เวลา 18:40"], facts) == []
     assert fs.unsupported_numbers(["น้ำลึก ๒๔.๖ ซม."], facts) == []
     assert fs.unsupported_numbers(["คาดว่าน้ำลดใน 2-3 ชั่วโมง"], facts) == [2.0, 3.0]
+    assert fs.unsupported_numbers(["น้ำลึก 40 ซม."], facts) == [40.0]     # the minutes of the clock are not a depth
+    assert fs.unsupported_numbers(["เวลา 18.40 น."], facts) == []
+    assert fs.unsupported_numbers(["เวลา 19:55"], facts) == [19.0, 55.0]
 
 
 def test_ai_report_with_made_up_numbers_falls_back_to_template(monkeypatch):
