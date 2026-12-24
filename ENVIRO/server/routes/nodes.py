@@ -105,11 +105,12 @@ def _ingest_wave(node_id, wave):
     with _wave_lock:
         for i in range(n):
             try:
-                bufs["x"].append(num(wx[i]))
-                bufs["y"].append(num(wy[i]))
-                bufs["z"].append(num(wz[i]))
+                x, y, z = num(wx[i]), num(wy[i]), num(wz[i])
             except BadInput:
-                pass  # one malformed sample shouldn't drop the rest of the batch
+                continue  # one malformed sample shouldn't drop the rest of the batch, and must not leave the axes uneven
+            bufs["x"].append(x)
+            bufs["y"].append(y)
+            bufs["z"].append(z)
 
 
 CLASS_LABELS = {
@@ -295,25 +296,6 @@ def edit_node(node_id):
     return jsonify(public)
 
 
-def _is_number(value):
-    try:
-        num(value)
-    except BadInput:
-        return False
-    return True
-
-
-def _has_bad_number(body):
-    """True when a reading field or a wave sample is not a finite number SQLite can store."""
-    if any(body.get(f) is not None and not _is_number(body.get(f)) for f in NODE_FIELDS):
-        return True
-    wave = body.get("wave")
-    if not isinstance(wave, dict):
-        return False
-    return any(isinstance(samples, list) and not all(_is_number(x) for x in samples)
-               for samples in (wave.get("x"), wave.get("y"), wave.get("z")))
-
-
 def apply_node_telemetry(node_id, body):
     """Writes one telemetry reading for `node_id` -- the DB row, its log
     entry, its wave buffer -- and broadcasts it, exactly the same whether it
@@ -398,8 +380,6 @@ def post_telemetry(node_id):
         return jsonify({"error": "unauthorized", "message": "X-Node-Key ไม่ถูกต้องหรือไม่มี"}), 401
 
     body = request.get_json(silent=True) or {}
-    if _has_bad_number(body):
-        return jsonify({"error": "invalid_number", "message": "ค่าตัวเลขไม่ถูกต้อง"}), 400
     apply_node_telemetry(node_id, body)
     return jsonify({"ok": True})
 

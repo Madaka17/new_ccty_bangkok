@@ -114,20 +114,43 @@ def test_valid_level_update_answers_200(client, admin):
     assert resp.status_code == 200
 
 
-# --- node telemetry with the node's own key (item 9) ---
+# --- node telemetry with the node's own key: a bad value drops only that value ---
 
-@pytest.mark.parametrize("raw", [
-    '{"battery_pct":10000000000000000000000000000000}',
-    '{"battery_pct":Infinity}',
-    '{"temperature_c":NaN}',
-    '{"temperature_c":"abc"}',
-    '{"accel_x":[1]}',
-    '{"wave":{"x":[%s],"y":[1],"z":[1]}}' % BIG,
-])
-def test_bad_telemetry_number_answers_400(client, raw):
-    resp = _raw(client, "POST", "/api/nodes/PROTO-01/telemetry", raw, {"X-Node-Key": PROTO_KEY})
+def _proto_row():
+    conn = dbmod.get_conn()
+    row = conn.execute("SELECT temperature_c, battery_pct FROM real_nodes WHERE node_id='PROTO-01'").fetchone()
+    conn.close()
+    return row
 
-    assert resp.status_code == 400
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "10000000000000000000000000000000", '"abc"'])
+def test_bad_telemetry_field_is_dropped_and_good_field_kept(client, bad):
+    conn = dbmod.get_conn()
+    conn.execute("UPDATE real_nodes SET battery_pct=50 WHERE node_id='PROTO-01'")
+    conn.commit()
+    conn.close()
+
+    resp = _raw(client, "POST", "/api/nodes/PROTO-01/telemetry",
+                '{"temperature_c":25.5,"battery_pct":%s}' % bad, {"X-Node-Key": PROTO_KEY})
+
+    assert resp.status_code == 200
+    row = _proto_row()
+    assert row["temperature_c"] == 25.5
+    assert row["battery_pct"] == 50
+
+
+def test_wave_with_one_bad_y_sample_keeps_buffers_equal_length(client):
+    from server.routes import nodes
+
+    with nodes._wave_lock:
+        nodes._wave_buffers.clear()
+
+    resp = _raw(client, "POST", "/api/nodes/PROTO-01/telemetry",
+                '{"wave":{"x":[1,2],"y":[1,"abc"],"z":[1,2]}}', {"X-Node-Key": PROTO_KEY})
+
+    assert resp.status_code == 200
+    bufs = nodes._buffers_for("PROTO-01")
+    assert len(bufs["x"]) == len(bufs["y"]) == len(bufs["z"]) == 1
 
 
 def test_valid_telemetry_answers_200(client):
