@@ -1,11 +1,33 @@
 """/api/bma/stream/{camid}: open streams are capped in total and per client IP; a slot is freed exactly once when
-the response ends, however it ends. Streams never end on their own, so every test closes its own connections."""
+the response ends, however it ends. Streams never end on their own, so every test closes its own connections.
+The router is imported with a stub backend.services: the real one starts scanning the BMA cameras."""
 import asyncio
+import importlib
+import sys
+import types
 
+import pytest
 from fastapi import FastAPI
 
-from backend.api import bma
 from backend.core import access_guard
+
+bma = None   # backend.api.bma, set by the fixture below
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _router():
+    global bma
+    before = set(sys.modules)
+    stub = types.ModuleType("backend.services")
+    stub.bma_scanner = types.SimpleNamespace(cameras=[], get_live_snapshot=None)
+    stub.SAFE_ID = None   # snapshot route only
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(sys.modules, "backend.services", stub)
+        bma = importlib.import_module("backend.api.bma")
+        yield
+    for name in set(sys.modules) - before:
+        if name.startswith("backend.api."):
+            sys.modules.pop(name, None)
 
 
 def _app():
