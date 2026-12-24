@@ -253,3 +253,29 @@ def test_stream_repeats_cached_frame_when_live_fetch_is_busy(tmp_path, monkeypat
     assert all(b"cached" in c for c in chunks)
     assert len(seen_threads) >= 2
     assert all(name.startswith("bma-live") for name in seen_threads)
+
+
+def test_stream_of_unknown_camera_is_404_before_the_stream(monkeypatch):
+    """An unknown camid answers 404 with no stream body, not an empty 200."""
+    import asyncio
+    import importlib
+    import re
+    import sys
+    from unittest.mock import MagicMock
+
+    class _Scanner:
+        cameras = [{"camid": "1"}]
+
+    stub = types.ModuleType("backend.services")
+    stub.bma_scanner = _Scanner()
+    stub.SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
+    stub.__getattr__ = lambda attr: MagicMock(name=attr)
+    monkeypatch.setitem(sys.modules, "backend.services", stub)
+    sys.modules.pop("backend.api.bma", None)
+    try:
+        bma = importlib.import_module("backend.api.bma")
+        response = asyncio.run(bma.stream_bma_camera("no-such-cam", fps=2.0))
+    finally:
+        sys.modules.pop("backend.api.bma", None)
+
+    assert response.status_code == 404
