@@ -60,7 +60,8 @@ const LAYERS = {
 
 const fmt = (v, d = 2) => (v == null ? '–' : Number(v).toFixed(d));
 // The road layer's BMA sensors: with none live, the counts say nothing about which roads are flooded.
-export function sensorNote(points) {
+export function sensorNote(points, loaded) {
+  if (!loaded) return null;   // nothing loaded yet is not "no data"
   return (points || []).some((p) => p.kind === 'sensor') ? null : 'เครื่องวัดน้ำบนถนน กทม. ตอนนี้ไม่มีข้อมูล จึงยังบอกไม่ได้ว่าถนนไหนน้ำท่วม';
 }
 
@@ -246,7 +247,7 @@ export default function WaterMap({ isActive, onPickStation }) {
 
   const sel = selected ? all.find((p) => p.id === selected) : null;
   const scale = LAYERS[layer].status;
-  const noSensor = layer === 'roads' ? sensorNote(all) : null;
+  const noSensor = layer === 'roads' ? sensorNote(all, !!data) : null;
   const total = inArea.length;
 
   return (
