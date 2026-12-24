@@ -7,7 +7,7 @@ they are kept so the installed task and old copies still work.
     python pull_pi_backup.py
 
 Config (env, all optional):
-    PI_HOST=test@192.168.1.129
+    PI_HOST=user2@192.168.1.129
     PI_KEY=%USERPROFILE%\\.ssh\\bkkpi_ed25519
     PULL_DEST=D:\\BKK-Backup\\pi
     PULL_KEEP=14                       # complete db folders kept (at least 1)
@@ -49,7 +49,7 @@ class UnsafeMember(Exception):
 
 def load_config(env):
     return {
-        'PI_HOST': env.get('PI_HOST', 'test@192.168.1.129'),
+        'PI_HOST': env.get('PI_HOST', 'user2@192.168.1.129'),
         'PI_KEY': env.get('PI_KEY', os.path.join(os.path.expanduser('~'), '.ssh', 'bkkpi_ed25519')),
         'PULL_DEST': env.get('PULL_DEST', r'D:\BKK-Backup\pi'),
         'PULL_KEEP': max(1, int(env.get('PULL_KEEP', '14'))),

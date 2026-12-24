@@ -7,7 +7,7 @@ Wants=network-online.target
 RequiresMountsFor=/mnt/ssd
 
 [Service]
-User=test
+User=user2
 WorkingDirectory=/mnt/ssd/new_ccty_bangkok/ENVIRO
 Environment=PORT=5050
 Environment=PYTHONUNBUFFERED=1

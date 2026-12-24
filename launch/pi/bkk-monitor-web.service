@@ -8,7 +8,7 @@ Wants=network-online.target
 RequiresMountsFor=/mnt/ssd
 
 [Service]
-User=test
+User=user2
 WorkingDirectory=/mnt/ssd/new_ccty_bangkok
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/mnt/ssd/new_ccty_bangkok/.venv/bin/python /mnt/ssd/new_ccty_bangkok/launch/monitor/monitor_web.py

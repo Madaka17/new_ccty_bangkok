@@ -7,7 +7,7 @@ RequiresMountsFor=/mnt/ssd
 
 [Service]
 Type=oneshot
-User=test
+User=user2
 WorkingDirectory=/mnt/ssd/new_ccty_bangkok
 # .env is read by backup_db.py (python-dotenv, never overriding), so these win over the PC paths in it.
 Environment=BMA_DATA_DIR=/mnt/ssd/data_smartstreet
