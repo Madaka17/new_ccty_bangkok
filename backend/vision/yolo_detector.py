@@ -655,6 +655,10 @@ class VehicleDetectorYOLO11x:
                 ret, frame = cap.read()
                 behind = max(0.0, behind - (time.time() - t_start))
                 if not ret or frame is None:
+                    if check_next:
+                        # No good frame since this open: the source is down, so it reads offline and backs off
+                        fail("Frame read failed right after open")
+                        continue
                     # Retry stream
                     log_ai_worker.warning("Frame read failed. Reconnecting...")
                     try:

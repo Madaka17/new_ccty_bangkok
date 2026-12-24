@@ -766,3 +766,54 @@ def test_vehicles_of_frames_dropped_at_a_reconnect_still_count(make_detector):
     finally:
         stop.set()
         t.join()
+
+
+class FlakyCap(FakeCap):
+    """Its read fails at the given frame numbers of this open."""
+
+    def __init__(self, fail_at=()):
+        super().__init__()
+        self.fail_at = fail_at
+
+    def read(self):
+        if self.i in self.fail_at:
+            self.i += 1
+            return False, None
+        return super().read()
+
+
+def test_a_read_that_fails_right_after_open_marks_the_camera_offline(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
+    opens = []
+
+    def open_cam(*a, **k):
+        opens.append(1)
+        return FlakyCap(fail_at={0} if len(opens) == 1 else ())   # the first open never gives a frame
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", open_cam)
+    d = make_detector(PicModel())
+    d.RETRY_BASE_S = 0.2
+    d.start_stream("https://cams.example/dead-open.m3u8", {"camid": "dead"})
+    assert wait_for(lambda: d.get_stats()["stream_error"] == "offline", timeout=1.5)
+    assert wait_for(lambda: d.get_stats()["active"], timeout=6)
+    d.stop_event.set()
+
+
+def test_a_read_that_fails_after_good_frames_reconnects_without_offline(make_detector, monkeypatch):
+    monkeypatch.setattr(yolo_detector, "stream_answers", lambda url: True)
+    opens = []
+
+    def open_cam(*a, **k):
+        opens.append(1)
+        return FlakyCap(fail_at={5} if len(opens) == 1 else ())   # good frames first, then a drop
+    monkeypatch.setattr(yolo_detector.cv2, "VideoCapture", open_cam)
+    d = make_detector(PicModel())
+    d.RETRY_BASE_S = 0.2
+    d.start_stream("https://cams.example/drop.m3u8", {"camid": "drop"})
+    seen = []
+
+    def reconnected_and_live():
+        seen.append(d.get_stats()["stream_error"])
+        return len(opens) >= 2 and d.get_stats()["active"]
+    assert wait_for(reconnected_and_live, timeout=8)
+    assert "offline" not in seen
+    d.stop_event.set()
