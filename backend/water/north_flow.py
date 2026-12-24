@@ -476,7 +476,7 @@ def _build():
         stations.append({
             "code": code, "station_id": str(sid), "name": name, "province": province, "river": river,
             "lat": s.get("lat"), "lng": s.get("lng"),
-            "q": round(q) if fresh else None, "ts": t, "qmax": qmax,
+            "q": round(q) if fresh else None, "ts": t, "level_ts": lv_t, "qmax": qmax,
             "pct": round(100 * q / qmax, 1) if fresh and qmax else None,
             "change_24h": round(q - q24) if q24 is not None else None,
             "msl": lv if lv_fresh else None, "bank": bank, "ground": s.get("ground"), "below_bank": below_bank, "level_pct": level_pct,
@@ -628,19 +628,42 @@ def get_outlook():
     return {**_read_now(data), "stale": stale}
 
 
+FLOW_KEYS = ("q", "pct", "change_24h", "peak", "forecast", "latest10")   # the discharge half
+LEVEL_KEYS = ("msl", "below_bank", "level_pct")                         # the water-level half
+
+
 def _read_now(d):
-    """The cached picture read against the clock: a gauge whose last reading is over STALE_H old is offline,
-    however long ago the cache was filled, and its alerts and headline go with it."""
+    """The cached picture read against the clock. Discharge and water level age separately: a stale half is
+    dropped and the status is recomputed from what is left; an offline gauge keeps no numbers. Alerts and the
+    headline are rebuilt from the result."""
     now = time.time()
-    stations = [s if s["status"] == "offline" or _live(s, now) else
-                {**s, "status": "offline", "q": None, "pct": None, "change_24h": None, "peak": None, "forecast": None}
-                for s in d["stations"]]
+    stations = [_read_station(s, now) for s in d["stations"]]
     alerts = _alerts(stations, now, d.get("bangkok"))
     return {**d, "stations": stations, "alerts": alerts, "headline": _headline(stations, alerts)}
 
 
-def _live(s, now):
-    return s.get("ts") is not None and now - s["ts"] <= STALE_H * HOUR
+def _read_station(s, now):
+    flow_live, level_live = _fresh(s.get("ts"), now), _fresh(s.get("level_ts"), now)
+    if flow_live and level_live:
+        return s
+    out = dict(s)
+    if not flow_live:
+        out.update({k: None for k in FLOW_KEYS})
+    if not level_live:
+        out.update({k: None for k in LEVEL_KEYS})
+    st = status(out.get("q"), out.get("qmax"))
+    if out.get("below_bank") is not None:
+        st = _worse(st, "overflow" if out["below_bank"] <= 0 else "high" if out["below_bank"] <= 0.5 else "normal")
+    if st is None:
+        st = "offline"
+        out.update({k: None for k in FLOW_KEYS + LEVEL_KEYS})
+    out["status"] = st
+    return out
+
+
+def _fresh(t, now):
+    """Live when the reading is within STALE_H of now; no time (an older cache) is not live."""
+    return t is not None and now - t <= STALE_H * HOUR
 
 
 def brief():
