@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { incidentCheck, waterCheck, waterReportCount, INCIDENTS_RED } from './cityChecks.js';
+import { cityVerdict } from './cityVerdict.js';
 
 const gauge = (province, level) => ({ province, level });
 const zone = (name, watch, storm_at = null) => ({ name, watch, storm_at });
@@ -69,7 +70,10 @@ describe('waterCheck', () => {
 
   test('neither road source has data: neutral, not "normal"', () => {
     const c = waterCheck({ river: [], weather: [], flood_roads: null }, { total: 0, counts: { flood: 0, slight: 0 } });
-    expect(c).toMatchObject({ tone: 'neutral', status: 'ยังไม่มีข้อมูลถนนน้ำท่วม', flooding: null });
+    expect(c).toMatchObject({ tone: 'neutral', status: 'ยังไม่มีข้อมูลถนนน้ำท่วม', flooding: null, known: false });
+    const fine = ['traffic', 'incident', 'report', 'rain', 'air'].map((id) => ({ id, q: id, say: id, tone: 'green', known: true }));
+    const v = cityVerdict({ items: [...fine, { id: 'water', q: 'ฝนและน้ำ', say: c.status, ...c }], trafficTone: 'green', flooding: c.flooding });
+    expect(v).toMatchObject({ tone: 'neutral', label: 'ข้อมูลยังไม่ครบ' });
   });
 
   test('river overflow still shows when no road data exists', () => {

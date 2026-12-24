@@ -59,7 +59,7 @@ export function waterCheck(water, flood) {
     tone = 'neutral';
     status = 'ยังไม่มีข้อมูลถนนน้ำท่วม';
   }
-  return { tone, status, flooding, bkkOverflow, nearOverflow, heavyRain, watch, known: true };
+  return { tone, status, flooding, bkkOverflow, nearOverflow, heavyRain, watch, known: tone !== 'neutral' };
 }
 
 // Accidents and breakdowns, counted apart. A Longdo "คืบหน้า…" item is news about an incident already listed and

@@ -337,7 +337,7 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   // Until Traffy has answered once, its empty list is not "0 reports"
   const reportHint = reports?.updated_at ? `คนแจ้ง ${reportPoints.length} เรื่อง (6 ชม.)` : reports || reportsFailed ? 'คนแจ้ง: ยังโหลดไม่ได้' : 'คนแจ้ง: กำลังโหลด';
   const waterHint = flood
-    ? `${camFlood ? `กล้องเห็นน้ำ ${camWet} จุด · ` : ''}ถนนท่วม ${floodCounts.flood + floodCounts.slight} จุด · ${reportHint}`
+    ? `${camFlood ? `กล้องเห็นน้ำ ${camWet} จุด · ` : ''}${flood.total ? `ถนนท่วม ${floodCounts.flood + floodCounts.slight} จุด` : 'ถนนท่วม: ยังไม่มีข้อมูล'} · ${reportHint}`
     : 'ฝนตก น้ำท่วมถนน คนแจ้งน้ำท่วม และระดับน้ำ';
 
   return (
