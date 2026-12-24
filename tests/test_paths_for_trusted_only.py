@@ -137,14 +137,19 @@ def test_drive_d_status_hides_names_from_untrusted(bma):
     assert body["total_files"] == 1
 
 
-def test_archive_folder_reaches_only_trusted_callers(services_stub):
-    body = {"archive_dir": "/srv/archive", "archive_ok": True}
-    fake = SimpleNamespace(status=lambda **kw: body, recent=lambda **kw: body)
-    services_stub.helmet = services_stub.wrongway = services_stub.violations = fake
+def test_evidence_and_model_paths_reach_only_trusted_callers(services_stub):
+    status = {"archive_dir": "/srv/archive", "detector_path": "/srv/w.pt", "archive_ok": True}
+    listing = {"items": [{"id": "a", "archive": "/srv/archive/a.jpg"}, {"id": "b"}], "counts": {}}
+    both = {**listing, "archive_dir": "/srv/archive"}
+    patrol = SimpleNamespace(status=lambda: status, recent=lambda **kw: listing)
+    services_stub.helmet = services_stub.wrongway = patrol
+    services_stub.violations = SimpleNamespace(status=lambda **kw: status, recent=lambda **kw: both)
     app = FastAPI()
     for name in ("patrols", "live_ai"):
         app.include_router(importlib.import_module(f"backend.api.{name}").router)
     c = TestClient(app, client=("198.51.100.7", 5000))
-    for path in ("/api/helmet/status", "/api/wrongway/status", "/api/ai/violations", "/api/ai/violations/status"):
-        assert c.get(path).json() == {"archive_dir": "", "archive_ok": True}, path
-        assert c.get(path, headers=TRUSTED).json() == body, path
+    for path in ("/api/helmet/status", "/api/wrongway/status", "/api/helmet/recent", "/api/wrongway/recent",
+                 "/api/ai/violations", "/api/ai/violations/status"):
+        assert "/srv" not in c.get(path).text, path
+        assert "/srv" in c.get(path, headers=TRUSTED).text, path
+    assert [i["id"] for i in c.get("/api/helmet/recent").json()["items"]] == ["a", "b"]

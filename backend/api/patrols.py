@@ -18,9 +18,9 @@ def helmet_status(request: Request):
     return access_guard.without_paths(request, helmet.status())
 
 @router.get("/api/helmet/recent")
-def helmet_recent(hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|helmet|no_helmet|suspect|unclear|error)$"),
+def helmet_recent(request: Request, hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|helmet|no_helmet|suspect|unclear|error)$"),
                   camid: str = Query(None), limit: int = Query(200, ge=1, le=1000)):
-    return helmet.recent(hours=hours, verdict=verdict, camid=camid, limit=limit)
+    return access_guard.without_paths(request, helmet.recent(hours=hours, verdict=verdict, camid=camid, limit=limit))
 
 @router.get("/api/helmet/cameras")
 def helmet_cameras():
@@ -61,9 +61,9 @@ def wrongway_status(request: Request):
     return access_guard.without_paths(request, wrongway.status())
 
 @router.get("/api/wrongway/recent")
-def wrongway_recent(hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|wrong_way|ok|unclear|error)$"),
+def wrongway_recent(request: Request, hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|wrong_way|ok|unclear|error)$"),
                     camid: str = Query(None), limit: int = Query(200, ge=1, le=1000)):
-    return wrongway.recent(hours=hours, verdict=verdict, camid=camid, limit=limit)
+    return access_guard.without_paths(request, wrongway.recent(hours=hours, verdict=verdict, camid=camid, limit=limit))
 
 @router.get("/api/wrongway/cameras")
 def wrongway_cameras():

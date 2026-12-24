@@ -233,8 +233,14 @@ def is_trusted(request: Request) -> bool:
 
 
 def without_paths(request: Request, body: dict) -> dict:
-    """A status answer without the archive folder's path, unless the caller is trusted."""
-    return body if is_trusted(request) else {**body, "archive_dir": ""}
+    """A patrol or violation answer without this machine's paths (evidence folder and files, model file), unless
+    the caller is trusted. The keys stay, empty."""
+    if is_trusted(request):
+        return body
+    out = {**body, **{k: "" for k in ("archive_dir", "detector_path") if k in body}}
+    if "items" in out:
+        out["items"] = [{**i, "archive": None} if "archive" in i else i for i in out["items"]]
+    return out
 
 
 def _from_own_page(request: Request) -> bool:
