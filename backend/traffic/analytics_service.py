@@ -8,10 +8,7 @@ the internet. Speed tiers are a proxy from Longdo colour classes (no km/h feed e
 Flood prediction and countermeasures are deterministic rules, documented next to the code.
 """
 import csv
-import glob
 import io
-import json
-import os
 import threading
 import time
 from collections import Counter, defaultdict
@@ -23,15 +20,13 @@ from backend.bma.bma_events import bma_feed
 from backend.core.telemetry_service import telemetry
 from backend.traffic.traffic_service import traffic
 
-from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.core.log import get_logger
 
 log = get_logger("Analytics")
-RSC_POINTS_GLOB = os.path.join(DATA_DIR, "cache", "rsc", "points_*.json")
 BKK_TZ = timezone(timedelta(hours=7))
 
 SUMMARY_TTL = 60
-POINTS_TTL = 3600
+REFRESH_MIN_AGE = 10   # seconds: a forced refresh reuses a summary younger than this, the endpoint is public
 MAJOR_ROAD_KM = 5.0          # a named road at least this long counts as "สายหลัก"
 EVENT_HOURS = 6              # BMA reports this recent can explain a slow road
 BLACK_SPOT_CELL = 0.0025     # ~275 m grid for clustering accident points
@@ -86,7 +81,6 @@ DEFAULT_MEASURES = ("ถนนสายหลัก", [
 
 _lock = threading.Lock()
 _cache = {"ts": 0, "data": None}
-_points = {"ts": 0, "rows": []}
 _incidents = None
 
 
@@ -252,7 +246,7 @@ def _flood_section():
         "updated_at": w.get("updated_at"),
         "stale": w.get("stale"),
         "station_counts": {"river": w.get("river_counts"), "canal": w.get("canal_counts"), "canal_total": w.get("canal_total")},
-        "flood_roads": {k: roads.get(k) for k in ("flooding", "slight", "normal")},
+        "flood_roads": {k: roads.get(k) for k in ("flooding", "slight", "normal")} if w.get("flood_roads") is not None else None,
         "alert_stations": sorted(alert, key=lambda s: (s["level"] != "overflow", -(s["storage_pct"] or 0)))[:20],
         "urgent_districts": urgent[:12],
         "prediction": prediction,
@@ -283,23 +277,6 @@ def _density_section():
 
 
 # ---------------------------------------------------------------- 4. accidents + countermeasures
-def _load_points():
-    now = time.time()
-    with _lock:
-        if _points["rows"] and now - _points["ts"] < POINTS_TTL:
-            return _points["rows"]
-    rows = []
-    for path in glob.glob(RSC_POINTS_GLOB):
-        try:
-            with open(path, encoding="utf-8") as f:
-                rows.extend(p for p in json.load(f).get("points", []) if p.get("lat") and p.get("lon"))
-        except Exception:
-            continue
-    with _lock:
-        _points.update(ts=now, rows=rows)
-    return rows
-
-
 def _measures_for(place):
     for words, kind, measures in COUNTERMEASURES:
         if any(w in place for w in words):
@@ -335,7 +312,7 @@ def _black_spots(points):
 
 def _accident_section():
     rsc = _safe(rsc_service.get_summary, {}) or {}
-    points = _load_points()
+    points = rsc_service.usable_points()
     districts = [{"name": d["name"], "accidents": d.get("accidents"), "dead": d.get("dead"), "injured": d.get("injured")}
                  for d in rsc.get("districts", [])]
     by_hour = rsc.get("dead_by_hour") or []
@@ -383,17 +360,17 @@ _build_lock = threading.Lock()  # stampede guard: one rebuild at a time; the oth
 
 
 def get_summary(force=False):
+    max_age = REFRESH_MIN_AGE if force else SUMMARY_TTL
     with _lock:
-        fresh = _cache["data"] and time.time() - _cache["ts"] < SUMMARY_TTL
-    if fresh and not force:
+        fresh = _cache["data"] and 0 <= time.time() - _cache["ts"] < max_age
+    if fresh:
         return _cache["data"]
     with _build_lock:
-        if not force:
-            # another thread may have rebuilt while we waited for the lock
-            with _lock:
-                fresh = _cache["data"] and time.time() - _cache["ts"] < SUMMARY_TTL
-            if fresh:
-                return _cache["data"]
+        # another thread may have rebuilt while we waited for the lock (queued forced calls share one build)
+        with _lock:
+            fresh = _cache["data"] and 0 <= time.time() - _cache["ts"] < max_age
+        if fresh:
+            return _cache["data"]
         data = _build()
         with _lock:
             _cache.update(ts=time.time(), data=data)

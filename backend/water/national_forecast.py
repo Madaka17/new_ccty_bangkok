@@ -33,9 +33,10 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from backend.core import local_llm, thai_regions
+from backend.water.ai_report import AiReporter
 from backend.water.water_service import OPEN_METEO, _ntw_get, _num
 from backend.core.log import get_logger
 
@@ -62,6 +63,7 @@ INDEX_LEVELS = (("critical", 70), ("flood", 50), ("watch", 30), ("normal", 0))
 # Share of the room above today's base that each factor can fill (they add up to 1, so 100 means every factor at its worst)
 WEIGHTS = {"dam": 0.30, "rain": 0.35, "medium": 0.10, "basin": 0.15, "rising": 0.10}
 RAIN_FULL_3D = 120      # mm in 3 days that counts as the worst rain
+FILLING_NET_PCT = 1.0   # net inflow, % of normal storage per day, that counts as a dam still filling
 MEDIUM_FULL_N = 5       # full medium reservoirs that count as the worst
 CHANCES = ("high", "medium", "low")
 
@@ -69,7 +71,7 @@ RULES = """หลักการ
 - ใช้ชื่อสถานที่ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลขหรือสถานที่
 - ตัวเลขคาดการณ์ของเขื่อนคำนวณจากน้ำไหลเข้าลบน้ำที่ปล่อยเฉลี่ย 7 วันล่าสุด ถ้าฝนพยากรณ์มาก น้ำอาจขึ้นเร็วกว่านี้
 - บอกน้ำในเขื่อนเป็นล้าน ลบ.ม. และระดับน้ำในแม่น้ำเป็นเซนติเมตรเทียบตลิ่ง ห้ามใช้เปอร์เซ็นต์
-- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 WATER_PROMPT = f"""คุณคือนักวิเคราะห์น้ำในเขื่อนระดับประเทศ อ่านข้อมูลเขื่อนและฝนพยากรณ์ 7 วันที่แนบมา แล้วเขียน JSON ตาม schema:
 - outlook: ภาพรวมน้ำทั่วประเทศและ 7 วันข้างหน้า 3-5 ประโยค เขื่อนไหนน่าห่วง ภาคไหนฝนมาก
@@ -161,23 +163,40 @@ def parse_large(rows):
             continue
         if dam["id"] not in newest or x["dam_date"] > newest[dam["id"]]["dam_date"]:
             newest[dam["id"]] = x
-    out, names = [], set()
-    for x in sorted(newest.values(), key=lambda x: x["dam_date"], reverse=True):
+    out = []
+    # newest first; on the same date the larger storage first, so the kept twin is the better reading
+    for x in sorted(newest.values(), key=lambda x: (x["dam_date"], _num(x.get("dam_storage")) or 0), reverse=True):
         dam = x["dam"]
-        if _th(dam.get("dam_name")) in names:   # a few dams are listed twice, under two ids: keep the newest
-            continue
-        names.add(_th(dam.get("dam_name")))
         normal = _num(dam.get("normal_storage")) or _num(dam.get("max_storage"))
         storage = _num(x.get("dam_storage"))
-        if not normal or storage is None:
+        if not normal or not storage:   # no reading; 0 is a run-of-river dam, which stores nothing to report
             continue
-        out.append({"id": dam["id"], "name": _th(dam.get("dam_name")), "province": _province(x),
-                    "basin": _th((x.get("basin") or {}).get("basin_name")),
-                    "lat": _num(dam.get("dam_lat")), "lng": _num(dam.get("dam_long")), "date": x["dam_date"],
-                    "storage": storage, "normal": normal, "max": _num(dam.get("max_storage")),
-                    "pct": round(100 * storage / normal, 1),
-                    "inflow": _num(x.get("dam_inflow")), "released": _num(x.get("dam_released"))})
+        row = {"id": dam["id"], "name": _th(dam.get("dam_name")), "province": _province(x),
+               "basin": _th((x.get("basin") or {}).get("basin_name")),
+               "lat": _num(dam.get("dam_lat")), "lng": _num(dam.get("dam_long")), "date": x["dam_date"],
+               "storage": storage, "normal": normal, "max": _num(dam.get("max_storage")),
+               "pct": round(100 * storage / normal, 1),
+               "inflow": _num(x.get("dam_inflow")), "released": _num(x.get("dam_released"))}
+        # a few dams are listed twice, under two ids and names: the first (newest) one wins
+        if any(_same_dam(row, kept) for kept in out):
+            continue
+        out.append(row)
     return out
+
+
+def _has_position(row):
+    """True when the row has a real position: missing or 0/0 placeholders do not count."""
+    lat, lng = row.get("lat"), row.get("lng")
+    return lat is not None and lng is not None and (lat, lng) != (0, 0)
+
+
+def _same_dam(a, b):
+    """Two dam rows are one dam when their names match or their positions are within 0.01 degrees."""
+    if a["name"] == b["name"]:
+        return True
+    if not all(_has_position(x) for x in (a, b)):
+        return False
+    return abs(a["lat"] - b["lat"]) <= 0.01 and abs(a["lng"] - b["lng"]) <= 0.01
 
 
 def parse_medium(rows, today=None):
@@ -251,17 +270,30 @@ def province_middles(rain_points):
     return {p: (a[0] / a[2], a[1] / a[2]) for p, a in acc.items()}
 
 
+def filling(dam):
+    """A large dam is still filling when its net inflow is at least FILLING_NET_PCT of normal storage a day."""
+    return dam["net"] >= FILLING_NET_PCT / 100 * dam["normal"]
+
+
+def wet(p, d):
+    """The province is wet on day d: rain of the 3 days up to d reaches half of RAIN_FULL_3D, or 2+ rivers are rising."""
+    return sum(p["rain7"][max(0, d - 3):d]) >= RAIN_FULL_3D / 2 or p["counts"].get("rising", 0) >= 2
+
+
 def day_index(p, d, full_basins):
     """Flood risk index 0-100 of province p on day d (1..DAYS). It starts from today's situation (NOW_BASE, the
     floor of that band) and the factors fill a share of the room left up to 100, so a province already in crisis
     still moves with the rain and its dams instead of sitting at 100:
-        dam     its fullest large dam that day, from 80% (nothing) to 100% of normal storage (all)
+        dam     its fullest large dam that day, from 80% (nothing) to 100% of normal storage (all),
+                counting only dams that are filling or a province that is wet that day (a full dam
+                in dry weather spills nothing new)
         rain    the rain of the 3 days up to that day, up to RAIN_FULL_3D mm
         medium  full medium reservoirs, up to MEDIUM_FULL_N
         basin   a large dam over 100% that day in the basin of one of its high gauges
         rising  rivers rising now (first 3 days only)"""
     base = NOW_BASE.get(p["now"], 10)
-    pcts = [x["days"][d - 1] for x in p["dams"]]
+    w = wet(p, d)
+    pcts = [x["days"][d - 1] for x in p["dams"] if w or filling(x)]
     f = {
         "dam": min(1.0, max(0.0, (max(pcts) - 80) / 20)) if pcts else 0.0,
         "rain": min(1.0, sum(p["rain7"][max(0, d - 3):d]) / RAIN_FULL_3D),
@@ -279,11 +311,14 @@ def level_of(idx):
 def reasons(p):
     """Short plain-Thai reasons behind a province's 7-day index."""
     why = []
-    if any(d["full_day"] == 0 for d in p["dams"]):
+    # dams count only while filling, or on every dam when the province is wet on some day
+    any_wet = any(wet(p, d) for d in range(1, DAYS + 1))
+    dams = [x for x in p["dams"] if any_wet or filling(x)]
+    if any(d["full_day"] == 0 for d in dams):
         why.append("เขื่อนใหญ่เต็มแล้ว")
-    elif any(d["full_day"] for d in p["dams"]):
+    elif any(d["full_day"] for d in dams):
         why.append("เขื่อนใหญ่จะเต็มใน 7 วัน")
-    elif any(d["pct_7d"] >= FULL_WARN_PCT for d in p["dams"]):
+    elif any(d["pct_7d"] >= FULL_WARN_PCT for d in dams):
         why.append("เขื่อนใหญ่ใกล้เต็ม")
     if p["medium_full"] >= 3:
         why.append(f"อ่างเก็บน้ำกลางเต็ม {p['medium_full']} แห่ง")
@@ -300,8 +335,8 @@ def reasons(p):
 def build_provinces(today, dams, medium, rain):
     """today: province_flood provinces; dams: projected large dams; medium: medium reservoirs;
     rain: {province: [mm x7]}. Returns provinces with a daily index for the next DAYS days, worst first."""
-    # basins with a large dam over 100% on each day
-    full_basins = [{x["basin"] for x in dams if x["basin"] and x["days"][d] >= FULL_PCT} for d in range(DAYS)]
+    # basins with a filling large dam over 100% on each day
+    full_basins = [{x["basin"] for x in dams if x["basin"] and filling(x) and x["days"][d] >= FULL_PCT} for d in range(DAYS)]
     by = {p["province"]: p for p in today}
     names = set(by) | {d["province"] for d in dams if d["province"]} | {m["province"] for m in medium if m["province"]}
     out = []
@@ -386,11 +421,18 @@ def risk_points(today, dams):
     return pts[:ROAD_POINTS]
 
 
-def _json(text):
-    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+def dam_counts(dams):
+    """Large dams full today (full_day 0) and full within 7 days but not yet; a dam already full is not in the second."""
+    return {"full_now": sum(x["full_day"] == 0 for x in dams),
+            "full_in_7d": sum(x["full_day"] is not None and x["full_day"] > 0 for x in dams)}
 
 
-class NationalForecast:
+class NationalForecast(AiReporter):
+    first_wait = 180  # let province_flood make its first picture
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    log = log
+
     def __init__(self, data_dir, province_flood):
         self.path = os.path.join(data_dir, "national_forecast.json")
         self.history_path = os.path.join(data_dir, "cache", "dam_history.json")
@@ -466,6 +508,10 @@ class NationalForecast:
     def refresh(self):
         report = _ntw_get("/analyst/dam?dam_type=1").get("data") or {}
         large = parse_large(report.get("dam_daily") or [])
+        if not large:   # no answer: keep the last picture and its updated_at
+            with self.lock:
+                self.error = "no large dams in the answer"
+            raise RuntimeError("no large dams in the answer")
         medium = parse_medium(report.get("dam_medium") or [])
         history = self._history(large)
         dams = sorted((project(d, history.get(d["id"], {})) for d in large), key=lambda d: -d["pct_7d"])
@@ -503,12 +549,6 @@ class NationalForecast:
         log.info(f"{len(dams)} large dams, {len(medium)} medium, "
               f"{sum(p['level'] != 'normal' for p in provinces)} provinces at risk, {len(roads['risk'])} risk roads")
 
-    def _ask(self, system, facts, schema, max_tokens):
-        prompt = (f"ข้อมูล (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        return _json(local_llm.default.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                                            max_tokens=max_tokens, temperature=0.2, json_schema=schema))
-
     def analyse(self):
         with self.lock:
             d = self.data
@@ -518,25 +558,16 @@ class NationalForecast:
         sig = json.dumps([[(x["name"], round(x["pct_7d"]), x["full_day"]) for x in d["dams"][:15]],
                           [(p["province"], p["level"], p["score"]) for p in risky],
                           len(d["roads"]["flooded"]), len(d["roads"]["risk"])], ensure_ascii=False)
-        age = time.time() - (self.ai.get("generated_at") or 0)
-        if sig == self.ai_sig and age < AI_MAX_AGE:
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        try:
+
+        def build():
+            large = dam_counts(d["dams"])
             water = self._ask(WATER_PROMPT, {
                 # full_in_days: 0 = full today
                 "large_dams": [{"name": x["name"], "province": x["province"], "basin": x["basin"], "storage_mcm": round(x["storage"]),
                                 "normal_mcm": round(x["normal"]), "storage_7d_mcm": round(x["pct_7d"] * x["normal"] / 100),
                                 "full_in_days": x["full_day"], "net_mcm_per_day": x["net"],
                                 "rain7_mm": round(sum(x["rain7"]))} for x in d["dams"][:20]],
-                "large_counts": {"total": len(d["dams"]), "full_now": sum(x["full_day"] == 0 for x in d["dams"]),
-                                 "full_in_7d": sum(x["full_day"] is not None and x["full_day"] > 0 for x in d["dams"]),
+                "large_counts": {"total": len(d["dams"]), "full_now": large["full_now"], "full_in_7d": large["full_in_7d"],
                                  "over80_now": sum(x["pct"] >= 80 for x in d["dams"])},
                 "medium": {k: d["medium"][k] for k in ("count", "full", "over80")},
                 "medium_provinces": d["medium"]["provinces"][:10],
@@ -561,60 +592,29 @@ class NationalForecast:
             summary = self._ask(SUMMARY_PROMPT, {
                 "dams": water.get("outlook"), "provinces": provinces.get("overview"), "roads": roads.get("overview"),
                 "counts": {"provinces_7d": d["counts"], "provinces_now": d["now_counts"],
-                           "large_dams_full_now": sum(1 for x in d["dams"] if x["full_day"] == 0),
-                           "large_dams_full_in_7d": sum(1 for x in d["dams"] if x["full_day"] is not None),
+                           "large_dams_full_now": large["full_now"], "large_dams_full_in_7d": large["full_in_7d"],
                            "medium_full": d["medium"]["full"], "roads_flooded": len(d["roads"]["flooded"]),
                            "roads_at_risk": len(d["roads"]["risk"])},
             }, SUMMARY_SCHEMA, 2000)
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        known = {p["province"] for p in risky}
-        ai = {
-            "water": {"outlook": water.get("outlook") or "", "dams": {x["name"]: x["note"] for x in water.get("dams") or [] if x.get("name")}},
-            "provinces": {"overview": provinces.get("overview") or "",
-                          "items": {x["province"]: {k: x.get(k) or "" for k in ("risk", "outlook", "advice")}
-                                    for x in provinces.get("provinces") or [] if x.get("province") in known}},
-            "roads": {"overview": roads.get("overview") or "",
-                      "items": {f"{x['road']}|{x['province']}": {"chance": x.get("chance") or "low", "note": x.get("note") or ""}
-                                for x in roads.get("roads") or [] if x.get("road")}},
-            "summary": {"headline": summary.get("headline") or "", "summary": summary.get("summary") or "",
-                        "actions": [a for a in summary.get("actions") or [] if a][:5]},
-            "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1),
-        }
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = ai, sig, None, False
-        self._save()
+            known = {p["province"] for p in risky}
+            return {
+                "water": {"outlook": water.get("outlook") or "", "dams": {x["name"]: x["note"] for x in water.get("dams") or [] if x.get("name")}},
+                "provinces": {"overview": provinces.get("overview") or "",
+                              "items": {x["province"]: {k: x.get(k) or "" for k in ("risk", "outlook", "advice")}
+                                        for x in provinces.get("provinces") or [] if x.get("province") in known}},
+                "roads": {"overview": roads.get("overview") or "",
+                          "items": {f"{x['road']}|{x['province']}": {"chance": x.get("chance") or "low", "note": x.get("note") or ""}
+                                    for x in roads.get("roads") or [] if x.get("road")}},
+                "summary": {"headline": summary.get("headline") or "", "summary": summary.get("summary") or "",
+                            "actions": [a for a in summary.get("actions") or [] if a][:5]},
+            }
+        self._write_ai(sig, build)
 
-    def _save(self):
-        with self.lock:
-            data = {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "roads_cache": self.roads_cache}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+    def _state(self):
+        return {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "roads_cache": self.roads_cache}
 
     def status(self):
         with self.lock:
             return {**self.data, "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "error": self.error, "interval_s": REFRESH_SECONDS, "days": DAYS}
 
-    def _loop(self):
-        time.sleep(180)   # let province_flood make its first picture
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="NationalForecast").start()

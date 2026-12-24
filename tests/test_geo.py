@@ -7,6 +7,7 @@ import math
 import pytest
 
 from backend.core.geo import flat_km, haversine_km
+from backend.traffic import flood_route, near_traffic
 from backend.water import river_roads, north_route, water_service as ws
 
 # (lat, lng) pairs around Bangkok and Chiang Mai
@@ -108,6 +109,28 @@ def test_river_roads_wrapper_matches_old(p1, p2):
 @pytest.mark.parametrize("p1, p2", PAIRS)
 def test_north_route_wrapper_matches_old(p1, p2):
     _close(north_route._km(p1, p2), _ref_north_route(p1, p2))
+
+
+def _ref_flood_route(lat1, lng1, lat2, lng2):
+    dlat = (lat2 - lat1) * 110.57
+    dlng = (lng2 - lng1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dlat, dlng)
+
+
+def _ref_near_traffic(lat1, lng1, lat2, lng2):
+    dy = (lat2 - lat1) * 110.57
+    dx = (lng2 - lng1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+@pytest.mark.parametrize("p1, p2", PAIRS)
+def test_flood_route_km_matches_old(p1, p2):
+    _close(flood_route.km(*p1, *p2), _ref_flood_route(*p1, *p2))
+
+
+@pytest.mark.parametrize("p1, p2", PAIRS)
+def test_near_traffic_distance_km_matches_old(p1, p2):
+    _close(near_traffic.distance_km(*p1, *p2), _ref_near_traffic(*p1, *p2))
 
 
 @pytest.mark.parametrize("p1, p2", PAIRS)

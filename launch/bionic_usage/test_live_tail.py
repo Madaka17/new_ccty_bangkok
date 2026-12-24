@@ -9,7 +9,6 @@ tracker with a fake clock, so no real Bionic log is needed.
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import live_tail
 from test_collect import FLOOD_SYSTEM, error_line, prediction_block, request_block, running_line

@@ -42,7 +42,7 @@ const H = 240;
 const PAD = { l: 48, r: 14, t: 14, b: 30 };
 
 const fmtQ = (q) => (q == null ? '–' : fmtNum(Math.round(q)));
-const inText = (h) => (h < 36 ? `~${h} ชม.` : `~${(h / 24).toFixed(1).replace('.0', '')} วัน`);
+const inText = (h) => (h < 1 ? 'ไม่ถึง 1 ชม.' : h < 36 ? `~${h} ชม.` : `~${(h / 24).toFixed(1).replace('.0', '')} วัน`);
 const fmtWhen = (ts) => `${fmtDay(ts * 1000)} ${fmtTime(ts)} น.`;
 
 function Change({ value }) {

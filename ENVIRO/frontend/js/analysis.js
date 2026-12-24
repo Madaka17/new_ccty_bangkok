@@ -33,7 +33,7 @@ async function renderAnalysis(){
     const v = corr.matrix[i][j];
     heat.push(`<g class="hoverable" data-tip="<div class='tt'>${corr.stations[i]} × ${corr.stations[j]}</div><div class='ts'>สหสัมพันธ์ ${v.toFixed(2)}</div>">
       <rect x="${j*cellSize}" y="${i*cellSize}" width="${cellSize-3}" height="${cellSize-3}" rx="4" fill="${seqColor((v+1)/2)}"/>
-      <text x="${j*cellSize+(cellSize-3)/2}" y="${i*cellSize+(cellSize-3)/2+4}" text-anchor="middle" font-size="11" fill="${v>0.5?'#fff':'var(--ink-muted)'}">${v.toFixed(2)}</text>
+      <text x="${j*cellSize+(cellSize-3)/2}" y="${i*cellSize+(cellSize-3)/2+4}" text-anchor="middle" font-size="11" class="heat-num${v>0.5?' hi':''}">${v.toFixed(2)}</text>
     </g>`);
   }
   const corrLabelsTop = corr.stations.map((n,i)=>`<text x="${i*cellSize+(cellSize-3)/2}" y="-8" text-anchor="middle" font-size="9">${n}</text>`).join('');

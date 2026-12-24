@@ -57,7 +57,7 @@ SYSTEM_PROMPT = """คุณคือนักวิเคราะห์เร�
 - themes 2-5 ข้อ ปัญหาที่พบซ้ำจากข้อความ พร้อมตัวอย่างสั้น
 - urgent สูงสุด 5 เรื่อง ใช้ id จาก reports เท่านั้น พร้อมเหตุผลสั้น
 - actions 2-4 ข้อสำหรับเจ้าหน้าที่
-- เขียนให้คนทั่วไปอ่านแล้วเข้าใจทันที ประโยคสั้น ไม่ใช้ศัพท์เทคนิคหรือคำภาษาอังกฤษ"""
+- เขียนให้คนทั่วไปอ่านแล้วเข้าใจทันที ประโยคสั้น ไม่ใช้ศัพท์เทคนิคหรือคำภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 REPORT_SCHEMA = {
     "type": "object",
@@ -177,7 +177,7 @@ class TraffyAgent:
                   "ส่งรายงานเป็น JSON ตาม schema เท่านั้น")
         text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                                       max_tokens=REPLY_TOKENS, temperature=0.2, json_schema=REPORT_SCHEMA)
-        return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        return local_llm.json_object(text)
 
     @staticmethod
     def _rules(stats, items):

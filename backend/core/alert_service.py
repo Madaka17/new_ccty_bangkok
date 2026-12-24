@@ -60,7 +60,10 @@ TOPICS = {
 TOPIC_URL = {"flood": "/#water", "zone": "/#water", "incident": "/#dashboard", "air": "/#air", "system": "/#dashboard"}
 CHECK_SECONDS = 60
 BKK_TZ = timezone(timedelta(hours=7))
-CLEAR_SECONDS = 30 * 60
+# An item must be missing from its feed this long before it counts as cleared. Longdo/BMA feeds drop items for a
+# while and bring them back: within this window an incident with the same title, or a flood, air or closure alert
+# that cleared and came back, does not re-alert. A higher level (escalation) still alerts at once.
+CLEAR_SECONDS = 3 * 60 * 60
 FLOOD_CM = 20.0
 CLOSED_CM = 60.0
 # Residents file a few flood complaints a day in normal weather; several in one district within an hour is rain now
@@ -70,7 +73,6 @@ TRAFFY_SEVERE = 8
 # The flood agent's overall level at warning / critical, while its report is this fresh
 AGENT_MAX_AGE = 2 * 3600
 BMA_EVENT_KINDS = ("accident", "fire", "tree")
-BMA_EVENT_HOURS = 2
 DISK_MIN_GB = 5.0
 HISTORY_KEEP = 200
 # A system condition must hold this long before it alerts (the vision API hits short rate limits all day)
@@ -85,7 +87,8 @@ VAPID_SUB = os.getenv("ALERT_VAPID_SUB", "mailto:admin@example.com")
 
 
 def _event_key(title):
-    """Longdo and the BMA centre relay the same report, and follow-ups say "คืบหน้า...": key on the place."""
+    """Longdo and the BMA centre relay the same report, and follow-ups say "คืบหน้า...": key on the place.
+    Whitespace and the "คืบหน้า" word are dropped so the same report with other spacing shares one key."""
     return "inc:" + "".join((title or "").replace("คืบหน้า", "").split())
 
 
@@ -321,9 +324,10 @@ class AlertService:
         """One pass: diff the candidates against what was sent, push the new ones. Returns the new alerts."""
         now = now or time.time()
         fresh = []
+        candidates = self.candidates(now)    # slow sources run outside the lock: status and recent stay quick
         with self.lock:
             found = {}
-            for c in self.candidates(now):
+            for c in candidates:
                 first = found.setdefault(c["key"], c)    # the same event from two feeds counts once
                 if not first.get("province") and c.get("province"):
                     first["province"] = c["province"]    # the nationwide feed knows where a Bangkok one is

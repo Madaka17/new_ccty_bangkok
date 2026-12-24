@@ -373,7 +373,14 @@ def _fmt_q(q):
     return f"{q:,.0f}"
 
 
+def _hours_to(ts, now):
+    """Whole hours from now; 0 when a routed time is already past (it counts from the last reading, up to STALE_H old)."""
+    return max(0, int((ts - now) // HOUR))
+
+
 def _in_text(hours):
+    if hours < 1:
+        return "ไม่ถึง 1 ชม."
     return f"~{hours} ชม." if hours < 36 else f"~{hours / 24:.1f} วัน".replace(".0 ", " ")
 
 
@@ -476,7 +483,7 @@ def _build():
         stations.append({
             "code": code, "station_id": str(sid), "name": name, "province": province, "river": river,
             "lat": s.get("lat"), "lng": s.get("lng"),
-            "q": round(q) if fresh else None, "ts": t, "qmax": qmax,
+            "q": round(q) if fresh else None, "ts": t, "level_ts": lv_t, "qmax": qmax,
             "pct": round(100 * q / qmax, 1) if fresh and qmax else None,
             "change_24h": round(q - q24) if q24 is not None else None,
             "msl": lv if lv_fresh else None, "bank": bank, "ground": s.get("ground"), "below_bank": below_bank, "level_pct": level_pct,
@@ -562,9 +569,9 @@ def _alerts(stations, now, bangkok=None):
         if s["status"] == "overflow":
             tone, text = "red", f"{where} ล้นตลิ่งแล้ว{now_q}{then}"
         elif pk.get("overflow_at"):
-            tone, text = "red", f"{where} คาดว่าจะเกินความจุลำน้ำในอีก {_in_text((pk['overflow_at'] - now) // HOUR)}{then}"
+            tone, text = "red", f"{where} คาดว่าจะเกินความจุลำน้ำในอีก {_in_text(_hours_to(pk['overflow_at'], now))}{then}"
         elif pk.get("high_at"):
-            tone, text = "yellow", f"{where} คาดว่าน้ำมากในอีก {_in_text((pk['high_at'] - now) // HOUR)}{then}"
+            tone, text = "yellow", f"{where} คาดว่าน้ำมากในอีก {_in_text(_hours_to(pk['high_at'], now))}{then}"
         elif s["status"] == "high":
             tone, text = "yellow", f"{where} น้ำมาก{now_q}{then}"
         elif rise:
@@ -598,6 +605,8 @@ def _province(by, alert):
 
 
 def _headline(stations, alerts):
+    if all(s["status"] == "offline" for s in stations):
+        return {"tone": "neutral", "label": "ยังไม่มีข้อมูล", "text": "ยังไม่มีข้อมูลสถานีน้ำเหนือที่ส่งค่าอยู่ตอนนี้"}
     by = {s["code"]: s for s in stations}
     c2 = by.get("C.2") or {}
     parts = []
@@ -623,7 +632,47 @@ def _headline(stations, alerts):
 
 def get_outlook():
     data, stale = ws._cache.get("north_flow", FLOW_TTL, _build)
-    return {**data, "stale": stale}
+    return {**_read_now(data), "stale": stale}
+
+
+FLOW_KEYS = ("q", "pct", "change_24h", "peak", "forecast", "latest10")   # the discharge half
+LEVEL_KEYS = ("msl", "below_bank", "level_pct")                         # the water-level half
+
+
+def _read_now(d):
+    """The cached picture read against the clock. Discharge and water level age separately: a stale half is
+    dropped and the status is recomputed from what is left; an offline gauge keeps no numbers. Alerts and the
+    headline are rebuilt from the result."""
+    now = time.time()
+    stations = [_read_station(s, now) for s in d["stations"]]
+    stations = [{**s, "peak": {**s["peak"], "in_h": _hours_to(s["peak"]["t"], now)}} if s.get("peak") else s for s in stations]
+    alerts = _alerts(stations, now, d.get("bangkok"))
+    return {**d, "stations": stations, "alerts": alerts, "headline": _headline(stations, alerts)}
+
+
+def _read_station(s, now):
+    flow_live, level_live = _fresh(s.get("ts"), now), _fresh(s.get("level_ts"), now)
+    if flow_live and level_live:
+        return s
+    out = dict(s)
+    if not flow_live:
+        out.update({k: None for k in FLOW_KEYS})
+    if not level_live:
+        out.update({k: None for k in LEVEL_KEYS})
+    st = status(out.get("q"), out.get("qmax"))
+    if out.get("below_bank") is not None:
+        st = _worse(st, "overflow" if out["below_bank"] <= 0 else "high" if out["below_bank"] <= 0.5 else "normal")
+    if st is None:   # no status without a qmax or a live level; a live discharge still shows its number
+        st = "offline"
+        if not flow_live:
+            out.update({k: None for k in FLOW_KEYS + LEVEL_KEYS})
+    out["status"] = st
+    return out
+
+
+def _fresh(t, now):
+    """Live when the reading is within STALE_H of now; no time (an older cache) is not live."""
+    return t is not None and now - t <= STALE_H * HOUR
 
 
 def brief():

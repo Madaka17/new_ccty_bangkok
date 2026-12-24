@@ -1,4 +1,4 @@
-"""Write a JSON file so a crash or a failed dump never leaves a truncated file behind."""
+"""Write a file so a crash, a failed dump or a reader at the same time never meets a truncated one."""
 import json
 import os
 import threading
@@ -9,12 +9,16 @@ REPLACE_RETRIES = 5
 
 
 def write_json_atomic(path, data, **dump_kwargs):
-    """Dump to a per-thread tmp file, fsync, then swap it over path. On failure the old file stays."""
+    write_bytes_atomic(path, json.dumps(data, **dump_kwargs).encode("utf-8"))
+
+
+def write_bytes_atomic(path, data):
+    """Write to a per-thread tmp file, fsync, then swap it over path. On failure the old file stays."""
     # The pid keeps two processes writing the same path from sharing one tmp file.
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, **dump_kwargs)
+        with open(tmp, "wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         for attempt in range(REPLACE_RETRIES + 1):

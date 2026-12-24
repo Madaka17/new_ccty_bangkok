@@ -2,9 +2,10 @@
 // (Open-Meteo grid, every 15 min). useAirLayers draws them; AirPanel is their part of the side panel.
 import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
-import { fetchAirStations, fetchWindGrid } from '../../lib/api.js';
+import { fetchAirNational, fetchAirStations, fetchWindGrid } from '../../lib/api.js';
 import { Icon } from '../dashboard/icons.jsx';
 import { LayerGroup } from './LayerGroup.jsx';
+import { esc } from './markers.js';
 
 export function useAirLayers(mapRef, isActive) {
   const [showPm, setShowPm] = useState(false);
@@ -46,7 +47,7 @@ export function useAirLayers(mapRef, isActive) {
         `<span style="font:600 10px/1 var(--font-sans);color:#0f172a;background:rgba(255,255,255,.75);padding:1px 4px;border-radius:4px">${Math.round(kmh)}</span>`;
       windMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
     }
-  }, [wind, showWind]);
+  }, [wind, showWind, mapRef]);
   const [air, setAir] = useState(null);
 
   // PM2.5 stations (Air4Thai) every 10 min while the page is open
@@ -62,38 +63,55 @@ export function useAirLayers(mapRef, isActive) {
     };
   }, [isActive]);
 
+  // Every Thai station, only while the PM2.5 layer is on. Until it arrives the pins are air.items; a failed update keeps the last good one
+  const [national, setNational] = useState(null);
+  useEffect(() => {
+    if (!isActive || !showPm) return;
+    let alive = true;
+    const tick = () => fetchAirNational().then((n) => alive && n.items?.length && setNational(n)).catch(() => {});
+    tick();
+    const id = setInterval(tick, 600000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [isActive, showPm]);
+
   // PM2.5 stations as DOM markers (rounded square with the µg/m³ value; the map style ships no
   // glyphs so a symbol layer cannot draw text). Colour = Thai AQI band.
   const pmMarkersRef = useRef([]);
+  const pins = national ? national.items : air?.items;
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !air) return;
+    if (!map || !pins) return;
     for (const m of pmMarkersRef.current) m.remove();
     pmMarkersRef.current = [];
     if (!showPm) return;
-    for (const s of air.items || []) {
+    for (const s of pins) {
       const el = document.createElement('button');
       el.type = 'button';
-      el.title = `${s.name}: ฝุ่น PM2.5 ${s.pm25} (${s.label})`;
+      el.title = `${s.name}: ฝุ่น PM2.5 เฉลี่ย 24 ชม. ${s.pm25} (${s.label})`;
       el.style.cssText = `display:flex;align-items:center;justify-content:center;width:30px;height:22px;border-radius:7px;background:${s.color};color:#0f172a;font:700 11px/1 var(--font-sans);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;padding:0`;
       el.textContent = Math.round(s.pm25);
-      const t = s.ts ? new Date(s.ts * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
+      const hm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '');
+      const t = hm(s.ts);
       const popup = new maplibregl.Popup({ offset: 14, closeButton: true, maxWidth: '260px' }).setHTML(
-        `<div style="font-size:13px;line-height:1.4"><b>${s.name}</b><br><span style="color:#64748b">${s.area} ${s.province}</span><br>` +
-          `ฝุ่น PM2.5 <b style="color:${s.color}">${s.pm25}</b> · ${s.label}` +
-          (t ? `<br><span style="color:#64748b;font-size:11px">ข้อมูล ${t} น. · ${s.source_label || 'Air4Thai (คพ.)'}</span>` : '') +
+        `<div style="font-size:13px;line-height:1.4"><b>${esc(s.name)}</b><br><span style="color:#64748b">${esc(s.area)} ${esc(s.province)}</span><br>` +
+          `ฝุ่น PM2.5 เฉลี่ย 24 ชม. <b style="color:${s.color}">${s.pm25}</b> · ${s.label}` +
+          (s.pm25_1h != null && Date.now() / 1000 - s.pm25_1h_ts <= 3 * 3600 ? `<br>ชั่วโมงล่าสุด <b>${s.pm25_1h}</b> (${hm(s.pm25_1h_ts)} น.)` : '') +
+          (t ? `<br><span style="color:#64748b;font-size:11px">ข้อมูล ${t} น. · ${esc(s.source_label || 'Air4Thai (คพ.)')}</span>` : '') +
           '</div>'
       );
       pmMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).setPopup(popup).addTo(map));
     }
-  }, [air, showPm]);
-  return { air, showPm, setShowPm, wind, showWind, setShowWind };
+  }, [pins, showPm, mapRef]);
+  return { air, national, pins, showPm, setShowPm, wind, showWind, setShowWind };
 }
 
 export function AirPanel({ layers }) {
-  const { air, showPm, setShowPm, wind, showWind, setShowWind } = layers;
+  const { air, national, pins, showPm, setShowPm, wind, showWind, setShowWind } = layers;
   return (
-    <LayerGroup title="อากาศ" hint={air?.avg_pm25 != null ? `ฝุ่น PM2.5 เฉลี่ย ${air.avg_pm25} · ลม` : 'ฝุ่น PM2.5 และลม'} on={(showPm ? 1 : 0) + (showWind ? 1 : 0)}>
+    <LayerGroup title="อากาศ" hint={air?.avg_pm25 != null ? `ฝุ่น PM2.5 กทม. และปริมณฑล เฉลี่ย 24 ชม. ${air.avg_pm25} · ลม` : 'ฝุ่น PM2.5 และลม'} on={(showPm ? 1 : 0) + (showWind ? 1 : 0)}>
       {/* PM2.5 station toggle */}
       <div>
         <div className="flex items-center justify-between mb-1">
@@ -102,11 +120,11 @@ export function AirPanel({ layers }) {
             <Icon name="mask" /> ฝุ่น PM2.5
           </label>
           {air?.avg_pm25 != null && (
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">เฉลี่ย {air.avg_pm25}</span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">กทม. และปริมณฑล · เฉลี่ย 24 ชม. {air.avg_pm25}</span>
           )}
         </div>
         <p className="text-[11px] text-slate-500 mb-1.5">
-          {air ? `${air.total} จุดวัด · แตะจุดเพื่อดูรายละเอียด` : 'กำลังโหลด ...'}
+          {pins ? `${pins.length} จุดวัด${national ? ' ทั่วประเทศ' : ''} · แตะจุดเพื่อดูรายละเอียด` : 'กำลังโหลด ...'}
         </p>
         <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-slate-600">
           {[['#3BA0FF', 'ดีมาก ≤15'], ['#4CC74A', 'ดี ≤25'], ['#FFD400', 'ปานกลาง ≤37.5'], ['#FF8C00', 'เริ่มมีผลต่อสุขภาพ ≤75'], ['#E3272C', 'มีผลต่อสุขภาพ >75']].map(([c, l]) => (

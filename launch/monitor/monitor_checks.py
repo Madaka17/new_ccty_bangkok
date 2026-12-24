@@ -280,10 +280,10 @@ def run_round(gateway_due):
     out.append(watchdog_status())
     disk = (prod_h or {}).get("data_disk")
     if prod_h is not None and disk:   # production did not answer: no row, the store keeps the last one
-        free, total, path = disk["free_gb"], disk["total_gb"], disk["path"]
+        free, total, path = disk["free_gb"], disk["total_gb"], disk.get("path", "")
         state = "ok" if free >= 20 else "warn" if free >= 5 else "fail"
         out.append(_status("service:disk", "service", "disk", LABELS["disk"], state,
-                           f"{free} GB free of {total} GB ({path})"))
+                           f"{free} GB free of {total} GB" + (f" ({path})" if path else "")))
     if gateway_due:
         try:
             proxy_ok, model_ok, proxy_note, model_note, secs = gateway()

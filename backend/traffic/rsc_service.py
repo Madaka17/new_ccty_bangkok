@@ -16,7 +16,9 @@ What we build from them:
 
 Points are cached on disk per (district, year). Victim names are dropped before caching.
 """
+import glob
 import json
+import re
 from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
 import os
@@ -50,6 +52,8 @@ RADIUS_M = 300          # accident points counted for a camera
 COARSE_COORD_CASES = 20
 SUMMARY_TTL = 3600      # province / district aggregates
 POINTS_TTL_CURRENT = 6 * 3600   # current-year points refresh
+RISK_EVERY_S = 6 * 3600        # camera risk rebuild
+RISK_RETRY_S = 600             # after a failed rebuild
 FETCH_WORKERS = 4
 
 # thairsc.com serves a certificate chain that Python cannot verify; the data is public
@@ -99,7 +103,11 @@ def _now():
 
 # ---------------------------------------------------------------- province / district aggregates
 _summary_cache = {"ts": 0, "data": None}
-_summary_lock = threading.Lock()
+_summary_lock = threading.Lock()    # guards _summary_cache and _refreshing; never held during a network call
+_fetch_lock = threading.Lock()      # one fetch at a time; readers that already have data never wait on it
+_refreshing = False                 # a background refresh is running
+FETCH_RETRY_S = 60                  # with no data at all, a failed fetch is not repeated sooner
+_failed_at = None                   # monotonic time of the last failed fetch without data; guarded by _fetch_lock
 
 
 def _fetch_aggregates():
@@ -206,24 +214,71 @@ def _camera_load_by_district():
     return out
 
 
-def get_summary():
-    with _summary_lock:
-        if _summary_cache["data"] and time.time() - _summary_cache["ts"] < SUMMARY_TTL:
-            return _summary_cache["data"]
-        # Check disk cache if in-memory cache is empty or expired
-        if os.path.exists(SUMMARY_CACHE_FILE):
-            age = time.time() - os.path.getmtime(SUMMARY_CACHE_FILE)
-            if age < SUMMARY_TTL:
-                try:
-                    with open(SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
-                        cached = json.load(f)
-                    cached["risk"] = risk_status()
-                    _summary_cache.update(ts=os.path.getmtime(SUMMARY_CACHE_FILE), data=cached)
-                    return cached
-                except Exception:
-                    pass
+def _read_summary_file():
+    """(data, mtime) of the disk cache, whatever its age; None when missing, unreadable or not a JSON object."""
+    try:
+        mtime = os.path.getmtime(SUMMARY_CACHE_FILE)
+        with open(SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return (data, mtime) if isinstance(data, dict) else None
 
-    # Try fetching fresh data from Thai RSC
+
+def get_summary():
+    global _failed_at
+    with _summary_lock:
+        data, ts = _summary_cache["data"], _summary_cache["ts"]
+    if data is None:
+        disk = _read_summary_file()
+        if disk is not None:
+            data, ts = disk
+            data["risk"] = risk_status()
+            with _summary_lock:
+                _summary_cache.update(ts=ts, data=data)
+    if data is None:
+        # no data at all: the first caller fetches, the others wait for it and reuse the result
+        with _fetch_lock:
+            with _summary_lock:
+                if _summary_cache["data"] is not None:
+                    return _summary_cache["data"]
+            # RSC is down: callers that queued up behind the failed fetch must not each wait for one of their own
+            if _failed_at is not None and time.monotonic() - _failed_at < FETCH_RETRY_S:
+                raise RuntimeError("Thai RSC did not answer")
+            try:
+                return _refresh_summary()
+            except Exception:
+                _failed_at = time.monotonic()
+                raise
+    if time.time() - ts >= SUMMARY_TTL:
+        _start_refresh()    # the data is old: answer now, refresh in the background
+    return data
+
+
+def _start_refresh():
+    global _refreshing
+    with _summary_lock:
+        if _refreshing:
+            return
+        _refreshing = True
+    threading.Thread(target=_background_refresh, daemon=True, name="rsc-summary-refresh").start()
+
+
+def _background_refresh():
+    global _refreshing
+    try:
+        with _fetch_lock:
+            _refresh_summary()
+    except Exception as e:
+        log.warning(f"Summary refresh failed: {e}")
+    finally:
+        with _summary_lock:
+            _refreshing = False
+
+
+def _refresh_summary():
+    """Fetch the summary from Thai RSC, add each district's camera load and save it. Caller holds _fetch_lock.
+    If it fails and older data exists, keep that data and retry after SUMMARY_TTL; with no data, raise."""
     try:
         data = _fetch_aggregates()
         load = _camera_load_by_district()
@@ -249,19 +304,14 @@ def get_summary():
             _summary_cache.update(ts=time.time(), data=data)
         return data
     except Exception as e:
-        # If network fetch fails, attempt to return disk cache
-        if os.path.exists(SUMMARY_CACHE_FILE):
-            try:
-                with open(SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
-                    cached = json.load(f)
-                cached["risk"] = risk_status()
-                with _summary_lock:
-                    _summary_cache.update(ts=time.time(), data=cached)
-                log.warning(f"Fresh fetch failed ({e}), using disk cache")
-                return cached
-            except Exception:
-                pass
-        raise
+        with _summary_lock:
+            old = _summary_cache["data"]
+            if old is not None:
+                _summary_cache["ts"] = time.time()    # retried after SUMMARY_TTL, not on every request
+        if old is None:
+            raise
+        log.warning(f"Fresh fetch failed ({e}), keeping the data from before")
+        return old
 
 
 # ---------------------------------------------------------------- accident points (per case)
@@ -315,16 +365,19 @@ def fetch_district_points(year, district, force=False):
         raise
 
 
-def fetch_radius_points(lat, lon, radius_m, year):
-    res = _post(f"{RSC_WS}/get/accident-points", {"lat": lat, "lon": lon, "radius": int(radius_m), "year": year}, timeout=120)
-    if not res.get("data"):
-        return []
-    return [_strip(c) for c in res["data"]["accidents"]]
-
-
 def _district_codes():
     data = _post(f"{RSC_API}/secondary/get_district_stats", {"geocode": BKK_GEOCODE})["Data"]
     return sorted(d["geocode"] for d in data)
+
+
+def _cached_district_codes():
+    """The district codes in the point files already on disk (named points_<year>_<code>.json)."""
+    codes = set()
+    for path in glob.glob(os.path.join(CACHE_DIR, "points_*_*.json")):
+        m = re.match(r"points_\d{4}_(\w+)\.json$", os.path.basename(path))
+        if m:
+            codes.add(m.group(1))
+    return sorted(codes)
 
 
 # ---------------------------------------------------------------- camera risk
@@ -420,7 +473,12 @@ def _camera_rows(cameras, points, years, radius_m):
 def _build(cameras, years, radius_m, force):
     from concurrent.futures import ThreadPoolExecutor
     try:
-        codes = _district_codes()
+        try:
+            codes = _district_codes()
+        except Exception:  # noqa: BLE001 - the list is down: the files from earlier builds still name the districts
+            codes = _cached_district_codes()
+            if not codes:
+                raise
         jobs = [(y, c) for y in years for c in codes]
         with _risk_lock:
             _risk.update(status="running", progress=0, total=len(jobs), error=None, years=years, radius_m=radius_m)
@@ -511,29 +569,23 @@ def get_points(camid=None, cameras=None, radius_m=None, lat=None, lon=None, limi
     return {"total": len(out), "radius_m": radius_m, "items": out}
 
 
-def get_points_geojson():
-    """Every cached Bangkok point as GeoJSON for a map layer (no PII)."""
+def usable_points():
+    """Accident points for the black spots: deduplicated, both years, the coarse ones left out."""
     with _risk_lock:
-        pts = _risk["points"]
-    feats = [{
-        "type": "Feature",
-        "geometry": {"type": "Point", "coordinates": [p["lon"], p["lat"]]},
-        "properties": {"d": p["date"], "i": p["injured"], "k": p["dead"], "p": p["place"][:80]},
-    } for p in pts if not p.get("coarse")]
-    return {"type": "FeatureCollection", "features": feats}
+        return [p for p in _risk["points"] if not p.get("coarse")]
+
+
+def _risk_loop(cameras):
+    """The one loop that rebuilds the camera risk: every 6 hours, and 10 minutes after a failed build."""
+    while True:
+        build_camera_risk(cameras, background=False)
+        with _risk_lock:
+            failed = _risk["status"] == "error"
+        time.sleep(RISK_RETRY_S if failed else RISK_EVERY_S)
 
 
 def warm(cameras):
     """Load cached points and summary at startup without blocking; refresh in the background."""
-    if os.path.exists(SUMMARY_CACHE_FILE):
-        try:
-            with open(SUMMARY_CACHE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            with _summary_lock:
-                _summary_cache.update(ts=time.time(), data=data)
-        except Exception:
-            pass
-
     def _warm_summary():
         try:
             get_summary()
@@ -541,4 +593,4 @@ def warm(cameras):
             log.info(f"Summary warm note: {e}")
 
     threading.Thread(target=_warm_summary, daemon=True, name="rsc-summary-warm").start()
-    build_camera_risk(cameras, background=True)
+    threading.Thread(target=_risk_loop, args=(cameras,), daemon=True, name="rsc-risk").start()

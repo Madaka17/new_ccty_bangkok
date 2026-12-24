@@ -51,18 +51,6 @@ def test_image_bytes_only_for_listed_dwr_cameras(tmp_path, monkeypatch):
     assert cams.image_bytes("dwr-unknown") is None
 
 
-def test_hatyai_keeps_recent_cctv_only(monkeypatch):
-    import json, time
-    now = time.strftime("%Y-%m-%d %H:%M:%S")
-    rows = [
-        {"enable": 1, "name": "bangsala", "title": "สะพานบางศาลา", "atDate": now, "photo": "https://h/b.jpg", "location": {"latitude": 6.93, "longitude": 100.44}},
-        {"enable": 1, "name": "radartmd", "title": "เรดาร์สทิงพระ", "atDate": now, "photo": "https://h/r.jpg", "location": {"latitude": 7.4, "longitude": 100.4}},
-        {"enable": 1, "name": "utapao", "title": "ประตูระบายน้ำ", "atDate": "2026-01-01 00:00:00", "photo": "https://h/u.jpg", "location": {"latitude": 6.98, "longitude": 100.4}},
-    ]
-    monkeypatch.setattr(w, "_get", lambda url, *a, **k: json.dumps({"items": rows}).encode())
-    assert [c["camid"] for c in w.read_hatyai()] == ["hatyai-bangsala"]
-
-
 def test_thaiwater_takes_egat_https_only(monkeypatch):
     import json
     def row(i, agency, url):
@@ -137,3 +125,20 @@ def test_ssl_context_trusts_the_udon_intermediate():
     ctx = world_cameras._ssl_context()
     names = [dict(x[0] for x in c["subject"]).get("commonName") for c in ctx.get_ca_certs()]
     assert "Certum DV TLS G2 R39 CA" in names
+
+
+def test_cached_list_of_a_removed_source_is_dropped(monkeypatch, tmp_path):
+    import json
+    cache = tmp_path / "world_cameras.json"
+    cache.write_text(json.dumps({
+        "updated": {"hatyai": 1, "udon": 1},
+        "lists": {"hatyai": [{"camid": "hatyai-old", "source": "hatyai"}],
+                  "udon": [{"camid": "udon-1", "source": "udon"}]},
+    }), encoding="utf-8")
+    monkeypatch.setattr(w, "CACHE_FILE", str(cache))
+    cams = w.WorldCameras()
+    ids = [c["camid"] for c in cams.items()]
+    assert "hatyai" not in cams._lists and "hatyai" not in cams._updated
+    assert "hatyai-old" not in ids
+    assert "udon-1" in ids
+    assert "hatyai" not in w.READERS

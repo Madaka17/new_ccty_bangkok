@@ -120,12 +120,13 @@ def _norm(name):
     return s.replace(" ", "").lower()
 
 
-def _classify(value, bands):
-    """(class, label, the published rule it came from) for one reading, or a zero class when unknown."""
+def _classify(value, bands, below=False):
+    """(class, label, the published rule it came from) for one reading, or a zero class when unknown.
+    `below`: a ceiling is an upper bound not reached (80 % is already "น้ำมาก", not "ปกติ")."""
     if value is None:
         return None, None, None
     for ceiling, cls, label, source in bands:
-        if ceiling is None or value <= ceiling:
+        if ceiling is None or (value < ceiling if below else value <= ceiling):
             return cls, label, source
     return bands[-1][1], bands[-1][2], bands[-1][3]
 
@@ -164,14 +165,16 @@ class RoadRisk:
         out = []
         for key, kind in (("river", "river"), ("canals", "canal")):
             for g in s.get(key) or []:
+                # a stale river reading or an offline canal is not a live level: it stays out of the risk
+                if g.get("stale") or g.get("level") in ("offline", "stale"):
+                    continue
                 if g.get("lat") and g.get("lng"):
                     out.append({**g, "kind": kind})
         return out
 
     def _flood_points(self):
         try:
-            with self.flood.lock:
-                items = list(self.flood.items)
+            items = self.flood.stations(limit=100000)["items"]   # offline here: an old reading, not a measurement
         except Exception:  # noqa: BLE001
             return []
         return [i for i in items if i.get("lat") and i.get("lng") and i.get("status") != "offline"]
@@ -211,7 +214,7 @@ class RoadRisk:
 
         water_cls, water_label, water_src = _classify(flood_cm, ROAD_WATER_BANDS)
         rain_cls, rain_label, rain_src = _classify(rain_mm, RAIN_BANDS)
-        gauge_cls, gauge_label, gauge_src = _classify(gauge_pct, GAUGE_BANDS)
+        gauge_cls, gauge_label, gauge_src = _classify(gauge_pct, GAUGE_BANDS, below=True)
 
         cls, basis = self._class_and_basis(water_cls, rain_cls, gauge_cls, bool(on_road))
         level = LEVEL_ORDER[cls]
@@ -357,7 +360,7 @@ class RoadRisk:
         if local_llm.default.enabled():
             text = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.2,
                                           json_schema=AI_SCHEMA)
-            return json.loads(text[text.find("{"):text.rfind("}") + 1]), local_llm.default.model
+            return local_llm.json_object(text), local_llm.default.model
         client = self._client()
         if client is None:
             return {}, None
@@ -408,6 +411,7 @@ class RoadRisk:
             '"roads":[{"road":"<ชื่อถนนตามข้อมูล>","why":"<เหตุผลจากตัวเลขจริง ไม่เกิน 20 คำ>",'
             '"advice":"<สิ่งที่ผู้ใช้รถควรทำกับถนนสายนี้ ไม่เกิน 15 คำ>"}]}\n'
             "roads ไม่เกิน 6 สาย เรียงจากเสี่ยงมากไปน้อย\n\n"
+            + local_llm.PLAIN_THAI.strip() + "\n\n"
             + json.dumps(facts, ensure_ascii=False)
         )
         out = dict(base)

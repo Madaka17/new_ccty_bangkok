@@ -1,8 +1,18 @@
 import { useEffect, useState } from 'react';
+import StreamImg from '../StreamImg.jsx';
 import { getBmaSnapshotUrl, getBmaStreamUrl, fetchBmaLiveAnalysis } from '../../lib/api.js';
 import { Badge, Button, FOCUS } from '../dashboard/ui.jsx';
 import { Modal } from '../dashboard/primitives.jsx';
 import { levelOf } from './BmaOverview.jsx';
+
+// The server ends a live stream after BMA_STREAM_MAX_SECONDS (1800 s). Switch to the snapshot a minute before that,
+// so the picture never freezes silently on the last frame.
+export const STREAM_FALLBACK_MS = 29 * 60 * 1000;
+
+export function scheduleStreamFallback(onFallback, ms = STREAM_FALLBACK_MS) {
+  const id = setTimeout(onFallback, ms);
+  return () => clearTimeout(id);
+}
 
 // One BMA camera: live YOLO stream (or a fresh snapshot) with its counts, polled while open.
 // Used by the camera grid of the BMA count tab and by the camera search. Give it key={cam.camid}
@@ -29,6 +39,12 @@ export default function BmaCameraModal({ cam, onClose }) {
       clearInterval(id);
     };
   }, [cam]);
+
+  const open = !!cam;
+  useEffect(() => {
+    if (!open || !live) return undefined;
+    return scheduleStreamFallback(() => setLive(false));
+  }, [open, live, tick]);   // tick: a refresh opens a new stream with its own 30 minutes
 
   const cur = liveStats || cam;
   const lv = levelOf(cur?.level);
@@ -85,7 +101,7 @@ export default function BmaCameraModal({ cam, onClose }) {
           {/* Background cached image: renders in 0ms so user never sees a black screen */}
           <img src={getBmaSnapshotUrl(cam.camid, false)} alt="" className="absolute inset-0 w-full h-full object-contain opacity-70" />
           {/* Live stream or fresh snapshot */}
-          <img
+          <StreamImg
             key={`${cam.camid}-${live}-${tick}`}
             src={live ? getBmaStreamUrl(cam.camid, tick) : getBmaSnapshotUrl(cam.camid, true, tick)}
             alt={cam.title}

@@ -24,7 +24,6 @@ Served by /api/water/north/route.
 """
 import heapq
 import json
-from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import flat_km
 import math
 import os
@@ -35,6 +34,7 @@ from datetime import datetime, timedelta
 from backend.core import local_llm
 from backend.core.instance import BASE_DIR
 from backend.water import north_flow, water_forecast, water_service as ws
+from backend.water.ai_report import AiReporter
 from backend.core.log import get_logger
 
 log = get_logger("NorthRoute")
@@ -72,7 +72,7 @@ trend_from = วันที่เริ่มเป็นแนวโน้ม,
 หลักการ
 - ใช้ชื่อสถานที่ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลขหรือสถานที่
 - บอกระดับน้ำเป็นเซนติเมตรเทียบตลิ่ง (เช่น ต่ำกว่าตลิ่ง 50 ซม., สูงกว่าตลิ่ง 20 ซม.) ไม่ใช้เปอร์เซ็นต์ เขื่อนบอกเป็นล้าน ลบ.ม.
-- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่รหัสสถานี ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 SCHEMA = {
     "type": "object",
@@ -261,7 +261,12 @@ class RiverNet:
         return [a] + out[::-1] + [b]
 
 
-class NorthRoute:
+class NorthRoute(AiReporter):
+    first_wait = 240  # after north_flow and national_forecast have their first answers
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    log = log
+
     def __init__(self, data_dir, national_forecast):
         self.path = os.path.join(data_dir, "north_route.json")
         self.national = national_forecast
@@ -364,12 +369,6 @@ class NorthRoute:
         if not d.get("provinces"):
             return
         sig = json.dumps([(p["province"], p["level"], p["peak_day"], p["now_level"]) for p in d["provinces"]], ensure_ascii=False)
-        if sig == self.ai_sig and time.time() - (self.ai.get("generated_at") or 0) < AI_MAX_AGE:
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
         nat = {p["province"]: p for p in (self.national.status().get("provinces") or [])} if self.national else {}
         facts = {
             "dates": d["dates"],
@@ -382,57 +381,20 @@ class NorthRoute:
             "dams": [{"name": x["name"], "storage_mcm": x["storage"], "normal_mcm": x["normal"], "storage_7d_mcm": x["storage_7d"],
                       "released_m3s": x["released_m3s"], "full_in_days": x["full_day"]} for x in d["dams"]],
         }
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        prompt = (f"ข้อมูล (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        try:
-            text = local_llm.default.chat([{"role": "system", "content": PROMPT}, {"role": "user", "content": prompt}],
-                                          max_tokens=4000, temperature=0.2, json_schema=SCHEMA)
-            r = json.loads(text[text.find("{"):text.rfind("}") + 1])
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        known = {p["province"] for p in d["provinces"]}
-        ai = {"headline": r.get("headline") or "", "now": r.get("now") or "", "next7": r.get("next7") or "",
-              "provinces": {x["province"]: {"outlook": x.get("outlook") or "", "advice": x.get("advice") or ""}
-                            for x in r.get("provinces") or [] if x.get("province") in known},
-              "actions": [a for a in r.get("actions") or [] if a][:4],
-              "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1)}
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = ai, sig, None, False
-        self._save()
+        def build():
+            r = self._ask(PROMPT, facts, SCHEMA, 4000)
+            known = {p["province"] for p in d["provinces"]}
+            return {"headline": r.get("headline") or "", "now": r.get("now") or "", "next7": r.get("next7") or "",
+                    "provinces": {x["province"]: {"outlook": x.get("outlook") or "", "advice": x.get("advice") or ""}
+                                  for x in r.get("provinces") or [] if x.get("province") in known},
+                    "actions": [a for a in r.get("actions") or [] if a][:4]}
+        self._write_ai(sig, build)
 
-    def _save(self):
-        with self.lock:
-            data = {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+    def _state(self):
+        return {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig}
 
     def status(self):
         with self.lock:
             return {**self.data, "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "error": self.error, "interval_s": REFRESH_SECONDS}
 
-    def _loop(self):
-        time.sleep(240)   # after north_flow and national_forecast have their first answers
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="NorthRoute").start()

@@ -8,6 +8,17 @@ import { agoText, fmtDateTime } from '../dashboard/format.js';
 import { CHIP_OFF, CHIP_ON } from './forecastData.js';
 import { fetchJson } from '../../lib/api.js';
 
+// A forecast figure: no data is said as such, never 0 (the forecast can be missing or too old).
+export function mmText(v) {
+  return v == null ? 'ยังไม่มีข้อมูล' : `${Math.round(v)} มม.`;
+}
+
+// Water on the roads of a district: null = no live road sensor, so no figure; [] = live and dry.
+export function roadsText(roads) {
+  if (roads == null) return 'ยังไม่มีข้อมูลเครื่องวัดบนถนน';
+  return roads.length ? roads.map((r) => `${r.name} ${r.cm} ซม.`).join(' · ') : 'ไม่มีเครื่องวัดที่เจอน้ำ';
+}
+
 const POLL_MS = 5 * 60000;
 const LEVEL = {
   high: { label: 'เสี่ยงสูง', tone: 'red', ring: 'border-red-300' },
@@ -54,10 +65,10 @@ function DistrictCard({ d, ai }) {
           {d.river.outlook_over && <span className="block text-red-700">คาดเจ้าพระยาสูงกว่าตลิ่งใน 7 วัน</span>}
         </Fact>
         <Fact label="น้ำบนถนน">
-          {d.roads.length ? d.roads.map((r) => `${r.name} ${r.cm} ซม.`).join(' · ') : 'ไม่มีเครื่องวัดที่เจอน้ำ'}
+          {roadsText(d.roads)}
         </Fact>
         <Fact label="ฝน">
-          ตกแล้ว 24 ชม. <b>{Math.round(d.rain24)}</b> มม. · คาด 24 ชม. <b>{Math.round(d.rain_next24)}</b> · 3 วัน <b>{Math.round(d.rain_3d)}</b> มม.
+          ตกแล้ว 24 ชม. <b>{Math.round(d.rain24)}</b> มม. · คาด 24 ชม. <b>{mmText(d.rain_next24)}</b> · 3 วัน <b>{mmText(d.rain_3d)}</b>
         </Fact>
       </div>
       {d.why.length > 0 && (
@@ -113,8 +124,8 @@ export default function BkkDistrictSection({ isActive }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatTile label="เขตที่ต้องระวัง" value={`${50 - c.normal} / 50`} tone={c.high ? 'red' : c.medium ? 'yellow' : undefined} sub={`เสี่ยงสูง ${c.high} · ปานกลาง ${c.medium}`} />
         <StatTile label="คลองล้น / ใกล้ล้น" value={`${t.canal_overflow} / ${t.canal_high}`} tone={t.canal_overflow ? 'red' : t.canal_high ? 'yellow' : undefined} sub={`จากจุดวัดคลอง ${t.canals} จุด`} />
-        <StatTile label="ถนนที่มีน้ำ" value={t.roads_wet} sub="จากเครื่องวัดน้ำบนถนนของ กทม." />
-        <StatTile label="ฝน 24 ชม. มากสุด" value={`${Math.round(t.rain24_max)} มม.`} sub={`คาด 24 ชม. ข้างหน้ามากสุด ${Math.round(t.rain_next24_max)} มม.`} />
+        <StatTile label="ถนนที่มีน้ำ" value={t.roads_wet ?? 'ยังไม่มีข้อมูล'} sub="จากเครื่องวัดน้ำบนถนนของ กทม." />
+        <StatTile label="ฝน 24 ชม. มากสุด" value={`${Math.round(t.rain24_max)} มม.`} sub={`คาด 24 ชม. ข้างหน้ามากสุด ${mmText(t.rain_next24_max)}`} />
       </div>
 
       <Card className="p-4 flex flex-col gap-3">

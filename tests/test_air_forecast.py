@@ -1,6 +1,10 @@
-from datetime import datetime, timedelta, timezone
+import json
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
-from backend.water.air_forecast import AirForecast, bkk_average, build
+from backend.water import air_forecast
+from backend.water.air_forecast import AirForecast, bkk_average, build, relabel
 
 BKK = timezone(timedelta(hours=7))
 
@@ -84,3 +88,102 @@ def test_retry_sooner_after_failure():
     fc = AirForecast()
     assert fc._delay(False) == 300
     assert fc._delay(True) == 3600
+
+
+def test_labels_move_after_midnight():
+    # built at 23:30 on the 13th, read at 00:10 on the 14th
+    model = hourly(datetime(2026, 12, 13, 0), [10] * 24 + [20] * 24 + [30] * 24)
+    result = build(model, None, datetime(2026, 12, 13, 23, 30))
+    out = relabel(result, date(2026, 12, 14))
+    assert [d["date"] for d in out["days"]] == ["2026-12-14", "2026-12-15"]
+    assert [d["label"] for d in out["days"]] == ["วันนี้", "พรุ่งนี้"]
+    # the cached result is not changed
+    assert [d["label"] for d in result["days"]] == ["วันนี้", "พรุ่งนี้", "มะรืนนี้"]
+
+
+def test_ratio_uses_the_24h_mean_of_the_model_not_the_current_hour():
+    # strong daily cycle: 50 at 08-19, 10 otherwise, so the 24 h mean is 30 and the peak hour is 50
+    cycle = [50 if 8 <= h <= 19 else 10 for h in range(24)]
+    model = hourly(datetime(2026, 10, 16, 0), cycle * 3)
+    out = build(model, 30.0, datetime(2026, 10, 17, 12, 0))
+    assert out["ratio"] == 1.0
+
+
+def test_yesterday_is_not_in_days_or_hours():
+    model = hourly(datetime(2026, 10, 16, 0), [90] * 24 + [10] * 24 + [20] * 24 + [30] * 24)
+    out = build(model, None, datetime(2026, 10, 17, 12, 0))
+    assert [d["date"] for d in out["days"]] == ["2026-10-17", "2026-10-18", "2026-10-19"]
+    assert all(h["t"] >= int(datetime(2026, 10, 17, 12, tzinfo=BKK).timestamp()) for h in out["hours"])
+
+
+class _FakeAir:
+    def __init__(self, items, updated_at=None):
+        self.items = items
+        self.updated = updated_at
+
+    def status(self):
+        return {"items": self.items, "updated_at": self.updated}
+
+
+class _FakeReply:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+def _now_model(value):
+    # 25 hours of hourly values ending at the current Bangkok hour, so the 24 h model mean is `value`
+    now = datetime.now(BKK).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+    return json.dumps(hourly(now - timedelta(hours=25), [value] * 49)).encode()
+
+
+def test_refresh_reports_whether_outlook_is_scaled(monkeypatch):
+    body = _now_model(20)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: _FakeReply(body))
+    fc = AirForecast()
+
+    monkeypatch.setattr(air_forecast, "air", _FakeAir([{"pm25": 90, "province": "เชียงใหม่"}]))
+    assert fc.refresh() is False
+    assert fc.result["ratio"] == 1.0
+
+    monkeypatch.setattr(air_forecast, "air", _FakeAir([
+        {"pm25": 20, "province": "กรุงเทพมหานคร"}, {"pm25": 40, "province": "กรุงเทพมหานคร"}]))
+    assert fc.refresh() is True
+    assert fc.result["ratio"] == 1.5
+
+
+def test_wait_for_stations_returns_once_station_data_arrives(monkeypatch):
+    fake_air = _FakeAir([], updated_at=None)
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        if len(slept) == 3:
+            fake_air.updated = 123
+
+    monkeypatch.setattr(air_forecast, "air", fake_air)
+    monkeypatch.setattr(air_forecast, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: 0.0))
+    AirForecast()._wait_for_stations()
+    assert slept == [1, 1, 1]
+
+
+def test_wait_for_stations_gives_up_at_deadline(monkeypatch):
+    clock = {"t": 1000.0}
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        clock["t"] += s
+
+    monkeypatch.setattr(air_forecast, "air", _FakeAir([], updated_at=None))
+    monkeypatch.setattr(air_forecast, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: clock["t"]))
+    AirForecast()._wait_for_stations()
+    assert len(slept) == air_forecast.STATION_WAIT_SECONDS

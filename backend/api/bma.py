@@ -4,7 +4,9 @@ BMA traffic cameras: the scanner's counts, snapshots, the live stream and the CS
 import asyncio
 import io
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -12,13 +14,57 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend.bma import bma_best_time as best_time
 from backend.bma.bma_service import RAW_DIR as BMA_RAW_DIR
-from backend.core import stale_stamp
+from backend.core import access_guard, stale_stamp
 from backend.core.response_cache import cached_json
 from backend.core.instance import DATA_DIR
 from backend.services import bma_scanner, SAFE_ID
 from backend.core.log import get_logger
 
 log = get_logger("Live Snapshot Error")
+
+# Own pool: slow BMA fetches must not use up asyncio's default pool shared with flood reports and patrol buttons
+_LIVE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bma-live")
+
+# Open MJPEG streams: in total, and per client IP (the visitor's own address behind Cloudflare, as the access guard reads it)
+STREAM_MAX = int(os.getenv("BMA_STREAM_MAX", "12"))
+STREAM_PER_IP = int(os.getenv("BMA_STREAM_PER_IP", "3"))
+# A forgotten tab must not hold its slot for good: the stream ends after this, and the page reopens it.
+STREAM_MAX_SECONDS = float(os.getenv("BMA_STREAM_MAX_SECONDS", "1800"))
+
+
+class StreamSlots:
+    def __init__(self, total, per_key):
+        self._total = int(total)
+        self._per_key = int(per_key)
+        self._mutex = threading.Lock()
+        self._count = 0
+        self._per = {}
+
+    def acquire(self, key):
+        """Returns a release callable, or None when the total or the per-key limit is reached."""
+        with self._mutex:
+            if self._count >= self._total or self._per.get(key, 0) >= self._per_key:
+                return None
+            self._count += 1
+            self._per[key] = self._per.get(key, 0) + 1
+        released = [False]
+
+        def release():
+            with self._mutex:
+                if released[0]:
+                    return
+                released[0] = True
+                self._count -= 1
+                left = self._per.get(key, 0) - 1
+                if left > 0:
+                    self._per[key] = left
+                else:
+                    self._per.pop(key, None)
+
+        return release
+
+
+_slots = StreamSlots(STREAM_MAX, STREAM_PER_IP)
 
 router = APIRouter()
 
@@ -62,7 +108,7 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
     if live:
         try:
             jpeg_bytes, stats = await loop.run_in_executor(
-                None, lambda: bma_scanner.get_live_snapshot(camid, annotate=annotate)
+                _LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid, annotate=annotate)
             )
             if jpeg_bytes:
                 return Response(
@@ -89,20 +135,39 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
         return Response(status_code=404)
 
     try:
-        raw = await loop.run_in_executor(None, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=4.0))
+        raw = await loop.run_in_executor(_LIVE_POOL, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=4.0))
         if raw:
             return Response(content=raw, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
     except Exception:
         pass
     return Response(status_code=404)
 
+class _SlotStreamingResponse(StreamingResponse):
+    """Frees the stream slot when the response ends: done, cancelled, or the client gone before the first frame
+    (a BackgroundTask is skipped when send raises ClientDisconnect, so it cannot be relied on)."""
+
+    def __init__(self, release, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._release = release
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
+
+
 @router.get("/api/bma/stream/{camid}")
-async def stream_bma_camera(camid: str, fps: float = 2.0):
+async def stream_bma_camera(camid: str, request: Request, fps: float = 2.0):
     """Live MJPEG video stream with real-time YOLO detection overlay for any BMA camera."""
+    cam = next((c for c in bma_scanner.cameras if str(c.get('camid')) == str(camid)), None)
+    if not cam:
+        return JSONResponse(status_code=404, content={"error": "unknown camera"})
+    release = _slots.acquire(access_guard.client_ip(request))
+    if release is None:
+        return JSONResponse(status_code=503, content={"error": "too many viewers"})
+
     async def _stream():
-        cam = next((c for c in bma_scanner.cameras if str(c.get('camid')) == str(camid)), None)
-        if not cam:
-            return
         
         # 1. Immediately yield cached snapshot so client never experiences a black screen!
         cache_file = os.path.join(DATA_DIR, "cache", "bma_snapshots", f"{camid}.jpg")
@@ -118,16 +183,16 @@ async def stream_bma_camera(camid: str, fps: float = 2.0):
 
         interval = 1.0 / max(0.5, min(5.0, fps))
         loop = asyncio.get_running_loop()
-        while True:
+        deadline = time.time() + STREAM_MAX_SECONDS
+        while time.time() < deadline:
             t0 = time.time()
             try:
-                raw = await loop.run_in_executor(None, lambda: bma_scanner.session.fetch_snapshot(str(camid), timeout=7.0))
-                if raw:
-                    jpeg_bytes, _ = await loop.run_in_executor(None, lambda: bma_scanner.process_image_and_detect(cam, raw))
-                    if jpeg_bytes:
-                        last_frame = jpeg_bytes
-                        yield (b'--frame\r\n'
-                               b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
+                # The scanner's shared live frame: viewers of one camera do not each fetch and run YOLO
+                jpeg_bytes, _ = await loop.run_in_executor(_LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid))
+                if jpeg_bytes:
+                    last_frame = jpeg_bytes
+                    yield (b'--frame\r\n'
+                           b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
                 elif last_frame:
                     # Keep yielding last frame to prevent stream connection from stalling
                     yield (b'--frame\r\n'
@@ -141,7 +206,8 @@ async def stream_bma_camera(camid: str, fps: float = 2.0):
             sleep_time = max(0.5, interval - elapsed)
             await asyncio.sleep(sleep_time)
 
-    return StreamingResponse(
+    return _SlotStreamingResponse(
+        release,
         _stream(),
         media_type="multipart/x-mixed-replace; boundary=frame"
     )
@@ -152,7 +218,7 @@ async def get_bma_live_analysis(camid: str):
     loop = asyncio.get_running_loop()
     try:
         jpeg_bytes, stats = await loop.run_in_executor(
-            None, lambda: bma_scanner.get_live_snapshot(camid, annotate=True)
+            _LIVE_POOL, lambda: bma_scanner.get_live_snapshot(camid, annotate=True)
         )
         if stats:
             return {
@@ -203,16 +269,19 @@ def export_bma_csv():
     )
 
 @router.get("/api/bma/cycle")
-def get_bma_cycle():
+def get_bma_cycle(request: Request):
     """Automatic count cycle: running totals since the last reset and when the next reset happens."""
-    return bma_scanner.get_cycle_status()
+    trusted = access_guard.is_trusted(request)
+    return cached_json(request, ("bma/cycle", trusted), lambda: bma_scanner.get_cycle_status(trusted=trusted))
 
 @router.get("/api/bma/comparison")
-def get_bma_comparison(period: str = Query("day", pattern="^(day|week|month)$")):
+def get_bma_comparison(request: Request, period: str = Query("day", pattern="^(day|week|month)$")):
     """Returns comparative data analysis across Day, Week, and Month periods."""
-    return bma_scanner.get_comparison(period=period)
+    trusted = access_guard.is_trusted(request)
+    return cached_json(request, ("bma/comparison", period, trusted),
+                       lambda: bma_scanner.get_comparison(period=period, trusted=trusted))
 
 @router.get("/api/bma/drive_d_status")
-def get_bma_drive_d_status():
+def get_bma_drive_d_status(request: Request):
     """Folder layout under the CSV export directory (D:\\Data by default)."""
-    return bma_scanner.archiver.files_status()
+    return bma_scanner.archiver.files_status(trusted=access_guard.is_trusted(request))

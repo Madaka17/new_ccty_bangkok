@@ -13,6 +13,7 @@ export const NAV_GROUPS = [
     items: [
       { id: 'alerts', label: 'ประกาศเตือน', hint: 'ประกาศเตือนภัย และตั้งให้เว็บเตือนเมื่อมีเหตุ' },
       { id: 'water', label: 'น้ำท่วม', hint: 'ระดับน้ำ น้ำเหนือ ถนนที่น้ำท่วม จุดพักพิง และ AI สรุปสถานการณ์' },
+      { id: 'roadair', label: 'ฝุ่นรายถนน', hint: 'ค่าฝุ่น PM2.5 ของแต่ละถนน และโอกาสที่ฝุ่นจะเกินเกณฑ์ใน 24 ชม. ข้างหน้า' },
       { id: 'enviro', label: 'แผ่นดินไหว', hint: 'เฝ้าระวังและเตือนภัยแผ่นดินไหว' },
       { id: 'safety', label: 'จุดเสี่ยงอุบัติเหตุ', hint: 'จุดที่เกิดอุบัติเหตุบ่อย และจุดเสี่ยงในกรุงเทพฯ' },
     ],
@@ -49,6 +50,6 @@ export const PAGE_TITLES = {
 // One-liners per page for tooltips and page search
 export const PAGE_HINTS = {
   ...Object.fromEntries(NAV_GROUPS.flatMap((g) => g.items).map((i) => [i.id, i.hint])),
-  air: 'ค่าฝุ่น PM2.5 ตอนนี้',
+  air: 'ค่าฝุ่น PM2.5 ชั่วโมงล่าสุดและเฉลี่ย 24 ชม.',
   district: 'ข่าวสารเขตที่คุณเลือก',
 };

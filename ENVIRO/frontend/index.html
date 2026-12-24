@@ -1,11 +1,19 @@
 <title>ENVIRO Seismic Command</title>
 <script>
   // Framed by BKK StreetSmart's Earthquake page: take on that site's look (the .embed rules at the end of the styles)
-  if(window.self !== window.top) document.documentElement.classList.add('embed');
+  // and its light/dark mode, which the site shows by a `dark` class on its own <html>. Same origin, so it can be read.
+  if(window.self !== window.top){
+    const root = document.documentElement;
+    root.classList.add('embed');
+    const siteDark = () => { try { return window.top.document.documentElement.classList.contains('dark'); } catch(e){ return true; } };
+    const syncDark = () => { const dark = siteDark(); root.classList.toggle('dark', dark); root.style.colorScheme = dark ? 'dark' : 'light'; };
+    syncDark();
+    try { new MutationObserver(syncDark).observe(window.top.document.documentElement, {attributes:true, attributeFilter:['class']}); } catch(e){}
+  }
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Prompt:wght@400;500;600&family=Mitr:wght@500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+Thai+Looped:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500;9..144,600&family=Noto+Serif+Thai:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <link rel="stylesheet" href="css/app.css">

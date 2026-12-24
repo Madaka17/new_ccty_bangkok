@@ -12,6 +12,7 @@ import math
 import threading
 import time
 
+from backend.core.geo import flat_km as distance_km
 from backend.traffic.traffic_service import (ROAD_TYPES, RoadIndex, classify_color, decode_tile, feature_lonlat,
                                              get_base_tile, get_traffic_tile, lonlat_to_tile, seg_length_km)
 
@@ -22,12 +23,6 @@ TOP_ROADS = 12
 
 _lock = threading.Lock()
 _cache = {}             # (lat cell, lng cell, radius) -> (time, answer)
-
-
-def distance_km(lat1, lng1, lat2, lng2):
-    dy = (lat2 - lat1) * 110.57
-    dx = (lng2 - lng1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2))
-    return math.hypot(dx, dy)
 
 
 def _tiles(lat, lng, radius_km):

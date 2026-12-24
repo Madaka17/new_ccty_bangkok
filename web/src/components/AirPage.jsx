@@ -1,11 +1,12 @@
 // PM2.5 page: how dusty it is now, which districts are worst, and the 3-day outlook. Public, for anyone in Bangkok.
 import { useEffect, useRef, useState } from 'react';
-import { fetchAirForecast, fetchAirStations } from '../lib/api.js';
+import { fetchAirForecast, fetchAirNational, fetchAirStations } from '../lib/api.js';
 import { airAdvice, bkkAverage, districtRanking, tickStep } from '../lib/air.js';
 import { trackView } from '../lib/telemetry.js';
 import { Button, Card, ErrorState, Skeleton } from './dashboard/ui.jsx';
 import { PageHeader } from './dashboard/primitives.jsx';
 import { fmtDateTime, fmtTime } from './dashboard/format.js';
+import { RankList } from './RankList.jsx';
 
 const POLL_MS = 600000;
 const TOP_DISTRICTS = 10;
@@ -14,7 +15,7 @@ const SOURCE_LINE = 'ข้อมูล: กทม., กรมควบคุม
 // Level pill: the band colour is the fill; text is dark ink, or white on the darkest band, so it stays readable
 const textOn = (level) => (level === 'very_unhealthy' ? '#ffffff' : '#1a2228');
 
-function LevelPill({ color, level, children }) {
+export function LevelPill({ color, level, children }) {
   return (
     <span
       className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold leading-4 max-w-full text-center"
@@ -27,16 +28,16 @@ function LevelPill({ color, level, children }) {
 
 // Bangkok calendar day of a unix time, as 'YYYY-MM-DD'
 const bkkDay = (t) => new Date(t * 1000 + 7 * 3600 * 1000).toISOString().slice(0, 10);
-const DAY_TAGS = ['วันนี้', 'พรุ่งนี้', 'มะรืนนี้'];
+const DAY_TAGS = { '-1': 'เมื่อวาน', 0: 'วันนี้', 1: 'พรุ่งนี้', 2: 'มะรืนนี้' };
 
-function OutlookChart({ hours }) {
+export function OutlookChart({ hours, label = 'กราฟแนวโน้มฝุ่น 3 วันข้างหน้า', now }) {
   const [hover, setHover] = useState(null);
   const boxRef = useRef(null);
   const [W, setW] = useState(320);
   const H = 162;
   const L = 34;
   const R = 16;
-  const T = 10;
+  const T = now == null ? 10 : 18;   // with a "now" line, room above the plot for its label
   const B = 36;
 
   // Draw at 1 unit = 1 CSS px: the viewBox width is the container's measured width
@@ -56,6 +57,10 @@ function OutlookChart({ hours }) {
   const x = (i) => L + (i / (n - 1)) * (W - L - R);
   const y = (v) => T + (1 - v / top) * (H - T - B);
   const path = hours.map((h, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(h.pm25).toFixed(1)}`).join(' ');
+  // The past ends where the forecast starts: a line at the first hour at or after `now`, labelled above the plot
+  const nowI = now == null ? -1 : hours.findIndex((h) => h.t >= now);
+  const nowX = nowI < 0 ? null : x(nowI);
+  const nowAnchor = nowX <= L + 20 ? 'start' : W - nowX <= 30 ? 'end' : 'middle';
   const yTicks = [0, top / 2, top];
   // ticks at Bangkok hours that are a multiple of the step (so 00:00 / 12:00 stay on the clock, not index math)
   const xStep = tickStep(W - L - R, n);
@@ -92,7 +97,7 @@ function OutlookChart({ hours }) {
         viewBox={`0 0 ${W} ${H}`}
         className="block w-full touch-pan-y"
         role="img"
-        aria-label="กราฟแนวโน้มฝุ่น 3 วันข้างหน้า"
+        aria-label={label}
         onPointerMove={pick}
         onPointerDown={pick}
         onPointerLeave={() => setHover(null)}
@@ -111,6 +116,12 @@ function OutlookChart({ hours }) {
             <tspan x={x(i)} dy="13" style={{ fontWeight: 600 }}>{dayTag(i, pos)}</tspan>
           </text>
         ))}
+        {nowX != null && (
+          <g>
+            <line x1={nowX} x2={nowX} y1={T} y2={H - B} style={{ stroke: 'var(--c-border-strong)' }} strokeWidth="1" />
+            <text x={nowX} y={11} textAnchor={nowAnchor} className="text-[10px]" style={{ fill: 'var(--c-muted)' }}>ตอนนี้</text>
+          </g>
+        )}
         <path d={path} fill="none" style={{ stroke: 'var(--c-primary)' }} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         {hv && (
           <g>
@@ -124,27 +135,77 @@ function OutlookChart({ hours }) {
   );
 }
 
-function Summary({ avg }) {
+// The 24 h mean drives the level and advice; the latest hour (when the server has it) shows beside it
+function Summary({ avg, hourly }) {
   if (avg === undefined) return <Skeleton className="h-16 w-48" />;
   if (avg === null) return <p className="text-base text-slate-700">ยังไม่มีข้อมูลฝุ่น</p>;
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <LevelPill color={avg.color} level={avg.level}>
-          <span className="text-base">{avg.label}</span>
-        </LevelPill>
-        <span className="text-2xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
-          {avg.pm25}
-        </span>
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        {hourly && (
+          <div className="flex flex-col gap-1">
+            <span className="text-xs text-slate-600 whitespace-nowrap">{`ชั่วโมงล่าสุด (${fmtTime(hourly.ts)} น.)`}</span>
+            <span className="text-2xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
+              {hourly.pm25}
+            </span>
+            <span className="text-xs text-slate-600 whitespace-nowrap">{`จาก ${hourly.points} จุดวัด`}</span>
+          </div>
+        )}
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-slate-600 whitespace-nowrap">เฉลี่ย 24 ชม.</span>
+          <span className="text-2xl font-semibold tabular-nums text-slate-900" title="ไมโครกรัมต่อลูกบาศก์เมตร">
+            {avg.pm25}
+          </span>
+          <LevelPill color={avg.color} level={avg.level}>
+            <span className="text-base">{avg.label}</span>
+          </LevelPill>
+        </div>
       </div>
       <p className="text-sm text-slate-700">{airAdvice(avg.level)}</p>
     </div>
   );
 }
 
+// "ตอนนี้" only when the latest hour is there; an older server sends no hour and the card reads as the 24 h figure
+export function NowCard({ avg, hourly }) {
+  return (
+    <Card className="p-4 lg:col-span-2">
+      <h3 className="text-[15px] font-semibold text-slate-900 mb-2">{hourly ? 'ตอนนี้ใน กทม.' : 'ฝุ่นใน กทม.'}</h3>
+      <Summary avg={avg} hourly={hourly} />
+    </Card>
+  );
+}
+
+// Provinces by their 24 h mean, nationwide (/api/air/national). Hidden until that request has arrived.
+export function ProvinceCard({ national }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!national) return null;
+  const rows = national.provinces || [];
+  const shown = showAll ? rows : rows.slice(0, TOP_DISTRICTS);
+  const max = rows.length ? Math.max(...rows.map((r) => r.pm25)) : 0;
+  return (
+    <Card className="p-4">
+      <h3 className="text-[15px] font-semibold text-slate-900">จังหวัดที่ฝุ่นมากที่สุด</h3>
+      <p className="text-xs text-slate-500">ค่าเฉลี่ย 24 ชม. ทั่วประเทศ</p>
+      {rows.length === 0 && <p className="text-sm text-slate-700 mt-3">ยังไม่มีข้อมูลฝุ่น</p>}
+      <RankList
+        max={max}
+        rows={shown.map((r) => ({ ...r, name: r.province, title: `${r.province} · ${r.points} จุดวัด` }))}
+      />
+      {rows.length > TOP_DISTRICTS && (
+        <Button size="sm" variant="ghost" className="mt-3" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'ซ่อนบางจังหวัด' : 'ดูทุกจังหวัด'}
+        </Button>
+      )}
+      <p className="text-xs text-slate-500 mt-3">หลายจังหวัดมีจุดวัดเดียว ค่าอาจไม่แทนทั้งจังหวัด</p>
+    </Card>
+  );
+}
+
 export default function AirPage({ isActive, onNavigate }) {
   const [stations, setStations] = useState(null);     // /api/air/stations
   const [forecast, setForecast] = useState(null);     // /api/air/forecast, null until ready
+  const [national, setNational] = useState(null);     // /api/air/national: every province; null = hidden
   const [failed, setFailed] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
@@ -160,6 +221,10 @@ export default function AirPage({ isActive, onNavigate }) {
       // The outlook is optional: a failed request keeps the last good answer
       fetchAirForecast()
         .then((f) => { if (alive && f) setForecast(f); })
+        .catch(() => {});
+      // The province card is optional too: hidden until the first answer, and a failed update keeps the last one
+      fetchAirNational()
+        .then((n) => alive && n.items?.length && setNational(n))
         .catch(() => {});
     };
     tick();
@@ -189,10 +254,7 @@ export default function AirPage({ isActive, onNavigate }) {
       {failed && !stations && <ErrorState message="โหลดข้อมูลฝุ่นไม่สำเร็จ ระบบจะลองใหม่เอง" />}
 
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-        <Card className="p-4 lg:col-span-2">
-          <h3 className="text-[15px] font-semibold text-slate-900 mb-2">ตอนนี้ใน กทม.</h3>
-          <Summary avg={avg} />
-        </Card>
+        <NowCard avg={avg} hourly={stations?.bkk_1h} />
 
         {forecast && (
           <Card className="p-4">
@@ -216,27 +278,18 @@ export default function AirPage({ isActive, onNavigate }) {
 
         <Card className="p-4">
           <h3 className="text-[15px] font-semibold text-slate-900">เขตที่ฝุ่นมากที่สุด</h3>
+          <p className="text-xs text-slate-500">ค่าเฉลี่ย 24 ชม.</p>
           {stations && ranking.length === 0 && <p className="text-sm text-slate-700 mt-3">ยังไม่มีข้อมูลฝุ่น</p>}
           {!stations && <Skeleton className="h-40 mt-3" />}
-          <ul className="mt-3 flex flex-col gap-2">
-            {shown.map((r) => (
-              <li key={r.district} className="grid grid-cols-[minmax(0,6rem)_1fr_auto] items-center gap-2 text-sm">
-                <span className="truncate text-slate-800" title={r.district}>{r.district}</span>
-                <span className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <span className="block h-full rounded-full" style={{ width: `${(r.pm25 / maxPm) * 100}%`, backgroundColor: r.color }} />
-                </span>
-                <span className="text-xs text-slate-700 whitespace-nowrap" title="ไมโครกรัมต่อลูกบาศก์เมตร">
-                  <span className="font-semibold tabular-nums text-slate-900">{r.pm25}</span> {r.label}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <RankList max={maxPm} rows={shown.map((r) => ({ ...r, name: r.district }))} />
           {ranking.length > TOP_DISTRICTS && (
             <Button size="sm" variant="ghost" className="mt-3" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
               {showAll ? 'ซ่อนบางเขต' : 'ดูทุกเขต'}
             </Button>
           )}
         </Card>
+
+        <ProvinceCard national={national} />
 
         <div className="lg:col-span-2 flex flex-col gap-3 items-start">
           <Button variant="primary" onClick={() => onNavigate('map')}>ดูจุดวัดฝุ่นบนแผนที่</Button>

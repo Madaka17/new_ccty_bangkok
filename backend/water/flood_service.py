@@ -91,6 +91,7 @@ VEHICLE_RULES = (
 )
 SOURCE_NAME = "สำนักการระบายน้ำ กทม."
 _NUM = re.compile(r"\d+(?:\.\d+)?")
+_CLOCK = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::\d{2})?(?!\d)")
 _THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
 
 
@@ -102,10 +103,15 @@ def vehicle_advice(cm):
 def unsupported_numbers(texts, *sources):
     """Numbers in the AI's texts that appear in none of the sources (the facts it was given, the prompt).
     A source number also allows its rounding, so 12.6 in the facts lets the AI write 13."""
-    allowed = set()
-    for n in _NUM.findall(" ".join(sources).translate(_THAI_DIGITS)):
+    given, text = (" ".join(t).translate(_THAI_DIGITS) for t in (sources, texts))
+    # A clock time is one value: 12:45 in the facts backs "12:45" and "12.45 น.", never a depth of 45 cm
+    clock = lambda m: float(f"{m[1]}.{m[2]}")
+    allowed = {clock(m) for m in _CLOCK.finditer(given)}
+    clocks = set(allowed)
+    given, text = _CLOCK.sub(" ", given), _CLOCK.sub(lambda m: " " if clock(m) in clocks else m[0], text)
+    for n in _NUM.findall(given):
         allowed |= {float(n), float(round(float(n))), float(int(float(n)))}
-    said = {float(n) for n in _NUM.findall(" ".join(texts).translate(_THAI_DIGITS))}
+    said = {float(n) for n in _NUM.findall(text)}
     return sorted(said - allowed)
 
 
@@ -135,6 +141,12 @@ def _epoch(value):
         return int(datetime.fromisoformat(str(value)).replace(tzinfo=BKK_TZ).timestamp())
     except ValueError:
         return None
+
+
+def _is_live(ts, now=None):
+    """A reading is live while it is at most STALE_MINUTES old by the clock; no timestamp is not live, and one
+    more than an hour in the future is not trusted either."""
+    return bool(ts) and -3600 <= (time.time() if now is None else now) - ts <= STALE_MINUTES * 60
 
 
 def _num(value):
@@ -186,13 +198,11 @@ class FloodRoads:
             return json.loads(resp.read().decode("utf-8", "ignore"))
 
     @staticmethod
-    def _status(row, level, ts, newest):
+    def _status(row, level, ts):
         """Sensor health first, then the BMA depth thresholds."""
         if row.get("status") == 0 or (row.get("chkStatustxt") or "").strip().startswith("ขัดข้อง"):
             return "offline"
-        if level is None:
-            return "offline"
-        if ts and newest and newest - ts > STALE_MINUTES * 60:
+        if level is None or not _is_live(ts):
             return "offline"
         if level > FLOOD_CM:
             return "flood"
@@ -257,7 +267,7 @@ class FloodRoads:
                 continue
             level = _num(r.get("flood"))
             ts = stamp(r)
-            status = self._status(r, level, ts, newest)
+            status = self._status(r, level, ts)
             if status != "offline":
                 self._record(code, ts, level)
             trend, delta = self._trend(code, level, ts)
@@ -332,8 +342,8 @@ class FloodRoads:
 
     def _facts(self):
         """The numbers the report is written from - no prose, no guessing."""
+        items, _ = self._current()
         with self.lock:
-            items = list(self.items)
             feed_time = self.feed_time
         wet = [i for i in items if i["status"] in ("flood", "slight")]
         rising = [i for i in wet if i["trend"] == "rising"]
@@ -361,6 +371,10 @@ class FloodRoads:
         """Deterministic Thai report, used when there is no Gemini key or the call fails."""
         c, pts = f["counts"], f["points"]
         wet = c.get("flood", 0) + c.get("slight", 0)
+        if not f["sensors_total"]:
+            # no live station: the report must not read as "no flooding"
+            return {"severity": None, "headline": "ยังไม่มีข้อมูลเครื่องวัดน้ำบนถนน", "detail": "ยังบอกไม่ได้ว่าถนนไหนน้ำขัง",
+                    "hotspots": [], "advice": [], "outlook": "", "source": "template"}
         if not wet:
             return {
                 "severity": "normal",
@@ -390,7 +404,7 @@ class FloodRoads:
         if local_llm.default.enabled():
             text = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=1200, temperature=0.2,
                                           json_schema=AI_SCHEMA)
-            return json.loads(text[text.find("{"):text.rfind("}") + 1]), local_llm.default.model
+            return local_llm.json_object(text), local_llm.default.model
         client = self._client()
         if client is None:
             return {}, None
@@ -437,6 +451,7 @@ class FloodRoads:
             "ถ้า counts.offline มากกว่า 0 ให้ระบุใน detail ว่ามีเครื่องวัดกี่จุดที่ไม่ส่งค่า และย้ำว่าไม่ได้แปลว่าบริเวณนั้นไม่ท่วม\n"
             "ถ้าไม่มีจุดท่วมเลย ให้ hotspots เป็น [] และ advice เป็น [] ห้ามเขียนคำแนะนำทั่วไปที่ไม่เกี่ยวกับน้ำท่วม "
             "ห้ามอ้างช่วงเวลา สภาพอากาศ หรือฝน เพราะไม่มีในข้อมูล\n\n"
+            + local_llm.PLAIN_THAI.strip() + "\n\n"
             + json.dumps(f, ensure_ascii=False)
         )
         out = dict(base)
@@ -469,19 +484,32 @@ class FloodRoads:
     def report(self):
         with self.lock:
             a = self.analysis
-        if a:
+        if a and not self._current()[1] and (a.get("facts") or {}).get("sensors_total") != 0:   # a no-data report is written again once a sensor is back
             return {**a, "feed_time": self.feed_time}
         try:
             return {**self._analyse(force=True), "feed_time": self.feed_time}
         except Exception as e:  # noqa: BLE001
-            return {"severity": "normal", "headline": "ยังไม่มีข้อมูลพอจะวิเคราะห์", "detail": str(e)[:160],
+            return {"severity": None, "headline": "ยังไม่มีข้อมูลพอจะวิเคราะห์", "detail": str(e)[:160],
                     "hotspots": [], "advice": [], "outlook": "", "source": "none", "feed_time": self.feed_time}
 
     # ------------------------------------------------------------ api
-    def status(self, min_cm=None):
-        """Everything the flood layer needs in one call: counts, the wet stations, the district roll-up."""
+    def _current(self):
+        """(stations, stale): every station with its status read against the clock now, however it was loaded
+        (fresh poll, disk cache or kept after a failed poll). No live station: an empty list and stale True."""
         with self.lock:
             items = list(self.items)
+        now = time.time()
+        items = [it if _is_live(it["ts"], now) or it["status"] == "offline" else
+                 {**it, "status": "offline", "status_th": STATUS_TH["offline"], "status_en": STATUS_EN["offline"],
+                  "trend": None, "trend_th": None, "delta_cm": None} for it in items]
+        if not any(it["status"] != "offline" for it in items):
+            return [], True
+        return items, False
+
+    def status(self, min_cm=None):
+        """Everything the flood layer needs in one call: counts, the wet stations, the district roll-up."""
+        items, stale = self._current()
+        with self.lock:
             updated, feed_time, error = self.updated_at, self.feed_time, self.error
         counts = {k: 0 for k in STATUS_TH}
         districts = {}
@@ -499,14 +527,13 @@ class FloodRoads:
             "updated_at": updated, "feed_time": feed_time, "poll_seconds": POLL_SECONDS, "error": error,
             "source": SOURCE_PAGE, "source_name": "สำนักการระบายน้ำ กรุงเทพมหานคร",
             "thresholds": {"slight_cm": SLIGHT_CM, "flood_cm": FLOOD_CM},
-            "total": len(items), "counts": counts,
+            "total": len(items), "stale": stale, "counts": counts,
             "wet": wet,
             "districts": sorted(districts.values(), key=lambda d: (-d["flood"], -d["max_cm"])),
         }
 
     def stations(self, status=None, district=None, kind=None, limit=400):
-        with self.lock:
-            items = list(self.items)
+        items, _ = self._current()
         if status:
             items = [i for i in items if i["status"] == status]
         if district:
@@ -518,8 +545,7 @@ class FloodRoads:
 
     def roads(self, limit=60):
         """One row per road: the worst station on it, so the page can list 'which roads are flooded'."""
-        with self.lock:
-            items = list(self.items)
+        items, _ = self._current()
         by_road = {}
         for it in items:
             if it["status"] not in ("flood", "slight"):
@@ -553,10 +579,12 @@ class FloodRoads:
                 "action": action,
                 "source": SOURCE_NAME + (f" · อัปเดต {at} น." if at else ""),
             })
+        items_now, stale = self._current()
         with self.lock:
-            sensors, error = len(self.items), self.error
-        # sensors 0 = the feed is down: the page must not read that as "no flooding"
-        return {"updated_at": self.updated_at, "feed_time": self.feed_time, "sensors": sensors, "error": error,
+            error = self.error
+        # sensors 0 = no live station (feed down or stale): the page must not read that as "no flooding"
+        return {"updated_at": self.updated_at, "feed_time": self.feed_time, "sensors": len(items_now), "stale": stale,
+                "error": error,
                 "total": len(items), "items": items}
 
 

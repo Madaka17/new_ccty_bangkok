@@ -44,7 +44,7 @@ export default function BmaComparison({ data, period, onPeriod, cycle, loading }
   const [filterType, setFilterType] = useState('all'); // 'all' | 'cars' | 'motorcycles' | 'trucks'
 
   const m = data?.metrics;
-  const chart = data?.chart_data || [];
+  const chart = useMemo(() => data?.chart_data || [], [data]);
 
   const max = useMemo(() => {
     if (!chart.length) return 1;
@@ -84,7 +84,7 @@ export default function BmaComparison({ data, period, onPeriod, cycle, loading }
         <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
           <StatTile
             label={`รวม (${data?.curr_label || 'ช่วงนี้'})`}
-            value={m ? `${fmtNum(m.current_total)} คัน` : '–'}
+            value={m ? (m.current_total == null ? 'ยังไม่มีข้อมูล' : `${fmtNum(m.current_total)} คัน`) : '–'}
             sub={m ? `${data.prev_label}: ${m.previous_total == null ? 'ยังไม่มีข้อมูล' : `${fmtNum(m.previous_total)} คัน`}` : ''}
             badge={m ? <Badge tone={diffTone(m.diff)}>{pct(m.diff_pct)}</Badge> : null}
             loading={loading}
@@ -274,7 +274,7 @@ export default function BmaComparison({ data, period, onPeriod, cycle, loading }
                     <td className="py-2 pr-2 max-w-[260px]">
                       <Truncate text={r.road} className="font-medium text-slate-900" />
                     </td>
-                    <td className="py-2 pr-2 text-right tabular-nums font-semibold text-slate-900">{fmtNum(r.current_volume)}</td>
+                    <td className="py-2 pr-2 text-right tabular-nums font-semibold text-slate-900">{r.current_volume == null ? '–' : fmtNum(r.current_volume)}</td>
                     <td className="py-2 pr-2 text-right tabular-nums text-slate-600">{r.previous_volume == null ? '–' : fmtNum(r.previous_volume)}</td>
                     <td className="py-2 pr-2 text-right">
                       <Badge tone={diffTone(r.diff)}>{r.diff == null ? 'รอข้อมูล' : pct(r.diff_pct)}</Badge>

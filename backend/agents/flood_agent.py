@@ -93,7 +93,7 @@ SYSTEM_PROMPT = """คุณคือนักวิเคราะห์สถ�
   (ปริมาณ มม. และโอกาสฝน %) ช่วงเวลาฝนหนักสุด/พายุฝนฟ้าคะนอง ลมกระโชก ประกาศกรมอุตุฯ ที่มีผลกับ กทม. และแนวโน้มฝน 3 วัน
 - actions.public 2-4 ข้อสำหรับประชาชน actions.operators 2-4 ข้อสำหรับทีมปฏิบัติการ (เช่น เปิดกล้องจุดไหน ส่งทีมสูบน้ำเขตไหน)
 - data_gaps: เขียนสั้น ๆ เป็นภาษาง่ายว่าข้อมูลอะไรยังขาด เช่น "เรื่องที่คนแจ้งโหลดไม่ครบ" ห้ามใส่ข้อความ error หรือชื่อฟังก์ชัน
-- ถ้าผู้ใช้ถามคำถามเฉพาะ ให้ตอบใน answer ถ้าไม่มีคำถามให้ answer เป็นสตริงว่าง"""
+- ถ้าผู้ใช้ถามคำถามเฉพาะ ให้ตอบใน answer ถ้าไม่มีคำถามให้ answer เป็นสตริงว่าง""" + local_llm.PLAIN_THAI
 
 _LEVEL_ENUM = {"type": "string", "enum": list(LEVELS)}
 REPORT_SCHEMA = {
@@ -221,6 +221,8 @@ class FloodAgent:
         f = self._call("flood")
         if not f:
             return {"error": "เซ็นเซอร์น้ำบนถนนโหลดไม่สำเร็จ"}
+        if f.get("stale"):   # no live station: say so, never "0 จุด"
+            return {"error": "ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน"}
         wet = [s for s in f.get("wet") or [] if not district or (s.get("district") or "") == district]
         return {
             "feed_time": f.get("feed_time"), "counts": f.get("counts"), "thresholds_cm": f.get("thresholds"),
@@ -370,6 +372,7 @@ class FloodAgent:
             "traffy": sorted((d["district"], d["reports"] // 3) for d in cit.get("by_district") or []),
             "tmd": sorted(w.get("title") or "" for w in tmd.get("active") or []),
             "longdo": sorted(r.get("place") or "" for r in longdo.get("reports") or []),
+            "road_error": bool(road.get("error")),
         }
         return hashlib.sha1(json.dumps(key, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
@@ -398,7 +401,7 @@ class FloodAgent:
                   "ส่งรายงานเป็น JSON ตาม schema เท่านั้น")
         text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                               max_tokens=REPLY_TOKENS, temperature=0.2, json_schema=REPORT_SCHEMA)
-        return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        return local_llm.json_object(text)
 
     @staticmethod
     def _rules(facts, question):
@@ -420,7 +423,7 @@ class FloodAgent:
         elif wet or any(z.get("watch") in ("orange", "yellow") for z in rain.get("zones") or []):
             level = "watch"
         else:
-            level = "normal"
+            level = "normal" if not road.get("error") else "watch"   # no road sensor data is not a dry city
         dist = {}
 
         def bump(name, lv, why):
@@ -448,7 +451,8 @@ class FloodAgent:
         c = road.get("counts") or {}
         return {
             "overall_level": level,
-            "headline": f"{LEVEL_TH[level]}: ถนนน้ำท่วม {c.get('flood', 0)} จุด ท่วมเล็กน้อย {c.get('slight', 0)} จุด"
+            "headline": f"{LEVEL_TH[level]}: " + ("ยังไม่มีข้อมูลเซ็นเซอร์น้ำบนถนน" if road.get("error") else
+                        f"ถนนน้ำท่วม {c.get('flood', 0)} จุด ท่วมเล็กน้อย {c.get('slight', 0)} จุด")
                         + (f" คลองล้นตลิ่ง {len(over)} จุด" if over else ""),
             "summary": outlook,
             "districts": districts,
@@ -490,6 +494,8 @@ class FloodAgent:
                 report, source = self._rules(facts, question), "rules"
             if report.get("overall_level") not in LEVELS:
                 report["overall_level"] = "watch"
+            if (facts.get("get_road_sensors") or {}).get("error") and report["overall_level"] == "normal":
+                report["overall_level"] = "watch"   # the model's "normal" does not stand without road sensor data
             if source == "local":
                 # a small model under-calls the level; never report below what the fixed thresholds already say
                 floor = self._rules(facts, None)["overall_level"]

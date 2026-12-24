@@ -25,7 +25,7 @@ function toggleDeviceManagementMode(){
   const mapEl = document.getElementById('nodesMapEl');
   if(btn){
     btn.style.background = deviceManagementMode ? 'var(--accent-strong)' : '';
-    btn.style.color = deviceManagementMode ? '#fff' : '';
+    btn.style.color = deviceManagementMode ? 'var(--on-primary)' : '';
     btn.style.borderColor = deviceManagementMode ? 'var(--accent-strong)' : '';
   }
   if(mapEl) mapEl.style.cursor = deviceManagementMode ? 'crosshair' : '';

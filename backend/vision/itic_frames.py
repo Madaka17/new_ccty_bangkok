@@ -71,7 +71,6 @@ class IticFrames:
         self._watch = watch
         self._cameras = cameras
         self._failed = {}      # camid -> when its stream last failed
-        self.last_round = None
         os.makedirs(WORK_DIR, exist_ok=True)
 
     def _selected(self):
@@ -139,5 +138,4 @@ class IticFrames:
                 continue
             self._watch.observe(cam, img)
             frames += 1
-        self.last_round = {"at": int(time.time()), "cameras": len(cams), "frames": frames}
         log.info(f"{frames} frames from {len(cams)} cameras")

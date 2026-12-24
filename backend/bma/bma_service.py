@@ -8,6 +8,7 @@ import time
 import json
 import threading
 import hashlib
+import requests
 from datetime import datetime
 from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +17,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from backend.bma import bma_site
-from backend.bma.bma_archive import CycleArchiver
+from backend.bma.bma_camera_list import REFRESH_SECONDS, RETRY_SECONDS, merge_cameras, parse_locations
+from backend.bma.bma_archive import CycleArchiver, counted_cameras
 from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_session import BmaSession
 from backend.core.env_flags import flag_on
@@ -25,6 +27,7 @@ from backend.vision.yolo_switch import YoloOff
 from backend.core.instance import BASE_DIR, model_path  # project root
 from backend.core.instance import thai_font
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
+from backend.core.atomic_file import write_json_atomic
 from backend.core.log import get_logger
 
 log = get_logger("BMA Scanner")
@@ -60,9 +63,16 @@ def save_raw_frame(camid, jpeg):
 
 
 CAMERAS_FILE = os.path.join(BASE_DIR, "config", "cameras_bma.json")
+# The list refreshed from the bmatraffic home page (bma_camera_list); kept out of config/ because git pull runs there
+LIVE_CAMERAS_FILE = os.path.join(DATA_DIR, "cameras_bma.json")
 
 # get_analytics is polled by every dashboard visitor; the build takes ~0.1-0.3 s under the DB lock
 ANALYTICS_TTL = 30  # seconds
+
+# A live frame (and its YOLO result) is shared by every viewer of one camera for LIVE_TTL seconds; while a new one
+# is fetched, a viewer may still get the old one if it is younger than LIVE_MAX_AGE
+LIVE_TTL = 2.0
+LIVE_MAX_AGE = 10.0
 
 # Target YOLO classes for traffic: 1: bicycle, 2: car, 3: motorcycle, 5: bus, 7: truck
 VEHICLE_CLASSES = {1: 'motorcycles', 2: 'cars', 3: 'motorcycles', 5: 'trucks', 7: 'trucks'}
@@ -90,6 +100,38 @@ def _pixels_id(img):
     """Same id for the same picture: a frozen feed re-sends identical pixels, a live camera's clock overlay
     changes them every second even on an empty street."""
     return hashlib.md5(img.tobytes()).digest()
+
+
+# A camera that sends the same picture this many scans in a row is frozen: it adds nothing to the counts
+FROZEN_AFTER = 3
+
+
+def frame_streak(prev_streak, is_new):
+    """How many scans in a row a camera has sent the same picture: 0 when the picture is new."""
+    return 0 if is_new else prev_streak + 1
+
+
+def traffic_level(total):
+    """The congestion band of one camera's vehicle count."""
+    return 'free' if total <= 4 else 'moderate' if total <= 12 else 'heavy'
+
+
+def count_vehicles(boxes):
+    """(cars, motos, trucks, dets) from the detector's (cls, conf, x1, y1, x2, y2) boxes; other classes (people) are skipped."""
+    cars = motos = trucks = 0
+    dets = []
+    for cls_id, conf, x1, y1, x2, y2 in boxes:
+        category = VEHICLE_CLASSES.get(cls_id)
+        if not category:
+            continue
+        if category == 'cars':
+            cars += 1
+        elif category == 'motorcycles':
+            motos += 1
+        elif category == 'trucks':
+            trucks += 1
+        dets.append({'class': category, 'name': CLASS_THAI.get(category, category), 'conf': round(conf, 2), 'box': [x1, y1, x2, y2]})
+    return cars, motos, trucks, dets
 
 
 def bma_fetch_enabled(env=os.environ):
@@ -129,9 +171,10 @@ class BmaScanner:
         self._init_analytics_cache()
 
         self.is_scanning = False
-        self.stop_event = threading.Event()
         self.thread = None
         self.lock = threading.Lock()
+        self._live = {}   # (camid, annotate) -> {"lock", "at", "value"} of its live frame, see get_live_snapshot
+        self._live_yolo = threading.Lock()   # live views of all BMA cameras put one frame at a time on the GPU
 
         # Stats
         self.current_index = 0
@@ -141,6 +184,7 @@ class BmaScanner:
         self.cycle_count = 0
         # Is the BMA site giving us live pictures? Set after every cycle; see source_status()
         self._frame_ids = {}       # camid -> _pixels_id of its last frame
+        self._same_frames = {}     # camid -> scans in a row with the same picture (see FROZEN_AFTER)
         raw = [os.path.join(RAW_DIR, f) for f in os.listdir(RAW_DIR) if f.endswith('.jpg')]
         self._last_fresh = max((os.path.getmtime(p) for p in raw), default=None)   # survives a restart
         self.source = {"state": "starting", "site": bma_site.host(), "frames_ok": None, "frames_new": None,
@@ -182,15 +226,46 @@ class BmaScanner:
                 for (x1, y1, x2, y2), cf, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist())]
 
     def _load_cameras(self):
-        if os.path.exists(self.cameras_file):
+        """The refreshed live list when it can be read, else the list in config/."""
+        for path in (LIVE_CAMERAS_FILE, self.cameras_file):
+            if not os.path.exists(path):
+                continue
             try:
-                with open(self.cameras_file, "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
-                    self.cameras = data.get("items", [])
-                    self.total_cameras = len(self.cameras)
-                    log.info(f"Loaded {len(self.cameras)} BMA cameras")
+                self.cameras = data.get("items", [])
+                self.total_cameras = len(self.cameras)
+                log.info(f"Loaded {len(self.cameras)} BMA cameras from {path}")
+                return
             except Exception as e:
-                log.warning(f"Error loading cameras: {e}")
+                log.warning(f"Error loading cameras from {path}: {e}")
+
+    def refresh_camera_list(self):
+        """Read the camera list from the bmatraffic home page and, when it looks whole, make it the scanner's list.
+        True when the list was replaced; any failure keeps the old list."""
+        try:
+            r = requests.get(bma_site.base(), headers={"User-Agent": bma_site.USER_AGENT}, timeout=30)
+            fresh = parse_locations(r.content.decode("utf-8", errors="replace"))
+            merged = merge_cameras(self.cameras, fresh)
+            if merged is None:
+                log.warning(f"Camera list refresh skipped: only {len(fresh)} cameras on the home page")
+                return False
+            new_ids = {c["camid"] for c in merged}
+            old_ids = {str(c.get("camid")) for c in self.cameras}
+            write_json_atomic(LIVE_CAMERAS_FILE, {
+                "total": len(merged), "source": bma_site.base(),
+                "updated_at": datetime.now().isoformat(timespec="seconds"), "items": merged,
+            }, ensure_ascii=False, indent=1)
+            with self.lock:
+                self.cameras[:] = merged
+                self.total_cameras = len(merged)
+            self.db.prune_latest(new_ids)
+            log.info(f"Camera list refreshed: {len(merged)} cameras, +{len(new_ids - old_ids)} "
+                     f"-{len(old_ids - new_ids)}")
+            return True
+        except Exception as e:
+            log.warning(f"Camera list refresh failed: {e}")
+            return False
 
     def start_scan(self):
         if not self.fetch_enabled:
@@ -199,17 +274,14 @@ class BmaScanner:
             if self.is_scanning:
                 return {"status": "already_running", "message": "การสแกนกำลังทำงานอยู่"}
             self.is_scanning = True
-            self.stop_event.clear()
             self.current_index = 0
             self.thread = threading.Thread(target=self._run_scan_cycle, daemon=True)
-            self.thread.start()
+            try:
+                self.thread.start()
+            except Exception:
+                self.is_scanning = False   # no cycle is running: the next tick may start one
+                raise
             return {"status": "started", "total_cameras": self.total_cameras}
-
-    def stop_scan(self):
-        with self.lock:
-            self.stop_event.set()
-            self.is_scanning = False
-            return {"status": "stopped"}
 
     def yolo_enabled(self):
         return bool(self.detector is None or getattr(self.detector, "models_loaded", lambda: True)())
@@ -233,9 +305,22 @@ class BmaScanner:
         (a plain sleep between cycles skipped a whole turn after a long cycle: twice the time between frames)."""
         time.sleep(3.0) # wait for server start
         last_start = 0.0
+        last_refresh = None
         while True:
+            last_refresh = self._refresh_tick(last_refresh)
             last_start = self._scan_tick(last_start)
             time.sleep(5)
+
+    def _refresh_tick(self, last_refresh):
+        """One pass of the camera list schedule: refresh when due and no scan is running (a running scan could
+        recreate a row the refresh pruned). Returns the new last_refresh; it is stamped only when a refresh ran.
+        A failed refresh is stamped so that the next try comes after RETRY_SECONDS, not after a whole day."""
+        due = last_refresh is None or time.time() - last_refresh >= REFRESH_SECONDS
+        if not (self.fetch_enabled and due and not self.is_scanning):
+            return last_refresh
+        if self.refresh_camera_list():
+            return time.time()
+        return time.time() - REFRESH_SECONDS + RETRY_SECONDS
 
     def _scan_tick(self, last_start):
         """One pass of the scheduler: start a cycle if one is due. Returns the new last_start."""
@@ -251,6 +336,15 @@ class BmaScanner:
         return last_start
 
     def _run_scan_cycle(self):
+        try:
+            self._scan_cameras()
+        except Exception as e:
+            # last_scan_time and cycle_count stay as they were, so /healthz goes stale
+            log_bma.warning(f"scan cycle failed: {e}")
+        finally:
+            self.is_scanning = False
+
+    def _scan_cameras(self):
         t0 = time.time()
         log.info(f"Starting scan cycle #{self.cycle_count + 1} on {len(self.cameras)} cameras...")
         
@@ -258,128 +352,12 @@ class BmaScanner:
         cams = list(self.cameras)
         tally = {"ok": 0, "new": 0}   # cameras that sent a picture / a picture different from their last one
 
-        def note_frame(camid, img):
-            fid = _pixels_id(img)
-            prev = self._frame_ids.get(camid)
-            if prev is None:   # first frame since a restart: compare with the one kept on disk
-                old = cv2.imread(os.path.join(RAW_DIR, f"{camid}.jpg"))
-                prev = _pixels_id(old) if old is not None else None
-            self._frame_ids[camid] = fid
-            with self.lock:
-                tally["ok"] += 1
-                if fid != prev:
-                    tally["new"] += 1
-                    self._last_fresh = time.time()
-
-        def process_camera(cam):
-            if self.stop_event.is_set():
-                return
-            camid = cam['camid']
-            try:
-                raw_bytes = self.session.fetch_snapshot(camid)
-                
-                if not raw_bytes:
-                    # Offline
-                    self.db.update_camera_count(
-                        cam, cars=0, motos=0, trucks=0, total=0,
-                        level='free', status='offline', latency_ms=0.0, detections=[]
-                    )
-                    return
-
-                # Decode
-                arr = np.frombuffer(raw_bytes, np.uint8)
-                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                if img is None:
-                    self.db.update_camera_count(
-                        cam, cars=0, motos=0, trucks=0, total=0,
-                        level='free', status='offline', latency_ms=0.0, detections=[]
-                    )
-                    return
-                note_frame(camid, img)
-                save_raw_frame(camid, raw_bytes)
-                if self.flood is not None:
-                    try:
-                        self.flood.observe(cam, img)
-                    except Exception as e:  # noqa: BLE001 - flood watch is best effort
-                        log.warning(f"flood watch failed on {camid}: {e}")
-
-                # YOLO Inference (serialize via detector.model_lock if present)
-                t_infer = time.time()
-                cars, motos, trucks = 0, 0, 0
-                dets = []
-                infer_latency = 0.0
-                
-                try:
-                    # Tiled 2x2 inference on the small 352x288 BMA frames (see VehicleDetectorYOLO11x.infer)
-                    with self.infer_lock:
-                        try:
-                            boxes = self._detect(img)
-                        except YoloOff:
-                            # YOLO switched off: frames and flood watch above already ran; keep the last counts
-                            return
-                    infer_latency = (time.time() - t_infer) * 1000.0
-                    if self.helmet is not None:
-                        try:
-                            self.helmet.observe(cam, img, boxes)
-                        except Exception as e:  # noqa: BLE001 - patrol is best effort
-                            log.warning(f"helmet patrol failed on {camid}: {e}")
-                    if self.wrongway is not None:
-                        try:
-                            self.wrongway.observe(cam, img, boxes)
-                        except Exception as e:  # noqa: BLE001
-                            log.warning(f"wrong-way patrol failed on {camid}: {e}")
-                    for cls_id, conf, x1, y1, x2, y2 in boxes:
-                        category = VEHICLE_CLASSES.get(cls_id)
-                        if not category:
-                            continue
-                        if category == 'cars':
-                            cars += 1
-                        elif category == 'motorcycles':
-                            motos += 1
-                        elif category == 'trucks':
-                            trucks += 1
-
-                        dets.append({
-                            'class': category,
-                            'name': CLASS_THAI.get(category, category),
-                            'conf': round(conf, 2),
-                            'box': [x1, y1, x2, y2]
-                        })
-
-                    total = cars + motos + trucks
-                    
-                    # Determine traffic level
-                    if total <= 4:
-                        level = 'free'
-                    elif total <= 12:
-                        level = 'moderate'
-                    else:
-                        level = 'heavy'
-
-                    # Draw annotated image
-                    annotated = self._annotate_snapshot(img, dets, cam, cars, motos, trucks, total, level)
-                    # Save annotated snapshot to cache
-                    out_path = os.path.join(CACHE_DIR, f"{camid}.jpg")
-                    cv2.imwrite(out_path, annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
-
-                    # Update database
-                    self.db.update_camera_count(
-                        cam, cars, motos, trucks, total, level, 'online', infer_latency, dets
-                    )
-                except Exception as e:
-                    log.warning(f"Error inferring camera {camid}: {e}")
-            finally:
-                with self.lock:
-                    self.current_index += 1
-
         # Run with ThreadPoolExecutor
         self.current_index = 0
         with ThreadPoolExecutor(max_workers=self.download_workers) as executor:
             futures = []
             for cam in cams:
-                if self.stop_event.is_set():
-                    break
-                futures.append(executor.submit(process_camera, cam))
+                futures.append(executor.submit(self._process_camera, cam, tally))
 
             failed, first_error = 0, None
             for f in futures:
@@ -395,17 +373,15 @@ class BmaScanner:
         self.last_scan_duration = time.time() - t0
         self.last_scan_time = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         self.cycle_count += 1
-        self.is_scanning = False
-        if not self.stop_event.is_set():
-            need = SOURCE_MIN_SHARE * max(1, len(cams))
-            state = "down" if tally["ok"] < need else "frozen" if tally["new"] < need else "ok"
-            if state != "ok":
-                log.info(f"BMA site {state}: {tally['ok']} pictures, {tally['new']} new, from {len(cams)} cameras")
-            if state == "down" and bma_site.failover():
-                self.session.reset()
-                log.info(f"BMA site moved: now reading {bma_site.base()}")
-            self.source = {"state": state, "site": bma_site.host(), "frames_ok": tally["ok"], "frames_new": tally["new"],
-                           "last_frame_at": int(self._last_fresh) if self._last_fresh else None}
+        need = SOURCE_MIN_SHARE * max(1, len(cams))
+        state = "down" if tally["ok"] < need else "frozen" if tally["new"] < need else "ok"
+        if state != "ok":
+            log.info(f"BMA site {state}: {tally['ok']} pictures, {tally['new']} new, from {len(cams)} cameras")
+        if state == "down" and bma_site.failover():
+            self.session.reset()
+            log.info(f"BMA site moved: now reading {bma_site.base()}")
+        self.source = {"state": state, "site": bma_site.host(), "frames_ok": tally["ok"], "frames_new": tally["new"],
+                       "last_frame_at": int(self._last_fresh) if self._last_fresh else None}
         log.info(f"Finished scan cycle #{self.cycle_count} in {self.last_scan_duration:.1f}s")
         # Live snapshot CSVs (what every camera sees right now); cycle files are written by the archiver
         try:
@@ -413,14 +389,111 @@ class BmaScanner:
         except Exception as e:
             log.warning(f"live snapshot export failed: {e}")
 
-    def archive_and_reset(self, target_dir=None):
-        return self.archiver.archive_and_reset(auto=False)
+    def _note_frame(self, camid, img, tally):
+        """Compare a camera's picture with its last one. True when the picture is new (a live camera)."""
+        fid = _pixels_id(img)
+        prev = self._frame_ids.get(camid)
+        if prev is None:   # first frame since a restart: compare with the one kept on disk
+            old = cv2.imread(os.path.join(RAW_DIR, f"{camid}.jpg"))
+            prev = _pixels_id(old) if old is not None else None
+        self._frame_ids[camid] = fid
+        is_new = fid != prev
+        with self.lock:
+            tally["ok"] += 1
+            if is_new:
+                tally["new"] += 1
+                self._last_fresh = time.time()
+        return is_new
 
-    def get_comparison(self, period="day"):
-        return self.archiver.comparison(period=period)
+    def _process_camera(self, cam, tally):
+        camid = cam['camid']
+        try:
+            raw_bytes = self.session.fetch_snapshot(camid)
+            
+            if not raw_bytes:
+                # Offline
+                self.db.update_camera_count(
+                    cam, cars=0, motos=0, trucks=0, total=0,
+                    level='free', status='offline', latency_ms=0.0, detections=[]
+                )
+                return
 
-    def get_cycle_status(self):
-        return self.archiver.status()
+            # Decode
+            arr = np.frombuffer(raw_bytes, np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if img is None:
+                self.db.update_camera_count(
+                    cam, cars=0, motos=0, trucks=0, total=0,
+                    level='free', status='offline', latency_ms=0.0, detections=[]
+                )
+                return
+            is_new = self._note_frame(camid, img, tally)
+            save_raw_frame(camid, raw_bytes)
+            # The same picture again and again is a frozen feed: no YOLO, and no counts until it changes
+            streak = frame_streak(self._same_frames.get(camid, 0), is_new)
+            self._same_frames[camid] = streak
+            if streak >= FROZEN_AFTER:
+                self.db.update_camera_count(
+                    cam, cars=0, motos=0, trucks=0, total=0,
+                    level='free', status='frozen', latency_ms=0.0, detections=[]
+                )
+                return
+            if self.flood is not None:
+                try:
+                    self.flood.observe(cam, img)
+                except Exception as e:  # noqa: BLE001 - flood watch is best effort
+                    log.warning(f"flood watch failed on {camid}: {e}")
+
+            # YOLO Inference (serialize via detector.model_lock if present)
+            t_infer = time.time()
+            infer_latency = 0.0
+            
+            try:
+                # Tiled 2x2 inference on the small 352x288 BMA frames (see VehicleDetectorYOLO11x.infer)
+                with self.infer_lock:
+                    try:
+                        boxes = self._detect(img)
+                    except YoloOff:
+                        # YOLO switched off: frames and flood watch above already ran; keep the last counts
+                        return
+                infer_latency = (time.time() - t_infer) * 1000.0
+                if self.helmet is not None:
+                    try:
+                        self.helmet.observe(cam, img, boxes)
+                    except Exception as e:  # noqa: BLE001 - patrol is best effort
+                        log.warning(f"helmet patrol failed on {camid}: {e}")
+                if self.wrongway is not None:
+                    try:
+                        self.wrongway.observe(cam, img, boxes)
+                    except Exception as e:  # noqa: BLE001
+                        log.warning(f"wrong-way patrol failed on {camid}: {e}")
+                cars, motos, trucks, dets = count_vehicles(boxes)
+
+                total = cars + motos + trucks
+                
+                level = traffic_level(total)
+
+                # Draw annotated image
+                annotated = self._annotate_snapshot(img, dets, cam, cars, motos, trucks, total, level)
+                # Save annotated snapshot to cache
+                out_path = os.path.join(CACHE_DIR, f"{camid}.jpg")
+                cv2.imwrite(out_path, annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+
+                # Update database
+                self.db.update_camera_count(
+                    cam, cars, motos, trucks, total, level, 'online', infer_latency, dets
+                )
+            except Exception as e:
+                log.warning(f"Error inferring camera {camid}: {e}")
+        finally:
+            with self.lock:
+                self.current_index += 1
+
+    def get_comparison(self, period="day", trusted=False):
+        return self.archiver.comparison(period=period, trusted=trusted)
+
+    def get_cycle_status(self, trusted=False):
+        return self.archiver.status(trusted=trusted)
 
     def _annotate_snapshot(self, img, dets, cam, cars, motos, trucks, total, level):
         """Draw bounding boxes, counters, and location banner on the image."""
@@ -506,7 +579,7 @@ class BmaScanner:
         total_cameras = len(self.cameras)
         
         now_ts = int(time.time())
-        online_cams = [c for c in latest_cams if c.get('status') == 'online' or (c.get('total', 0) > 0 and c.get('ts', 0) > now_ts - 1800)]
+        online_cams = counted_cameras(latest_cams, now_ts)
         if self.source["state"] in ("down", "frozen") or not self.yolo_enabled():
             # an offline camera keeps its last counts and gets a new ts every cycle, so with the site down the
             # rule above still counted 539 cameras with the morning's traffic as live
@@ -626,23 +699,10 @@ class BmaScanner:
             if img is None:
                 return None, None
 
-            dets = []
-            cars, motos, trucks = 0, 0, 0
-            for cls_id, conf, x1, y1, x2, y2 in self._detect(img):
-                cat = VEHICLE_CLASSES.get(cls_id)
-                if cat:
-                    if cat == 'cars': cars += 1
-                    elif cat == 'motorcycles': motos += 1
-                    elif cat == 'trucks': trucks += 1
-                    dets.append({
-                        'class': cat,
-                        'name': CLASS_THAI.get(cat, cat),
-                        'conf': conf,
-                        'box': [x1, y1, x2, y2]
-                    })
+            cars, motos, trucks, dets = count_vehicles(self._detect(img))
 
             total = cars + motos + trucks
-            level = 'heavy' if total > 12 else ('moderate' if total >= 5 else 'free')
+            level = traffic_level(total)
             annotated = self._annotate_snapshot(img, dets, cam, cars, motos, trucks, total, level)
             ret, jpeg = cv2.imencode('.jpg', annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if not ret:
@@ -665,36 +725,36 @@ class BmaScanner:
             return None, None
 
     def get_live_snapshot(self, camid: str, annotate: bool = True):
-        """Fetches fresh live snapshot from BMA and runs YOLO in real-time."""
+        """A live frame of a BMA camera (with its YOLO result when annotate). The viewers of one camera share it:
+        one fetch per LIVE_TTL, and while a fetch runs the others get the old frame if it is younger than LIVE_MAX_AGE."""
         cam = next((c for c in self.cameras if str(c.get('camid')) == str(camid)), None)
         if not cam:
             return None, None
+        with self.lock:   # held only to find or create the slot
+            slot = self._live.setdefault((str(camid), annotate), {"lock": threading.Lock(), "at": float("-inf"), "value": (None, None)})
+        lock = slot["lock"]
+        if not lock.acquire(blocking=False):
+            # never wait: a slow BMA site would hold a thread of the shared pool for up to 45 s
+            if time.monotonic() - slot["at"] < LIVE_MAX_AGE:
+                return slot["value"]
+            return None, None
+        try:
+            if time.monotonic() - slot["at"] < LIVE_TTL:   # the wait may have ended with a fresh frame
+                return slot["value"]
+            slot["value"] = self._fetch_live(cam, camid, annotate)
+            slot["at"] = time.monotonic()
+            return slot["value"]
+        finally:
+            lock.release()
+
+    def _fetch_live(self, cam, camid, annotate):
         raw = self.session.fetch_snapshot(str(camid), timeout=7.0)
         if raw:
             save_raw_frame(camid, raw)
         if raw and annotate:
-            jpeg_bytes, stats = self.process_image_and_detect(cam, raw)
+            with self._live_yolo:   # one live frame at a time on the GPU; the fetch above stays outside
+                jpeg_bytes, stats = self.process_image_and_detect(cam, raw)
             if jpeg_bytes:
                 return jpeg_bytes, stats
             return raw, None
         return raw, None
-
-    def generate_live_mjpeg(self, camid: str, fps: float = 2.0):
-        """Continuous live stream of a BMA camera with YOLO detection overlay."""
-        cam = next((c for c in self.cameras if str(c.get('camid')) == str(camid)), None)
-        if not cam:
-            return
-        
-        interval = 1.0 / max(0.5, min(5.0, fps))
-        while True:
-            t0 = time.time()
-            raw = self.session.fetch_snapshot(str(camid), timeout=4.0)
-            if raw:
-                jpeg_bytes, _ = self.process_image_and_detect(cam, raw)
-                if jpeg_bytes:
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + jpeg_bytes + b'\r\n')
-            
-            elapsed = time.time() - t0
-            if elapsed < interval:
-                time.sleep(interval - elapsed)

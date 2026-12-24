@@ -63,6 +63,8 @@ STORM_CODES = {95, 96, 99}   # WMO thunderstorm codes
 WEATHER_TTL = 1800
 
 SUMMARY_TTL = 60
+# ThaiWater answers 500 for about a minute past every hour; an answer older than this is not shown as now
+RAIN_24H_KEEP = 3600
 # BMA Drainage Department canal gauges (the same sensors ThaiWater relays ~45 min later, plus ~40 more).
 # The map page POSTs here for every station as JSON: level, both banks and the department's own
 # warning / critical control levels, which are pump-operation levels, not the bank. (The old /water/summary
@@ -73,6 +75,7 @@ BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
               "Chrome/124.0.0.0 Safari/537.36")
 BMA_WATER_TTL = 120          # the gauges report every 5 minutes
 BMA_STALE_MINUTES = 60       # a gauge whose last reading is older than this counts as offline
+BMA_NO_READING_M = -90.0     # a wl_in at or below this is a dead gauge (BMA sends -99), not a reading
 CANAL_HIGH_GAP_M = 0.2       # water within this many metres of the lower bank = near overflow
 CANAL_MATCH_KM = 0.15        # a ThaiWater canal station this close to a BMA gauge is the same gauge
 
@@ -160,7 +163,7 @@ def _river_level(diff_text, storage_pct, diff_bank):
         return "overflow"
     if diff_bank is not None and diff_bank <= 0.5:
         return "high"
-    if storage_pct is not None and storage_pct >= 90:
+    if storage_pct is not None and storage_pct >= 80:   # the published "น้ำมาก" starts at 80 % of the bank
         return "high"
     if storage_pct is not None and storage_pct < 10:
         return "low"
@@ -267,6 +270,8 @@ def _load_bma_canals():
     rows = []
     for b in stations:
         wl = _num(b.get("wl_in"))
+        if wl is not None and wl <= BMA_NO_READING_M:
+            wl = None
         banks = [x for x in (_num(b.get("left_bank")), _num(b.get("right_bank"))) if x is not None]
         bank, bed = (min(banks) if banks else None), _num(b.get("bed_bank"))
         warn, crit = _num(b.get("warning")), _num(b.get("critical"))
@@ -367,6 +372,9 @@ def _load_twa_canals():
     return rows
 
 
+FLOOD_ROAD_MAX_AGE_S = 3600   # ThaiWater's road readings older than this are not shown
+
+
 def _load_flood_roads():
     # The map endpoint is very slow on ThaiWater's side and the list cannot be sorted;
     # page 1 carries the totals plus the worst sensor, which is what the page needs
@@ -388,14 +396,29 @@ def _load_flood_roads():
             "ts": _ts(p.get("measureAt")),
         }
 
-    items = [row(p) for p in (d.get("data") or [])]
-    if isinstance(summary.get("max"), dict):
-        worst = row(summary["max"])
+    rows = [row(p) for p in (d.get("data") or [])]
+    worst = row(summary["max"]) if isinstance(summary.get("max"), dict) else None
+    has_counts = any(k in summary for k in ("flooding", "slight_flooding", "normal"))
+    readings = rows + ([worst] if worst else [])
+    if not readings and not has_counts:
+        raise RuntimeError("ThaiWater road list: no data")   # an empty answer is no data, not a dry city
+    # each reading carries its own time: one older than an hour (or with no time) is not counted or shown
+    now = time.time()
+    fresh = lambda i: i["ts"] is not None and now - i["ts"] <= FLOOD_ROAD_MAX_AGE_S
+    if readings and not any(fresh(i) for i in readings):
+        raise RuntimeError("ThaiWater road list: no reading is recent")
+    items = [i for i in rows if fresh(i)]
+    if worst and fresh(worst):
         items = [worst] + [i for i in items if i["id"] != worst["id"]]
+    if has_counts:   # the summary is not aged; it stands once at least one reading is fresh
+        counts = {k: summary.get(src) or 0 for k, src in
+                  (("flooding", "flooding"), ("slight", "slight_flooding"), ("normal", "normal"))}
+    else:
+        counts = {"flooding": sum(i["level"] == "flooding" for i in items),
+                  "slight": sum(i["level"] == "slight" for i in items),
+                  "normal": sum(i["level"] == "normal" for i in items)}
     return {
-        "flooding": summary.get("flooding") or 0,
-        "slight": summary.get("slight_flooding") or 0,
-        "normal": summary.get("normal") or 0,
+        **counts,
         "worst": items[0] if items else None,
         "items": [i for i in items if i["level"] != "normal"],
     }
@@ -423,6 +446,9 @@ def _load_tide():
     return rows
 
 
+_rain_24h = {"at": 0, "data": {}}
+
+
 def _load_rain_warnings():
     out = []
     try:
@@ -442,6 +468,17 @@ def _load_rain_warnings():
         log.info(f"rain forecast: {e}")
     try:
         d = _get("/v2/summary/warning-rainfall-24h")
+        if isinstance(d, dict):
+            _rain_24h.update(at=time.time(), data=d)
+    except Exception as e:
+        age = time.time() - _rain_24h["at"]
+        if age < RAIN_24H_KEEP:
+            log.info(f"rain warning: {e} (using answer from {age:.0f} s ago)")
+            d = _rain_24h["data"]
+        else:
+            log.warning(f"rain warning: {e}")
+            d = {}
+    try:
         for p in ((d.get("data") or {}).get("area") or []):
             if p.get("province") in METRO_PROVINCES.values():
                 out.append({
@@ -678,7 +715,7 @@ def _zone_watch(zones, river, canals, roads, rain_warnings, radius_km=9.0):
         near = lambda r: _km(z["lat"], z["lng"], r.get("lat"), r.get("lng")) <= radius_km
         z["stations_overflow"] = [r["name"] for r in river + canals if r["level"] == "overflow" and near(r)][:4]
         z["stations_high"] = [r["name"] for r in river + canals if r["level"] == "high" and near(r)][:4]
-        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in roads.get("items", []) if near(r)][:4]
+        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in (roads or {}).get("items", []) if near(r)][:4]
         if z["id"].startswith("bkk"):
             in_zone = lambda w: w.get("province") == "กรุงเทพมหานคร" and any(a in (w.get("district") or "") for a in z["areas"].split())
         else:
@@ -724,6 +761,23 @@ def _load_official_stations():
     rows.sort(key=lambda r: order.index(int(r["id"])))
     return rows
 
+RIVER_STALE_MINUTES = 180    # ThaiWater river gauges report hourly at best
+
+
+def _mark_stale_rivers(rows, now=None):
+    """A river reading older than RIVER_STALE_MINUTES is not live: level 'stale', so no count or home check takes it.
+    A row without a reading time is left as it is."""
+    now = time.time() if now is None else now
+    for r in rows:
+        r["stale"] = bool(r.get("ts")) and now - r["ts"] > RIVER_STALE_MINUTES * 60
+        if r["stale"]:
+            r["level"] = "stale"
+    return rows
+
+
+def _river_counts(rows):
+    return {k: sum(1 for r in rows if r["level"] == k) for k in ("overflow", "high", "normal", "low")}
+
 
 def _build_summary():
     parts = {}
@@ -748,14 +802,14 @@ def _build_summary():
     if "river" not in parts and "canals" not in parts:
         raise RuntimeError(errors.get("river") or "thaiwater unreachable")
 
-    river = parts.get("river", [])
+    river = _mark_stale_rivers(parts.get("river", []))
     canals = parts.get("canals", [])
-    roads = parts.get("flood_roads", {"flooding": 0, "slight": 0, "normal": 0, "items": []})
+    roads = parts.get("flood_roads")     # None when ThaiWater's road list failed: no data, not zero flooded roads
     weather = _zone_watch(parts.get("weather", []), river, canals, roads, parts.get("rain", []))
     return {
         "updated_at": int(time.time()),
         "river": river,
-        "river_counts": {k: sum(1 for r in river if r["level"] == k) for k in ("overflow", "high", "normal", "low")},
+        "river_counts": _river_counts(river),
         "canals": [r for r in canals if r["level"] != "offline"][:40],
         "canal_counts": {k: sum(1 for r in canals if r["level"] == k) for k in ("overflow", "high", "normal", "offline")},
         "canal_total": sum(1 for r in canals if r["level"] != "offline"),
@@ -783,9 +837,6 @@ def rain_stations():
 def get_summary():
     data, stale = _cache.get("summary", SUMMARY_TTL, _build_summary)
     return {**{k: v for k, v in data.items() if k != "canals_all"}, "stale": stale, "api_key": key_status()}
-
-
-RIVER_STALE_MINUTES = 180    # ThaiWater river gauges report hourly at best
 
 
 def get_map():

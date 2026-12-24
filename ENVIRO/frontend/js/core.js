@@ -145,7 +145,10 @@ function hexLerp(a,b,t){
   const c=pa.map((v,i)=>Math.round(v+(pb[i]-v)*t));
   return '#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');
 }
-function seqColor(t){ return hexLerp('#141b26','#63a4ee', Math.max(0,Math.min(1,t))); }
+function seqColor(t){
+  const css = getComputedStyle(document.documentElement);
+  return hexLerp(css.getPropertyValue('--seq-lo').trim(), css.getPropertyValue('--seq-hi').trim(), Math.max(0,Math.min(1,t)));
+}
 function fmtTime(sec){
   if(sec===null || sec===undefined) return '—';
   sec = Math.max(0, Math.round(sec));
@@ -211,9 +214,9 @@ function showToast(title, sub, ok=true){
 
 const LEVEL_BADGE = {1:'good',2:'info',3:'watch',4:'warn',5:'critical',6:'extreme'};
 function levelPillStyle(lv){
-  const map = {1:['var(--status-good-soft)','#5fe05f'],2:['var(--status-info-soft)','var(--status-info)'],
+  const map = {1:['var(--status-good-soft)','var(--ok-text)'],2:['var(--status-info-soft)','var(--status-info)'],
     3:['var(--status-watch-soft)','var(--status-watch)'],4:['var(--status-warn-soft)','var(--status-warn)'],
-    5:['var(--status-critical-soft)','#ff8f8f'],6:['var(--status-extreme-soft)','#ffb8b8']};
+    5:['var(--status-critical-soft)','var(--crit-text)'],6:['var(--status-extreme-soft)','var(--extreme-text)']};
   return map[lv] || ['var(--surface-2)','var(--ink-muted)'];
 }
 

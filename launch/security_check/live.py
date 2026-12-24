@@ -91,7 +91,6 @@ class LiveState:
         self.last_event = None
         self.baseline = None
         self.clients = []               # queues
-        self.ever_client = False
         self.last_disconnect = None
 
     # ---- owners / enrichment ----------------------------------------
@@ -234,7 +233,6 @@ class LiveState:
         q = queue.Queue(maxsize=1000)
         with self.lock:
             self.clients.append(q)
-            self.ever_client = True
         return q
 
     def remove_client(self, q):

@@ -12,7 +12,7 @@ pip3 install -r requirements.txt   # first time only
 python3 main.py
 ```
 
-Open **http://localhost:5050**. Demo accounts (password `enviro2026` for all):
+Open **http://localhost:5050**. Demo accounts (the passwords are generated on the first start and written to `data/initial_passwords.txt`; set `ENVIRO_SEED_PASSWORD` (12+ characters) before the first start to choose one shared password instead; change one later with `python -m server.set_password <username>`; after a change, sessions already logged in stay valid until the ENVIRO server restarts, so restart it: session ที่ล็อกอินอยู่แล้วยังใช้ได้จนกว่าจะรีสตาร์ท ENVIRO server):
 
 | Username | Role | Can do |
 |---|---|---|
@@ -30,7 +30,8 @@ next to BKK StreetSmart on the same address (whose "Earthquake" page shows it in
 through Cloudflare Tunnel (`launch\cloudflare`). The tunnel passes the /enviro prefix on, so
 `server/app.py` strips it; ENVIRO still works at / too (http://localhost:5050/). Before
 each start it replaces the demo passwords above and the PROTO-01 node key with
-random ones, and writes them to `data/accounts.txt` (not in git).
+random ones, and writes them to `data/accounts.txt` (not in git). On a fresh install the logins are in
+`data/initial_passwords.txt` (also not in git) instead.
 
 Visitors who have not logged in see the dashboard read-only as a guest
 (`server/auth.py: GUEST`). Sending alerts, simulating quakes and changing

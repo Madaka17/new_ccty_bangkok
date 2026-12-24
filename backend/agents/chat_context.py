@@ -7,6 +7,7 @@ import time
 
 from backend.core import thai_regions
 from backend.core.log import get_logger
+from backend.water.air_service import HOURLY_MAX_AGE_H
 
 log = get_logger("Chat")
 
@@ -38,10 +39,13 @@ def water_context(w):
     if not w:
         return ["ข้อมูลน้ำท่วม/ฝน: ยังโหลดไม่สำเร็จ"]
     lines = [f"สถานการณ์น้ำและฝน (อัปเดต {time.strftime('%H:%M', time.localtime(w['updated_at']))}):"]
-    roads = w.get("flood_roads") or {}
-    lines.append(f"เซ็นเซอร์น้ำท่วมถนน กทม.: ท่วม {roads.get('flooding', 0)} จุด, ท่วมเล็กน้อย {roads.get('slight', 0)} จุด, ปกติ {roads.get('normal', 0)} จุด")
-    for r in (roads.get("items") or [])[:6]:
-        lines.append(f"  - {r['name']} เขต{r['district']}: {r['depth_cm']:.0f} ซม.")
+    roads = w.get("flood_roads")
+    if roads is None:
+        lines.append("เซ็นเซอร์น้ำท่วมถนน กทม.: ยังไม่มีข้อมูล")
+    else:
+        lines.append(f"เซ็นเซอร์น้ำท่วมถนน กทม.: ท่วม {roads.get('flooding', 0)} จุด, ท่วมเล็กน้อย {roads.get('slight', 0)} จุด, ปกติ {roads.get('normal', 0)} จุด")
+        for r in (roads.get("items") or [])[:6]:
+            lines.append(f"  - {r['name']} เขต{r['district']}: {r['depth_cm']:.0f} ซม.")
     rc, cc = w.get("river_counts", {}), w.get("canal_counts", {})
     lines.append(f"แม่น้ำ: ล้นตลิ่ง {rc.get('overflow', 0)} สถานี ใกล้เต็ม {rc.get('high', 0)} สถานี | คลอง: ล้น {cc.get('overflow', 0)} ใกล้เต็ม {cc.get('high', 0)} จาก {w.get('canal_total', 0)}")
     for r in [x for x in w.get("river", []) + w.get("canals", []) if x["level"] in ("overflow", "high")][:8]:
@@ -56,7 +60,8 @@ def water_context(w):
     ntw = w.get("ntw") or {}
     if ntw.get("dams"):
         lines.append("เขื่อนต้นน้ำ (คลังข้อมูลน้ำแห่งชาติ): " + ", ".join(
-            f"{d['name']} {d['storage_pct']:.0f}% เข้า {d['inflow'] or 0:.1f} ระบาย {d['released'] or 0:.1f} ล้าน ลบ.ม./วัน" for d in ntw["dams"]))
+            f"{d['name']} " + (f"{d['storage_pct']:.0f}% " if d.get("storage_pct") is not None else "")
+            + f"เข้า {d['inflow'] or 0:.1f} ระบาย {d['released'] or 0:.1f} ล้าน ลบ.ม./วัน" for d in ntw["dams"]))
     if ntw.get("rain"):
         top = [r for r in ntw["rain"] if (r.get("rain_24h") or 0) >= 35][:6]
         if top:
@@ -199,13 +204,19 @@ def air_context(air, question, forecast=None):
     if not items:
         return [outlook] if outlook else []
     counts = ", ".join(f"{k} {v}" for k, v in ((air or {}).get("counts") or {}).items())
-    lines = [f"ฝุ่น PM2.5 รายชั่วโมง (AirBKK + Air4Thai {_hhmm(air.get('source_ts') or air.get('updated_at'))}): เฉลี่ย {air.get('avg_pm25')} µg/m³ "
+    lines = [f"ฝุ่น PM2.5 เฉลี่ย 24 ชม. (AirBKK + Air4Thai {_hhmm(air.get('source_ts') or air.get('updated_at'))}): เฉลี่ย {air.get('avg_pm25')} µg/m³ "
              f"จาก {air.get('total')} สถานี ({counts})"]
     if outlook:
         lines.append(outlook)   # right after the header, so a tight prompt budget keeps it
+    h1 = air.get("bkk_1h")
+    if h1:
+        lines.append(f"ชั่วโมงล่าสุด กทม. {h1.get('pm25')} µg/m³ ({_hhmm(h1.get('ts'))} น.) จาก {h1.get('points')} สถานี")
+    now = time.time()
     picked = [i for i in items if _asked(question, i.get("name"), i.get("area"))][:5]
     for i in picked + [i for i in items[:5] if i not in picked]:
-        lines.append(f"  - {i.get('name')} ({i.get('area')} {i.get('province')}): PM2.5 {i.get('pm25')} µg/m³ {i.get('label')}")
+        hr, hr_ts = i.get("pm25_1h"), i.get("pm25_1h_ts")
+        hour = f" (ชั่วโมงล่าสุด {hr})" if hr is not None and hr_ts and now - hr_ts <= HOURLY_MAX_AGE_H * 3600 else ""
+        lines.append(f"  - {i.get('name')} ({i.get('area')} {i.get('province')}): PM2.5 เฉลี่ย 24 ชม. {i.get('pm25')} µg/m³ {i.get('label')}{hour}")
     return lines
 
 
@@ -249,7 +260,8 @@ def road_flood_context(road_risk, flood_report, question):
             lines.append("  - ไม่มีถนนสายใดเข้าเกณฑ์เฝ้าระวังตอนนี้")
     fr = flood_report or {}
     if fr.get("headline"):
-        lines.append(f"บทวิเคราะห์น้ำท่วมขังจากเซ็นเซอร์ถนน ({fr.get('severity')}): {fr['headline']} {fr.get('detail', '')}")
+        sev = f" ({fr['severity']})" if fr.get("severity") else ""   # no severity: no data, nothing to grade
+        lines.append(f"บทวิเคราะห์น้ำท่วมขังจากเซ็นเซอร์ถนน{sev}: {fr['headline']} {fr.get('detail', '')}")
         for h in fr.get("hotspots") or []:
             lines.append(f"  - จับตา {h['where']}: {h.get('note', '')}")
         if fr.get("outlook"):
@@ -281,11 +293,6 @@ def patrol_context(helmet, wrongway, violations):
     if v.get("counts"):
         lines.append("กล้อง AI ที่เปิดอยู่ พบการฝ่าฝืน 24 ชม.: " + ", ".join(f"{KIND_TH.get(k, k)} {n}" for k, n in v["counts"].items()))
     return lines
-
-
-def analytics_context(a):
-    """Dashboard analytics: congestion index + causes, density tiers, flood 1-6 h outlook, accident black spots."""
-    return analytics_traffic(a) + analytics_flood(a) + analytics_accidents(a)
 
 
 def analytics_traffic(a):
@@ -565,11 +572,3 @@ def province_weather_context(ex, named):
         except Exception as e:  # noqa: BLE001 - MET Norway down: the Bangkok forecast still goes in
             log.info(f"weather for {prov} unavailable: {str(e)[:120]}")
     return lines
-
-
-def site_context(question, ex):
-    """Every other data set shown on the website, so the bot never says 'no data' for something on screen."""
-    return (air_context(ex.get("air"), question, forecast=ex.get("air_forecast")) + guidance_context(ex.get("guidance"), question)
-            + road_flood_context(ex.get("road_risk"), ex.get("flood_report"), question)
-            + patrol_context(ex.get("helmet"), ex.get("wrongway"), ex.get("violations"))
-            + analytics_context(ex.get("analytics")))

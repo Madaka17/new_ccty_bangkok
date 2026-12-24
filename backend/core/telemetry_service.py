@@ -4,6 +4,7 @@ Dashboard visitor telemetry (section 5 of the analytics page).
 The browser sends one `view` per page/tab change and a `heartbeat` every 30 s while open.
 Stored in cache/telemetry.db (separate from vehicle_counts.db so traffic data stays clean).
 Only an anonymous random session id is kept - no IP, no user agent.
+Views older than KEEP_VIEWS_DAYS are deleted; each browser's first-seen date and the all-time visitor count are kept.
 """
 import os
 import sqlite3
@@ -25,6 +26,8 @@ ONLINE_WINDOW = 90       # seconds since last heartbeat to count as "online now"
 # this is a clock artefact, not a visitor.
 FUTURE_SLACK = 120       # seconds a timestamp may lead "now" before it is treated as bad
 PEAK_DAYS = 7            # days of history used for peak-hour ranking
+KEEP_VIEWS_DAYS = 90     # older view rows are deleted; the visitors table keeps who was seen and when first
+PRUNE_EVERY = 86400      # seconds between two prunes, checked on each view
 
 # Every view key the UI sends -> one of the four public topics
 TOPIC_OF = {
@@ -43,15 +46,37 @@ class Telemetry:
     def __init__(self, path=DB_PATH):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.lock = threading.Lock()
+        self.conn = None
+        try:
+            self._open(path)
+        except sqlite3.OperationalError:   # locked or disk full: not corruption, so keep the file as it is
+            raise
+        except sqlite3.DatabaseError as e:
+            # corrupt file: move it aside (never delete) and start a new one
+            if self.conn is not None:
+                self.conn.close()
+            stamp = int(time.time())
+            for p in (path, path + "-wal", path + "-shm"):
+                if os.path.exists(p):
+                    os.replace(p, f"{p}.broken-{stamp}")
+            log.warning(f"telemetry db unreadable ({e}); moved aside as *.broken-{stamp} and starting a new one")
+            self._open(path)
+        self._pruned = 0
+
+    def _open(self, path):
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.execute("CREATE TABLE IF NOT EXISTS views (ts INTEGER NOT NULL, sid TEXT NOT NULL, view TEXT NOT NULL)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS views_ts ON views (ts)")
         self.conn.execute("CREATE TABLE IF NOT EXISTS sessions (sid TEXT PRIMARY KEY, last_ts INTEGER NOT NULL, view TEXT)")
+        # browsers whose old views were deleted, kept for the all-time total
+        self.conn.execute("CREATE TABLE IF NOT EXISTS visitors (sid TEXT PRIMARY KEY, first_ts INTEGER NOT NULL)")
         self.conn.commit()
 
     @staticmethod
     def _ok(sid, view):
-        return isinstance(sid, str) and 8 <= len(sid) <= 64 and isinstance(view, str) and 0 < len(view) <= 40
+        # isprintable: a lone surrogate from the JSON body cannot be stored as UTF-8
+        return (isinstance(sid, str) and 8 <= len(sid) <= 64 and isinstance(view, str) and 0 < len(view) <= 40
+                and (sid + view).isprintable())
 
     def view(self, sid, view):
         if not self._ok(sid, view):
@@ -62,10 +87,32 @@ class Telemetry:
             self.conn.execute("INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET last_ts=excluded.last_ts, view=excluded.view",
                               (sid, now, view))
             self.conn.commit()
+            if now - self._pruned >= PRUNE_EVERY:
+                try:
+                    self._prune(now)
+                except sqlite3.Error as e:
+                    # the view is already saved; a failed prune is retried after PRUNE_EVERY, not on every view
+                    log.warning(f"telemetry prune failed: {e}")
+                    self._pruned = now
         return True
 
+    def _prune(self, now):
+        """Caller holds self.lock. Moves each browser's first-seen date into `visitors`, then deletes old rows,
+        in one transaction so a failure keeps every view."""
+        cutoff = now - KEEP_VIEWS_DAYS * 86400
+        last = self.conn.execute("SELECT MAX(ts) FROM views WHERE ts < ?", (now,)).fetchone()[0]
+        if last is None or last < cutoff:   # nothing recent: more likely a clock that jumped ahead, so wait a day
+            self._pruned = now
+            return
+        with self.conn:
+            self.conn.execute("INSERT INTO visitors SELECT sid, MIN(ts) FROM views WHERE ts < ? GROUP BY sid "
+                              "ON CONFLICT(sid) DO UPDATE SET first_ts = MIN(first_ts, excluded.first_ts)", (cutoff,))
+            self.conn.execute("DELETE FROM views WHERE ts < ?", (cutoff,))
+            self.conn.execute("DELETE FROM sessions WHERE last_ts < ?", (now - 86400,))
+        self._pruned = now
+
     def heartbeat(self, sid, view):
-        if not self._ok(sid, view or "-"):
+        if not self._ok(sid, "-" if view is None else view):
             return False
         now = int(time.time())
         with self.lock:
@@ -115,8 +162,10 @@ class Telemetry:
             dau_prev_now = q("SELECT COUNT(DISTINCT sid) FROM views WHERE ts >= ? AND ts <= ?", (day_start - 86400, now - 86400)).fetchone()[0]
             views_today = q("SELECT COUNT(*) FROM views WHERE ts BETWEEN ? AND ?", (day_start, hi)).fetchone()[0]
             # Everyone since counting began: one id per browser, as for the users of a day
-            visitors_total = q("SELECT COUNT(DISTINCT sid) FROM views WHERE ts <= ?", (hi,)).fetchone()[0]
-            counting_since = q("SELECT MIN(ts) FROM views WHERE ts <= ?", (hi,)).fetchone()[0]
+            visitors_total = q("SELECT COUNT(*) FROM (SELECT sid FROM visitors "
+                               "UNION SELECT sid FROM views WHERE ts <= ?)", (hi,)).fetchone()[0]
+            counting_since = q("SELECT MIN(m) FROM (SELECT first_ts AS m FROM visitors "
+                               "UNION ALL SELECT ts FROM views WHERE ts <= ?)", (hi,)).fetchone()[0]
             by_view = q("SELECT view, COUNT(*) FROM views WHERE ts BETWEEN ? AND ? GROUP BY view ORDER BY 2 DESC", (day_start, hi)).fetchall()
             week_rows = q("SELECT ts FROM views WHERE ts BETWEEN ? AND ?", (week_start, hi)).fetchall()
             daily = q("SELECT ts, sid FROM views WHERE ts BETWEEN ? AND ?", (week_start, hi)).fetchall()

@@ -6,6 +6,8 @@
 - ``/api/chat`` (uses paid Gemini/Claude keys) is rate limited per client IP and
   the request body is size-capped, so a stranger with the link cannot drain the
   key. Set ``CHAT_RATE_PER_MIN`` / ``CHAT_RATE_PER_DAY`` in .env to tune.
+- ``POST /api/telemetry/`` bodies are capped at ``TELEMETRY_MAX_BODY``; chat and telemetry bodies sent without a
+  Content-Length (chunked) are counted as they arrive and refused the same way.
 - ``POST /api/flood/user-reports`` (a flood report with a photo from the public) is the one other public
   write: that exact path and method only (deleting a report stays operator-only), body capped at
   ``USER_REPORT_MAX_BODY`` and ``USER_REPORT_RATE_PER_HOUR`` / ``USER_REPORT_RATE_PER_DAY`` per IP.
@@ -43,6 +45,7 @@ from collections import deque
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.requests import ClientDisconnect
 
 from backend.core import security_log
 from backend.core.instance import DATA_DIR
@@ -51,6 +54,7 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 CHAT_RATE_PER_MIN = int(os.getenv("CHAT_RATE_PER_MIN", "6"))
 CHAT_RATE_PER_DAY = int(os.getenv("CHAT_RATE_PER_DAY", "60"))
 CHAT_MAX_BODY = int(os.getenv("CHAT_MAX_BODY", "8000"))       # bytes
+TELEMETRY_MAX_BODY = 2000                                     # bytes: an anonymous page-view event is a few dozen
 GENERAL_RATE_PER_MIN = int(os.getenv("GENERAL_RATE_PER_MIN", "600"))
 GENERAL_RATE_PER_DAY = int(os.getenv("GENERAL_RATE_PER_DAY", "40000"))
 USER_REPORT_PATH = "/api/flood/user-reports"
@@ -228,6 +232,17 @@ def is_trusted(request: Request) -> bool:
     return _is_trusted_ip(client_ip(request))
 
 
+def without_paths(request: Request, body: dict) -> dict:
+    """A patrol or violation answer without this machine's paths (evidence folder and files, model file), unless
+    the caller is trusted. The keys stay, empty."""
+    if is_trusted(request):
+        return body
+    out = {**body, **{k: "" for k in ("archive_dir", "detector_path") if k in body}}
+    if "items" in out:
+        out["items"] = [{**i, "archive": None} if "archive" in i else i for i in out["items"]]
+    return out
+
+
 def _from_own_page(request: Request) -> bool:
     """True when a browser fetched this from one of this site's pages."""
     site = request.headers.get("sec-fetch-site")
@@ -337,6 +352,26 @@ def _secure(response, path=""):
     return response
 
 
+async def _body_over(request: Request, limit: int) -> bool:
+    """True when the body is over ``limit`` bytes. Without a Content-Length the body is read here, and what was
+    read is kept on the request so the route still gets all of it."""
+    if request.headers.get("content-length"):
+        try:
+            return int(request.headers["content-length"]) > limit
+        except ValueError:
+            return False
+    body = bytearray()
+    try:
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > limit:
+                return True
+    except ClientDisconnect:
+        return True   # nobody is left to answer
+    request._body = bytes(body)
+    return False
+
+
 def _deny(status, msg):
     return _secure(JSONResponse(status_code=status, content={"error": msg}))
 
@@ -394,14 +429,14 @@ async def guard(request: Request, call_next):
             return _block(request, ip, "report_limited", 429, "too many reports, try again later")
 
     if path == "/api/chat" and request.method == "POST" and not trusted:
-        try:
-            length = int(request.headers.get("content-length") or 0)
-        except ValueError:
-            length = 0
-        if length > CHAT_MAX_BODY:
+        if await _body_over(request, CHAT_MAX_BODY):
             return _block(request, ip, "too_large", 413, "message too long")
         if not chat_min.allow(ip) or not chat_day.allow(ip):
             return _block(request, ip, "chat_limited", 429, "too many chat requests, try again later")
+
+    if path.startswith("/api/telemetry/") and request.method == "POST" and not trusted:
+        if await _body_over(request, TELEMETRY_MAX_BODY):
+            return _block(request, ip, "too_large", 413, "message too long")
 
     if not trusted and API_BROWSER_ONLY and not _from_own_page(request):
         return _block(request, ip, "not_browser", 403, "the API answers this site's own pages only")

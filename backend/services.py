@@ -16,6 +16,7 @@ from backend.agents.traffy_history import TraffyHistory
 from backend.bma.bma_events import bma_feed
 from backend.bma.bma_service import BmaScanner, bma_fetch_enabled
 from backend.bma import bma_best_time
+from backend.core.atomic_file import write_json_atomic
 from backend.core.instance import BASE_DIR, DATA_DIR, model_path
 from backend.core.news_feed import news_feed
 from backend.core.telemetry_service import telemetry
@@ -25,13 +26,14 @@ from backend.traffic.flood_route import FloodRouter, gather, sensor_spots
 from backend.traffic.guidance_service import GuidanceService
 from backend.traffic.road_service import road_risk
 from backend.traffic.traffic_service import traffic
-from backend.vision.camera_health import CameraHealth
+from backend.vision.camera_health import CameraHealth, pick_live_camera
 from backend.vision.count_workers import CountManager
 from backend.vision.doh_cameras import doh_cameras
 from backend.vision.flood_cam_service import FloodCamWatch
 from backend.vision.helmet_service import HelmetPatrol
 from backend.vision.incident_service import IncidentManager
 from backend.vision.itic_frames import IticFrames
+from backend.vision.live_streams import LiveStreams
 from backend.vision.longdo_cameras import longdo_cameras as _longdo_cameras
 from backend.vision.survey import SurveyManager
 from backend.vision.vehicle_log import VehicleLog
@@ -44,6 +46,7 @@ from backend.vision.yolo_switch import YoloSwitch, yolo_allowed
 from backend.water import north_flow, water_service
 from backend.water.air_forecast import air_forecast
 from backend.water.air_service import air
+from backend.water.road_air import road_air
 from backend.water.bkk_districts import BkkDistricts
 from backend.water.flood_feeds import hdms_floods, js100_floods, tmd_warnings, traffy_reports
 from backend.water.flood_service import flood_roads
@@ -69,6 +72,9 @@ MODEL_PATH = model_path(os.getenv("AI_MODEL", "yolo26x.pt"))
 if not os.path.exists(MODEL_PATH):
     get_logger("AI").info(f"{MODEL_PATH} not found, falling back to yolo26x.pt")
     MODEL_PATH = model_path("yolo26x.pt")
+# Second model for motorcycles and bicycles (empty AI_MOTO_MODEL = off)
+_moto = os.getenv("AI_MOTO_MODEL", "uvh26_yolo11x.pt")
+MOTO_MODEL_PATH = model_path(_moto) if _moto else None
 CAMERAS_FILE = os.path.join(BASE_DIR, "config", "cameras_bkk.json")
 # React UI (<instance>/dist, built by launch\build_web.bat). Without a build the API still runs and "/" says how to build it.
 # Each instance serves its own build, so building the test server's UI leaves the live UI alone. WEB_DIST: another build folder.
@@ -102,8 +108,10 @@ if not yolo.allowed:
     log.info("not allowed on this machine (YOLO_ALLOWED=0)")
 if not yolo.enabled:
     log.info("off (saved state): no models loaded")
-detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=10.0, conf_threshold=0.15, vehicle_log=vehicle_log,
-                                  load_models=yolo.enabled)
+# Live picture at AI_LIVE_FPS (the pipeline paces the shown frames by their video time, see yolo_detector)
+detector = VehicleDetectorYOLO11x(model_path=MODEL_PATH, target_fps=float(os.getenv("AI_LIVE_FPS", "10")),
+                                  conf_threshold=0.15, vehicle_log=vehicle_log, load_models=yolo.enabled,
+                                  moto_model_path=MOTO_MODEL_PATH)
 # Background counting on user-selected cameras (lower fps to prioritize live camera)
 counter = CountManager(detector, vehicle_log, os.path.join(DATA_DIR, "count_cameras.json"), target_fps=0.5, max_cameras=4)
 counter.load({c["camid"]: c for c in cameras_data})
@@ -121,6 +129,11 @@ violations = ViolationMonitor(os.path.join(DATA_DIR, "vehicle_counts.db"), visio
                               cameras_by_id=lambda: {c["camid"]: c for c in cameras_data},
                               load_models=yolo.enabled)
 detector.violations = violations
+# One extra AI-page stream per camera a visitor picks, on the same models (see live_streams.py). At a simulated
+# 36 ms a frame (the RTX 3080 figure) the main camera plus 2 keep full speed during a BMA scan, and a third slows them all.
+# With AI_MOTO_MODEL a frame was taken to cost twice that: then plus 1 without a scan, 0 during one (load test 2026-12-23)
+live_streams = LiveStreams(detector, int(os.getenv("AI_LIVE_MAX_STREAMS", "2")))
+detector.live_streams = live_streams
 # Which live-AI cameras answer right now (the camera search marks the ones without signal)
 camera_health = CameraHealth(lambda: cameras_data)
 
@@ -146,12 +159,43 @@ user_reports = UserReports()
 # Corridor dispersal guidance rebuilt every minute from the live Longdo lines + camera counts
 guidance = GuidanceService(traffic, incidents=incidents, bma=bma_scanner, cameras=lambda: cameras_data)
 
-# Start detector on initial Bangkok camera (Default: first BMA camera)
-if cameras_data:
-    init_cam = cameras_data[0]
-    stream_url = init_cam.get("hls_url") or init_cam.get("vdourl")
-    if stream_url:
-        detector.start_stream(stream_url, init_cam)
+LIVE_CAMERA_FILE = os.path.join(DATA_DIR, "live_camera.json")
+
+def remember_live_camera(camid):
+    """Save the camera the operator chose, so a restart starts on it again."""
+    try:
+        write_json_atomic(LIVE_CAMERA_FILE, {"camid": camid})
+    except OSError as e:
+        log_warning.warning(f"could not remember live camera {camid}: {e}")
+
+def _remembered_live_camera():
+    """The camid saved by remember_live_camera, or None when the file is missing or not an object with a camid."""
+    try:
+        with open(LIVE_CAMERA_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data.get("camid") if isinstance(data, dict) else None
+
+def _start_live_camera():
+    """Start the live AI on the camera the operator last chose (remember_live_camera), if it is not offline; else on the
+    first camera that answers (cameras_bkk.json's first one is permanently broken). Never saves the file, so a
+    fallback does not replace the choice. Runs in a background thread from start(): camera_health.get() blocks while it probes."""
+    if not cameras_data or detector is None:
+        return
+    try:
+        status = (camera_health.get() or {}).get("items", {})
+    except Exception as e:  # noqa: BLE001 - no probe result: fall back to the first camera with a stream
+        log.info(f"live camera: health check failed ({e}), using the first camera with a stream")
+        status = {}
+    cam = pick_live_camera(cameras_data, status, preferred=_remembered_live_camera())
+    if cam is None:
+        return
+    # someone may have opened a camera from the page while the probe ran: then leave it alone
+    if getattr(detector, "current_stream_url", None):
+        return
+    log.info(f"live camera starts on {cam.get('camid')} ({'online' if status.get(str(cam.get('camid'))) == 'online' else 'no answer yet'})")
+    detector.start_stream(cam.get("hls_url") or cam.get("vdourl"), cam)
 
 # When this process started: the health check's uptime
 SERVER_START = time.time()
@@ -257,6 +301,7 @@ def start():
     # Started here, not at import, so importing this module has no side effects
     survey.start()
     camera_health.start()
+    threading.Thread(target=_start_live_camera, daemon=True, name="live-camera-start").start()
     if worker_url():
         threading.Thread(target=_retry_yolo_loop, daemon=True, name="yolo-retry").start()
     traffic.start()
@@ -265,6 +310,7 @@ def start():
     guidance.start()
     air.start()
     air_forecast.start()
+    road_air.start()
     nasa_feeds.start()
     flood_roads.start()
     flood_cams.start()

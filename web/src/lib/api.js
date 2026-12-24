@@ -45,34 +45,6 @@ export async function fetchLongdoCameras() {
       if (data.items && data.items.length) return data.items;
     }
   } catch {}
-  try {
-    const res = await fetch('https://traffic.longdo.com/camera.json');
-    if (res.ok) {
-      const data = await res.json();
-      const items = data.item || [];
-      if (items.length > 0) {
-        return items.map((it) => {
-          const title = (it.title || '').trim();
-          const m = title.match(/^\(([^)]+)\)/);
-          const prov = m ? m[1].replace('จ.', '').trim() : '';
-          return {
-            camid: it.camid || '',
-            title: title,
-            short_title: title.replace(/^\([^)]+\)\s*/, ''),
-            province: prov || 'กรุงเทพมหานคร',
-            organization: it.organization || 'Longdo Traffic',
-            hls_url: it.hls_url || '',
-            vdourl: it.vdourl || '',
-            imgurl: it.imgurl || '',
-            latitude: parseFloat(it.latitude) || 0,
-            longitude: parseFloat(it.longitude) || 0,
-            geocode: it.geocode || '',
-            lastupdate: it.lastupdate || '',
-          };
-        });
-      }
-    }
-  } catch {}
   return fetchCameras();
 }
 
@@ -82,44 +54,29 @@ export async function fetchRoadCameras(name, maxKm = 0.25) {
 
 // ---------------------------------------------------------------- Live AI camera: stream, counts, settings, incidents, checks
 
-export async function switchAICamera(cam) {
-  const params = new URLSearchParams({
-    camid: cam.camid,
-    stream_url: cam.hls_url || cam.vdourl || '',
-    title: cam.short_title || cam.title || '',
-    province: cam.province || '',
-  });
-  return fetch(`/api/ai/switch_camera?${params}`, { method: 'POST' });
+// The camera's own stream stats (open: false when none runs yet); without a camera, the main detector's
+export async function fetchAIStats(camid) {
+  return fetchJson(`/api/ai/stats${camid ? `?camid=${encodeURIComponent(camid)}` : ''}`, 'stats');
 }
 
-export async function fetchAIStats() {
-  return fetchJson('/api/ai/stats', 'stats');
-}
-
-// { range: '24h'|'7d'|'30d' } or { date: 'YYYY-MM-DD' } (hourly for that day)
-export async function fetchAIHistory({ range = '24h', date } = {}) {
-  const params = date ? `date=${date}` : `range=${range}`;
-  return fetchJson(`/api/ai/history?${params}`, 'history');
-}
-
-export function setAIFps(fps) {
-  return fetch(`/api/ai/set_fps?fps=${fps}`, { method: 'POST' });
+export function setAIFps(fps, camid) {
+  return fetch(`/api/ai/set_fps?fps=${fps}${camid ? `&camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export function setAIConf(conf) {
   return fetch(`/api/ai/set_conf?conf=${conf}`, { method: 'POST' });
 }
 
-export function setAINightMode(enabled) {
-  return fetch(`/api/ai/set_night_mode?enabled=${enabled}`, { method: 'POST' });
+export function setAINightMode(enabled, camid) {
+  return fetch(`/api/ai/set_night_mode?enabled=${enabled}${camid ? `&camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export function aiStreamUrl(camid) {
   return `/api/ai/stream?camid=${encodeURIComponent(camid)}&t=${Date.now()}`;
 }
 
-export function resetAIPassed() {
-  return fetch('/api/ai/reset_passed', { method: 'POST' });
+export function resetAIPassed(camid) {
+  return fetch(`/api/ai/reset_passed${camid ? `?camid=${encodeURIComponent(camid)}` : ''}`, { method: 'POST' });
 }
 
 export async function fetchAIAccuracy(limit = 50) {
@@ -141,18 +98,6 @@ export async function deleteAIAccuracy(id) {
   return fetchJson(`/api/ai/accuracy/${id}`, 'accuracy', { method: 'DELETE' });
 }
 
-export async function fetchViolations({ hours = 24, camid, kind, limit = 30 } = {}) {
-  const q = new URLSearchParams({ hours, limit });
-  if (camid) q.set('camid', camid);
-  if (kind) q.set('kind', kind);
-  return fetchJson(`/api/ai/violations?${q}`, 'violations failed');
-}
-
-export async function fetchViolationStatus(camid) {
-  const q = camid ? `?camid=${encodeURIComponent(camid)}` : '';
-  return fetchJson(`/api/ai/violations/status${q}`, 'violation status failed');
-}
-
 export async function fetchIncidents() {
   return fetchJson('/api/incidents', 'incidents');
 }
@@ -160,18 +105,6 @@ export async function fetchIncidents() {
 // Camera incidents from the last `hours`, including ones already cleared
 export async function fetchIncidentHistory(hours = 24) {
   return (await fetchJson(`/api/incidents/history?hours=${hours}`, 'incident_history')).items || [];
-}
-
-export async function fetchCountCameras() {
-  return fetchJson('/api/count/cameras', 'count');
-}
-
-export async function setCountCameras(camids) {
-  return fetchJson('/api/count/cameras', 'count', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ camids }),
-  });
 }
 
 export async function fetchSurveyRanking() {
@@ -232,28 +165,6 @@ export async function runRiskAnalysis() {
   return res.json();
 }
 
-export async function fetchRscSummary() {
-  return fetchJson('/api/rsc/summary', 'rsc summary failed');
-}
-
-export async function fetchRscCameraRisk({ limit, district } = {}) {
-  const q = new URLSearchParams();
-  if (limit) q.set('limit', limit);
-  if (district) q.set('district', district);
-  return fetchJson(`/api/rsc/camera_risk?${q}`, 'rsc risk failed');
-}
-
-export async function fetchRscPoints(camid, radius) {
-  const q = new URLSearchParams({ camid });
-  if (radius) q.set('radius', radius);
-  return fetchJson(`/api/rsc/points?${q}`, 'rsc points failed');
-}
-
-export async function triggerRscRebuild() {
-  const res = await fetch('/api/rsc/rebuild', { method: 'POST' });
-  return res.json();
-}
-
 // ---------------------------------------------------------------- Flooding: sensors, feeds, reports, car parks, provinces
 
 // Road flooding: BMA drainage sensors (weather.bangkok.go.th), depth over the road in cm
@@ -267,10 +178,6 @@ export async function fetchFloodStations({ status = null, district = null, kind 
   if (district) params.set('district', district);
   if (kind) params.set('kind', kind);
   return fetchJson(`/api/flood/stations?${params}`, 'flood_stations');
-}
-
-export async function fetchFloodAnalysis() {
-  return fetchJson('/api/flood/analysis', 'flood_analysis');
 }
 
 // One plain-Thai notice per flooded Bangkok road, advice from the depth rule table (flood_service.notices)
@@ -420,12 +327,20 @@ export async function fetchAirForecast() {
   return res.json();
 }
 
-// ---------------------------------------------------------------- เขตของฉัน (district page)
-
-// { districts: [50 names without เขต] }
-export async function fetchDistricts() {
-  return fetchJson('/api/district/list', 'district_list');
+// PM2.5 for every station in Thailand (map pins) and the 24 h mean per province; the PM2.5 page and map
+export async function fetchAirNational() {
+  return fetchJson('/api/air/national', 'air_national');
 }
+
+// PM2.5 by road (the road page); null until the server's first read (202)
+export async function fetchRoadAir() {
+  const res = await fetch('/api/air/roads');
+  if (res.status === 202) return null;
+  if (!res.ok) throw new Error('road_air');
+  return res.json();
+}
+
+// ---------------------------------------------------------------- เขตของฉัน (district page)
 
 // One district at a glance (null sections = no data there). A 404 throws, as for any unknown name.
 export async function fetchDistrict(name) {

@@ -10,11 +10,15 @@ import numpy as np
 _SAFE_ID = re.compile(r"[\w.-]{1,120}")   # \w as in safe_name(): letters, digits, _
 
 
+class BadId(ValueError):
+    """Raised by safe_id; a ValueError so older callers that catch ValueError still work."""
+
+
 def safe_id(s):
     """An id from a URL, usable in a file name: never a path (no separators, no drive, no ..)."""
     s = str(s)
     if not _SAFE_ID.fullmatch(s) or ".." in s:
-        raise ValueError("bad id")
+        raise BadId("bad id")
     return s
 
 

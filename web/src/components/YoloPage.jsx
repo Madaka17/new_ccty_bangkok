@@ -1,76 +1,113 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { StatTile } from './dashboard/primitives.jsx';
-import { aiStreamUrl, fetchAIStats, setAIConf, setAIFps, setAINightMode, switchAICamera } from '../lib/api.js';
+import StreamImg from './StreamImg.jsx';
+import { aiStreamUrl, fetchAIStats, fetchCameraHealth, setAIConf, setAIFps, setAINightMode } from '../lib/api.js';
 import AccuracyPanel from './yolo/AccuracyPanel.jsx';
 import { PROVINCE_TONE } from '../lib/store.js';
+import { nextFeedState, shouldReopen } from '../lib/liveFeed.js';
 
 const EMPTY = { cars: 0, motorcycles: 0, trucks: 0, total: 0, level: 'free', traffic_level: '', latency_ms: 0, fps: 0, active: false };
 
 // Level comes from the backend, which looks at both how many vehicles are visible and whether they move
 const LEVEL_TONE = {
- free: { text: 'ถนนโล่งสบาย', cls: 'bg-sage-100 text-sage-700', hint: 'ไปได้เลย ทางสะดวก' },
- moderate: { text: 'รถพอประมาณ', cls: 'bg-gold-100 text-gold-700', hint: 'เผื่อเวลาอีกนิดนะ' },
- heavy: { text: 'รถค่อนข้างเยอะ', cls: 'bg-apricot-100 text-apricot-700', hint: 'ลองเลี่ยงเส้นนี้ก่อนดีไหม' },
+  free: { text: 'ถนนโล่งสบาย', cls: 'bg-sage-100 text-sage-700', hint: 'ไปได้เลย ทางสะดวก' },
+  moderate: { text: 'รถพอประมาณ', cls: 'bg-gold-100 text-gold-700', hint: 'เผื่อเวลาอีกนิดนะ' },
+  heavy: { text: 'รถค่อนข้างเยอะ', cls: 'bg-apricot-100 text-apricot-700', hint: 'ลองเลี่ยงเส้นนี้ก่อนดีไหม' },
 };
 const levelTone = (level) => LEVEL_TONE[level] || LEVEL_TONE.free;
 
 export default function YoloPage({ active, cameras, favorites, camid, incidents, onPickCamera, onToast, onAsk }) {
- const [stats, setStats] = useState(EMPTY);
- const [streamSrc, setStreamSrc] = useState('');
- const [feedState, setFeedState] = useState('loading'); // loading | live | offline | error
- const [model, setModel] = useState('AI');
- const [showOptions, setShowOptions] = useState(false);
- const [fps, setFps] = useState(10);
- const [conf, setConf] = useState(20);
- const [nightMode, setNightMode] = useState(false);
- const imgRef = useRef(null);
- const cam = cameras.find((c) => c.camid === camid);
+  const [stats, setStats] = useState(EMPTY);
+  const [streamSrc, setStreamSrc] = useState('');
+  const [feedState, setFeedState] = useState('loading'); // loading | preview | live | offline | full | broken | error
+  const feedRef = useRef('loading');
+  const setFeed = (state) => {
+    feedRef.current = state;
+    setFeedState(state);
+  };
+  const requestedAt = useRef(0);      // when the stream was last asked for
+  const pickedRef = useRef(camid);    // the camera on the page: an answer for another one is dropped
+  const [health, setHealth] = useState({});
+  const [model, setModel] = useState('AI');
+  const [showOptions, setShowOptions] = useState(false);
+  const [fps, setFps] = useState(10);
+  const [conf, setConf] = useState(20);
+  const [nightMode, setNightMode] = useState(false);
+  const imgRef = useRef(null);
+  const cam = cameras.find((c) => c.camid === camid);
+  const shownId = camid;
+  const shownCam = cam;
+  const shownTitle = shownCam?.short_title || '';
 
- useEffect(() => {
- if (active && !cam && cameras.length) {
- const defCam = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
- onPickCamera(defCam.camid);
-    }
+  useEffect(() => {
+    if (!active || cam || !cameras.length) return;
+    let cancelled = false;
+    // Opening the page starts no extra stream: the camera the main detector already shows, when it is in the list
+    (async () => {
+      let mainId = '';
+      try {
+        mainId = (await fetchAIStats()).camid;
+      } catch {
+        // no answer: the default camera below
+      }
+      if (cancelled) return;
+      const fallback = cameras.find((c) => c.camid === 'ITICM_BMAMI0188') || cameras[0];
+      onPickCamera(cameras.some((c) => c.camid === mainId) ? mainId : fallback.camid);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [active, cam, cameras, onPickCamera]);
 
- useEffect(() => {
- if (!active || !cam) return;
- let cancelled = false;
- setFeedState('loading');
- setStats(EMPTY);
-    (async () => {
- try {
- await switchAICamera(cam);
-      } catch {
- if (!cancelled) setFeedState('error');
- return;
-      }
- if (!cancelled) setStreamSrc(aiStreamUrl(cam.camid));
-    })();
- return () => {
- cancelled = true;
-    };
+  useEffect(() => {
+    if (!active || !cam) return;
+    setFeed('loading');
+    setStats(EMPTY);
+    setStreamSrc(aiStreamUrl(cam.camid));
+    requestedAt.current = Date.now();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cam is a new object on each camera list reload; only camid should restart the stream
   }, [active, cam?.camid]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !camid) return;
+    pickedRef.current = camid;
     const id = setInterval(async () => {
       try {
-        const s = await fetchAIStats();
+        const s = await fetchAIStats(camid);
         if (s.model) setModel(s.model);
         if (typeof s.night_mode === 'boolean') setNightMode(s.night_mode);
-        // Until the server reports this camera, the numbers still belong to the previous one
-        if (s.camid !== camid) return;
+        // The answer may come after the pick changed: only this camera's answer is shown
+        if (s.camid !== pickedRef.current) return;
         setStats(s);
-        if (s.active) setFeedState('live');
-        else if (s.stream_error) setFeedState('offline');
+        const prev = feedRef.current;
+        if (shouldReopen(prev, s, Date.now() - requestedAt.current)) {
+          requestedAt.current = Date.now();
+          setStreamSrc(aiStreamUrl(camid));
+          setFeed('loading');
+        } else {
+          setFeed(nextFeedState(s, prev));
+        }
       } catch {
-        setFeedState('error');
+        setFeed('error');
       }
     }, 1000);
     return () => clearInterval(id);
   }, [active, camid]);
+
+  useEffect(() => {
+    if (!active) return;
+    let gone = false;
+    // Can take ~15 s and is only for the labels: the page does not wait for it
+    fetchCameraHealth()
+      .then((h) => {
+        if (!gone) setHealth(h.items || {});
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -79,69 +116,71 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
     }
   }, [active]);
 
+  const pickMainCamera = () => fetchAIStats().then((s) => s.camid && onPickCamera(s.camid)).catch(() => {});
+
   const toggleNightMode = async () => {
     const next = !nightMode;
     setNightMode(next);
     try {
-      await setAINightMode(next);
+      await setAINightMode(next, camid);
       onToast?.(next ? '🌙 ทำภาพให้สว่างขึ้นแล้ว' : '☀️ กลับเป็นภาพปกติ');
     } catch {}
   };
 
   const applyFps = (v) => {
     setFps(v);
-    setAIFps(v).catch(() => {});
+    setAIFps(v, camid).catch(() => {});
   };
   const applyConf = (v) => {
     setConf(v);
     setAIConf(v / 100).catch(() => {});
   };
 
- const captureView = () => {
- const img = imgRef.current;
- if (!img || !img.naturalWidth) {
- onToast('ยังไม่มีภาพให้บันทึก รอสักครู่นะ');
- return;
+  const captureView = () => {
+    const img = imgRef.current;
+    if (feedState !== 'live' || !img || !img.naturalWidth) {   // a preview has no counts to print yet
+      onToast('ยังไม่มีภาพให้บันทึก รอสักครู่นะ');
+      return;
     }
- const w = img.naturalWidth;
- const h = img.naturalHeight;
- const pad = 40;
- const footer = 150;
- const canvas = document.createElement('canvas');
- canvas.width = w + pad * 2;
- canvas.height = h + pad + footer;
- const ctx = canvas.getContext('2d');
- ctx.fillStyle = '#f8fafc';
- ctx.fillRect(0, 0, canvas.width, canvas.height);
- ctx.save();
- ctx.beginPath();
- ctx.roundRect(pad, pad, w, h, 12);
- ctx.clip();
- ctx.drawImage(img, pad, pad, w, h);
- ctx.restore();
- const level = levelTone(stats.level);
- const y = pad + h + 44;
- ctx.fillStyle = '#0f172a';
- ctx.font = '600 26px "IBM Plex Sans Thai Looped", sans-serif';
- ctx.fillText('BKK StreetSmart', pad, y);
- ctx.font = '400 18px "IBM Plex Sans Thai Looped", sans-serif';
- ctx.fillStyle = '#475569';
- ctx.fillText(`${cam?.short_title || ''}`, pad, y + 30);
- ctx.fillText(`รถยนต์ ${stats.cars || 0}  ·  มอเตอร์ไซค์ ${stats.motorcycles || 0}  ·  รถบรรทุก ${stats.trucks || 0}  ·  ${level.text}  ·  ${new Date().toLocaleString('th-TH')}`, pad, y + 60);
- const a = document.createElement('a');
- a.href = canvas.toDataURL('image/jpeg', 0.92);
- a.download = `${model.toLowerCase()}-${cam?.camid || 'view'}-${Date.now()}.jpg`;
- a.click();
- onToast('บันทึกภาพวิวของคุณเรียบร้อย');
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const pad = 40;
+    const footer = 150;
+    const canvas = document.createElement('canvas');
+    canvas.width = w + pad * 2;
+    canvas.height = h + pad + footer;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, w, h, 12);
+    ctx.clip();
+    ctx.drawImage(img, pad, pad, w, h);
+    ctx.restore();
+    const level = levelTone(stats.level);
+    const y = pad + h + 44;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '600 26px "IBM Plex Sans Thai Looped", sans-serif';
+    ctx.fillText('BKK StreetSmart', pad, y);
+    ctx.font = '400 18px "IBM Plex Sans Thai Looped", sans-serif';
+    ctx.fillStyle = '#475569';
+    ctx.fillText(shownTitle, pad, y + 30);
+    ctx.fillText(`รถยนต์ ${stats.cars || 0}  ·  มอเตอร์ไซค์ ${stats.motorcycles || 0}  ·  รถบรรทุก ${stats.trucks || 0}  ·  ${level.text}  ·  ${new Date().toLocaleString('th-TH')}`, pad, y + 60);
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/jpeg', 0.92);
+    a.download = `${model.toLowerCase()}-${shownId || 'view'}-${Date.now()}.jpg`;
+    a.click();
+    onToast('บันทึกภาพวิวของคุณเรียบร้อย');
   };
 
- const level = levelTone(stats.level);
- const incident = (incidents?.camera || []).find((i) => i.camid === camid);
- const tone = cam ? PROVINCE_TONE[cam.province] || 'bg-cream-200 text-ink-600' : '';
- const favList = cameras.filter((c) => favorites.has(c.camid));
+  const level = levelTone(stats.level);
+  const incident = (incidents?.camera || []).find((i) => i.camid === shownId);
+  const tone = shownCam ? PROVINCE_TONE[shownCam.province] || 'bg-cream-200 text-ink-600' : '';
+  const favList = cameras.filter((c) => favorites.has(c.camid));
 
- return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px] gap-4">
       <section className="glass rounded-xl p-5 sm:p-6" aria-label="AI นับรถสด">
         <div className="min-w-0">
           <h2 className="text-[17px] font-semibold text-slate-900 leading-6">AI นับรถสด</h2>
@@ -150,28 +189,29 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <label htmlFor="yolo-cam" className="text-sm text-ink-600">กล้อง</label>
-          <select id="yolo-cam" value={camid || ''} onChange={(e) => onPickCamera(e.target.value)} className="cursor-pointer flex-1 min-w-[220px] rounded-lg bg-white border border-cream-200 px-4 py-2.5 text-sm text-ink-900 focus:border-lavender-400 outline-none">
+          <select id="yolo-cam" value={shownId || ''} onChange={(e) => onPickCamera(e.target.value)} className="flex-1 min-w-[220px] rounded-lg bg-white border border-cream-200 px-4 py-2.5 text-sm text-ink-900 focus:border-lavender-400 outline-none cursor-pointer">
             {cameras.map((c) => (
               <option key={c.camid} value={c.camid}>
                 [{c.province}] {c.short_title}
+                {health[c.camid] === 'offline' ? ' (ไม่มีสัญญาณ)' : ''}
               </option>
             ))}
           </select>
-          {cam && <span className={`rounded-lg px-3 py-1 text-xs font-medium ${tone}`}>{cam.province}</span>}
+          {shownCam && <span className={`rounded-lg px-3 py-1 text-xs font-medium ${tone}`}>{shownCam.province}</span>}
         </div>
 
         <div className="mt-4 relative rounded-lg overflow-hidden bg-cream-100 aspect-video">
           {streamSrc && (
-            <img
-              ref={imgRef}
+            <StreamImg
+              imgRef={imgRef}
               src={streamSrc}
               alt="ภาพสดจากกล้อง พร้อมกรอบรถที่ AI เห็น"
-              onError={() => setFeedState('error')}
+              onError={() => setFeed('broken')}
               style={nightMode ? { filter: 'brightness(1.16) contrast(1.08)' } : undefined}
-              className={`w-full h-full object-contain bg-cream-100 transition-all duration-300 ${feedState === 'live' ? 'opacity-100' : 'opacity-0'}`}
+              className={`w-full h-full object-contain bg-cream-100 transition-all duration-300 ${feedState === 'live' || feedState === 'preview' ? 'opacity-100' : 'opacity-0'}`}
             />
           )}
-          {feedState !== 'live' && (
+          {feedState !== 'live' && feedState !== 'preview' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-ink-600 bg-slate-50">
               {feedState === 'loading' ? (
                 <>
@@ -183,6 +223,12 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
                   <p className="font-medium text-ink-900">กล้องนี้ไม่มีสัญญาณตอนนี้</p>
                   <p className="text-xs text-center px-6">ระบบจะลองต่อใหม่เอง หรือเลือกกล้องอื่นก่อน</p>
                 </>
+              ) : feedState === 'full' ? (
+                <>
+                  <p className="font-medium text-ink-900">ตอนนี้มีคนเปิดกล้อง AI เต็มแล้ว</p>
+                  <p className="text-xs text-center px-6">รอสักครู่ ระบบจะเปิดกล้องนี้ให้เองเมื่อว่าง</p>
+                  <button type="button" onClick={pickMainCamera} className="cursor-pointer rounded-lg bg-blue-600 text-white px-4 py-2 text-xs font-medium hover:bg-blue-700">ดูกล้องที่เปิดอยู่</button>
+                </>
               ) : (
                 <>
                   <p className="font-medium text-ink-900">AI ยังไม่พร้อม</p>
@@ -190,6 +236,12 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
                 </>
               )}
             </div>
+          )}
+          {feedState === 'preview' && (
+            <span className="absolute bottom-3 left-3 flex items-center gap-2 rounded-lg bg-white/90 px-3 py-1 text-xs font-medium text-ink-900">
+              <span className="w-3 h-3 rounded-full border-2 border-slate-200 border-t-blue-600 animate-spin" />
+              AI กำลังเริ่มนับรถ...
+            </span>
           )}
           {feedState === 'live' && <span className={`absolute bottom-3 left-3 rounded-lg px-3 py-1 text-xs font-medium  ${level.cls}`}>{level.text}</span>}
           {incident && (
@@ -218,7 +270,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
           >
             <span>{nightMode ? '🌙 ภาพสว่างขึ้น: เปิดอยู่' : '🌙 ทำภาพให้สว่างขึ้น (กลางคืน)'}</span>
           </button>
-          <button type="button" onClick={() => onAsk(cam?.short_title || '')} className="cursor-pointer inline-flex items-center gap-2 rounded-lg bg-white text-slate-800 border border-slate-300 px-4 py-2.5 text-sm hover:bg-slate-50 transition-colors duration-200">
+          <button type="button" onClick={() => onAsk(shownTitle)} className="cursor-pointer inline-flex items-center gap-2 rounded-lg bg-white text-slate-800 border border-slate-300 px-4 py-2.5 text-sm hover:bg-slate-50 transition-colors duration-200">
             ถาม AI เรื่องถนนนี้
           </button>
           <div className="relative">
@@ -274,7 +326,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
         </div>
         <div className={`rounded-xl px-5 py-4 ${level.cls}`}>
           <p className="text-xs opacity-80">หน้ากล้องตอนนี้</p>
-          <p className="text-lg font-semibold">{incident ? (incident.kind === 'breakdown' ? 'มีรถเสียขวางถนน' : 'เกิดอุบัติเหตุ') : feedState === 'live' ? level.text : feedState === 'offline' ? 'กล้องไม่มีสัญญาณ' : 'กำลังดูถนนให้อยู่...'}</p>
+          <p className="text-lg font-semibold">{incident ? (incident.kind === 'breakdown' ? 'มีรถเสียขวางถนน' : 'เกิดอุบัติเหตุ') : feedState === 'live' ? level.text : feedState === 'offline' ? 'กล้องไม่มีสัญญาณ' : feedState === 'full' ? 'กล้อง AI เต็ม' : feedState === 'error' ? 'AI ยังไม่พร้อม' : 'กำลังดูถนนให้อยู่...'}</p>
           {feedState === 'live' && <p className="text-sm mt-0.5">{level.hint}</p>}
         </div>
         {favList.length > 0 && (
@@ -282,7 +334,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
             <p className="text-xs text-ink-600 mb-2">กล้องโปรดของคุณ</p>
             <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto scroll-soft">
               {favList.map((c) => (
-                <button key={c.camid} type="button" onClick={() => onPickCamera(c.camid)} aria-pressed={c.camid === camid} className={`cursor-pointer text-left rounded-lg px-3 py-2 text-sm transition-colors duration-200 ${c.camid === camid ? 'bg-lavender-100 text-lavender-700' : 'hover:bg-lavender-50 text-ink-900'}`}>
+                <button key={c.camid} type="button" onClick={() => onPickCamera(c.camid)} aria-pressed={c.camid === shownId} className={`text-left rounded-lg px-3 py-2 text-sm transition-colors duration-200 cursor-pointer ${c.camid === shownId ? 'bg-lavender-100 text-lavender-700' : 'hover:bg-lavender-50 text-ink-900'}`}>
                   <span className="line-clamp-1">{c.short_title}</span>
                 </button>
               ))}
@@ -293,7 +345,7 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
 
       {/* Count-by-eye vs AI accuracy check: full width under the stream */}
       <div className="lg:col-span-2">
-        <AccuracyPanel active={active} stats={stats} camTitle={cam?.short_title} onToast={onToast} />
+        <AccuracyPanel active={active} stats={stats} camTitle={shownTitle} onToast={onToast} />
       </div>
     </div>
   );

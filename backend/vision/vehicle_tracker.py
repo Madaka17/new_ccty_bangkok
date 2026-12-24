@@ -116,6 +116,9 @@ class VehicleTracker:
         # Track ids of motorcycles/bicycles that had a person box merged in this frame (a rider on board)
         self.riders = set()
         self.last_stats = None
+        self._now = None
+        # Track ids are new since this tracker started or restarted: the owner forgets what it keyed by them, then clears this
+        self.restarted = True
 
     def _track_point(self, track_id, now, cx, cy, box):
         """Update one track with this frame's box centre.
@@ -164,6 +167,14 @@ class VehicleTracker:
           stats: cars/motorcycles/trucks/total/moving_pct/level/traffic_level
           new_vehicles: {'cars', 'motorcycles', 'trucks'} confirmed as passing in this frame
         """
+        # The stream was reopened and its video clock restarted: start over (a step back under 1 s is jitter)
+        if self._now is not None and frame_t < self._now - 1.0:
+            self._tracks = {}
+            self._flow = None
+            self._passes = deque()
+            self._t_first = None
+            self.tracker.reset()
+            self.restarted = True
         det = result.boxes.cpu().numpy()
         tracks = self.tracker.update(det, frame) if len(det) else np.empty((0, 8))
         # tracks rows: x1, y1, x2, y2, track_id, conf, cls, det_idx
@@ -189,7 +200,8 @@ class VehicleTracker:
         moving, measured, used_person_indices, riders = self._count_tracked_vehicles(
             veh_rows, person_rows, now, counts, new_vehicles, dets, tracked_boxes)
         lone_moving, lone_measured = self._count_lone_riders(
-            person_rows, used_person_indices, now, counts, new_vehicles, dets, tracked_boxes, persons)
+            person_rows, used_person_indices, now, counts, new_vehicles, dets, tracked_boxes, persons,
+            moto_on=getattr(result, 'moto_model_on', False))
         moving += lone_moving
         measured += lone_measured
 
@@ -256,8 +268,10 @@ class VehicleTracker:
                 moving += is_moving
         return moving, measured, used_person_indices, riders
 
-    def _count_lone_riders(self, person_rows, used_person_indices, now, counts, new_vehicles, dets, tracked_boxes, persons):
-        """Handle remaining tracked persons: a lone rider detected as person in traffic counts as a motorcycle.
+    def _count_lone_riders(self, person_rows, used_person_indices, now, counts, new_vehicles, dets, tracked_boxes, persons,
+                           moto_on=False):
+        """Handle remaining tracked persons: a lone rider detected as person in traffic counts as a motorcycle,
+        unless the moto model answered this frame (then a person on foot is no motorcycle).
 
         Fills persons (every person seen), counts, new_vehicles, dets and tracked_boxes in place.
         Returns (moving, measured) from the lone riders.
@@ -269,7 +283,7 @@ class VehicleTracker:
             p_track_id = int(p_row[4])
             p_conf = float(p_row[5])
             persons.append(((px1 + px2) / 2.0, (py1 + py2) / 2.0, max(1, py2 - py1)))
-            if p_i in used_person_indices:
+            if p_i in used_person_indices or moto_on:
                 continue
             h = py2 - py1
             # Standalone person in traffic view -> motorcycle rider
@@ -341,9 +355,10 @@ class VehicleTracker:
                     m[4] = max(m[4], pconf)
                     used_raw_p.add(p_i)
 
-        # Standalone raw persons on road -> motorcycle
+        # Standalone raw persons on road -> motorcycle (not when the moto model answered: people on foot stay people)
+        moto_on = getattr(result, 'moto_model_on', False)
         for p_i, (px1, py1, px2, py2, pconf) in enumerate(raw_persons):
-            if p_i not in used_raw_p and (py2 - py1) <= 200:
+            if not moto_on and p_i not in used_raw_p and (py2 - py1) <= 200:
                 raw_motos.append([px1, py1, px2, py2, pconf, 3])
         return [(m[0], m[1], m[2], m[3], m[4], m[5]) for m in raw_motos] + raw_others
 

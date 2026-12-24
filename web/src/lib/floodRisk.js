@@ -14,7 +14,7 @@ export function haversineDistance(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
-// Extract stations that are at overflow (>100%) or high alert (>85-90%)
+// Extract stations that are at overflow (>100%) or high alert (80%+)
 export function getRiskWaterStations(waterSummary) {
   if (!waterSummary) return [];
   const stations = [];

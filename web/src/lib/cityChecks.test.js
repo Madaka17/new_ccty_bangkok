@@ -1,16 +1,21 @@
 import { describe, expect, test } from 'vitest';
 import { incidentCheck, waterCheck, waterReportCount, INCIDENTS_RED } from './cityChecks.js';
+import { cityVerdict } from './cityVerdict.js';
 
 const gauge = (province, level) => ({ province, level });
 const zone = (name, watch, storm_at = null) => ({ name, watch, storm_at });
 const noFlood = { counts: { flood: 0, slight: 0 } };
 
 describe('waterCheck', () => {
-  test('river overflow outside Bangkok does not make Bangkok yellow, but is named', () => {
+  test('river overflow outside Bangkok makes the row yellow (watch), named as around Bangkok', () => {
     const w = { river: [gauge('นครปฐม', 'overflow'), gauge('สมุทรปราการ', 'overflow'), gauge('กรุงเทพมหานคร', 'high')], weather: [] };
     const c = waterCheck(w, noFlood);
-    expect(c.tone).toBe('green');
-    expect(c.status).toBe('กทม. ปกติ · ปริมณฑลน้ำล้นตลิ่ง 2 จุด');
+    expect(c).toMatchObject({ tone: 'yellow', status: 'รอบ กทม. น้ำล้นตลิ่ง 2 จุด' });
+  });
+
+  test('Bangkok overflow still wins over the provinces around', () => {
+    const w = { river: [gauge('นครปฐม', 'overflow'), gauge('กรุงเทพมหานคร', 'overflow')], weather: [] };
+    expect(waterCheck(w, noFlood)).toMatchObject({ tone: 'yellow', status: 'น้ำล้นตลิ่ง 1 จุด' });
   });
 
   test('Bangkok overflow counts', () => {
@@ -39,13 +44,60 @@ describe('waterCheck', () => {
     expect(waterCheck(w, noFlood)).toMatchObject({ tone: 'yellow', status: 'ฝนหนัก 1 จุด' });
   });
 
+  test('a stale Bangkok river reading does not make the row red or yellow', () => {
+    const w = { river: [gauge('กรุงเทพมหานคร', 'stale')], weather: [] };
+    expect(waterCheck(w, noFlood)).toMatchObject({ tone: 'green', status: 'ปกติ', bkkOverflow: 0 });
+  });
+
+  test('no water data: dry sensors do not make the row green', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 0, slight: 0, normal: 5 } }))
+      .toMatchObject({ tone: 'neutral', known: false });
+  });
+
+  test('no water data: a positive flooding count still shows as red', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 2, slight: 0 } }))
+      .toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 2 จุด', flooding: 2, known: true });
+  });
+
   test('nothing loaded yet', () => {
     expect(waterCheck(null, null)).toMatchObject({ tone: 'neutral', known: false });
+  });
+
+  test('no live BMA sensor: ThaiWater road counts stand in', () => {
+    const w = { river: [], weather: [], flood_roads: { flooding: 2, slight: 1, normal: 0 } };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 3 จุด', flooding: 3 });
+  });
+
+  test('neither road source has data: neutral, not "normal"', () => {
+    const c = waterCheck({ river: [], weather: [], flood_roads: null }, { total: 0, counts: { flood: 0, slight: 0 } });
+    expect(c).toMatchObject({ tone: 'neutral', status: 'ยังไม่มีข้อมูลถนนน้ำท่วม', flooding: null, known: false });
+    const fine = ['traffic', 'incident', 'report', 'rain', 'air'].map((id) => ({ id, q: id, say: id, tone: 'green', known: true }));
+    const v = cityVerdict({ items: [...fine, { id: 'water', q: 'ฝนและน้ำ', say: c.status, ...c }], trafficTone: 'green', flooding: c.flooding });
+    expect(v).toMatchObject({ tone: 'neutral', label: 'ข้อมูลยังไม่ครบ' });
+  });
+
+  test('river overflow still shows when no road data exists', () => {
+    const w = { river: [gauge('กรุงเทพมหานคร', 'overflow')], weather: [], flood_roads: null };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'yellow', status: 'น้ำล้นตลิ่ง 1 จุด' });
   });
 });
 
 describe('incidentCheck', () => {
   const ev = (kind, title) => ({ kind, title });
+  test('incidents outside Bangkok are not counted and are named as รอบ กทม.', () => {
+    const c = incidentCheck({ longdo: [
+      { kind: 'accident', title: 'อุบัติเหตุ ก', in_bkk: true },
+      { kind: 'accident', title: 'อุบัติเหตุ ข', in_bkk: false },
+      { kind: 'breakdown', title: 'รถเสีย ค' },
+    ] });
+    expect(c).toMatchObject({ total: 2, accidents: 1, breakdowns: 1, outside: 1, status: 'อุบัติเหตุ 1 · รถเสีย 1 · รอบ กทม. 1' });
+  });
+
+  test('only outside Bangkok: no Bangkok incident, the outside count still shows', () => {
+    const c = incidentCheck({ longdo: [{ kind: 'accident', title: 'อุบัติเหตุ ก', in_bkk: false }] });
+    expect(c).toMatchObject({ tone: 'green', total: 0, outside: 1, status: 'ไม่มีเหตุ · รอบ กทม. 1' });
+  });
+
   test('accidents and breakdowns are counted apart', () => {
     const c = incidentCheck({ camera: [], longdo: [ev('accident', 'อุบัติเหตุ ก'), ev('accident', 'อุบัติเหตุ ข'), ev('breakdown', 'รถเสีย ค')] });
     expect(c).toMatchObject({ tone: 'yellow', status: 'อุบัติเหตุ 2 · รถเสีย 1', total: 3 });

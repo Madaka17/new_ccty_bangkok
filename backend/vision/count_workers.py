@@ -5,6 +5,7 @@ import threading
 import time
 from collections import deque
 
+from backend.vision.live_pipeline import FrozenCheck
 from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import VehicleTracker, frame_video_time, skip_elapsed_frames
 from backend.core.log import get_logger
@@ -68,6 +69,13 @@ class CountManager:
                     'cameras': [dict(w['status']) for w in self.workers.values()]}
 
     # ---- worker
+    def _live_for(self, camid):
+        """The detector already streaming this camera for the AI page (main or extra stream), or None."""
+        if self.detector.is_running and self.detector.current_cam_info.get('camid') == camid:
+            return self.detector
+        streams = getattr(self.detector, 'live_streams', None)
+        return streams.get(camid) if streams is not None else None
+
     def _loop(self, cam, stop, status):
         url = cam.get('hls_url') or cam.get('vdourl')
         camid = cam['camid']
@@ -80,6 +88,9 @@ class CountManager:
         RATE_WINDOW = 300.0
         events = deque()
         started = time.time()
+        frozen = FrozenCheck()     # kept across reopens: a camera that serves the same old video again is stuck
+        check_next = False         # the next frame read is the first after an open
+        dead_opens = 0             # opens in a row that gave no frame: the retry waits longer each time
 
         while not stop.is_set():
             try:
@@ -98,6 +109,7 @@ class CountManager:
                         status.update(active=False, error='เปิดสตรีมไม่ได้')
                         stop.wait(5.0)
                         continue
+                    check_next = True
 
                 t_start = time.time()
                 ret, frame = cap.read()
@@ -110,10 +122,29 @@ class CountManager:
                         except Exception:
                             pass
                         cap = None
-                    stop.wait(2.0)
+                    if check_next:
+                        # Opened but no frame yet: back off as _read_stream does (5 s, 1.5x per try, up to 30 s)
+                        dead_opens += 1
+                        stop.wait(min(30.0, 5.0 * 1.5 ** min(dead_opens, 4)))
+                    else:
+                        stop.wait(2.0)
                     continue
+                if check_next:
+                    # Checked before inference, so a stuck feed never adds its old vehicles to the log again
+                    check_next = False
+                    dead_opens = 0
+                    if frozen.stuck(frame):
+                        status.update(active=False, error='ภาพกล้องค้าง')
+                        try:
+                            cap.release()
+                        except Exception:
+                            pass
+                        cap = None
+                        tracker = VehicleTracker()
+                        stop.wait(10.0)
+                        continue
                 # Skip background duplicate inference if user is actively watching this camera
-                if self.detector.is_running and self.detector.current_cam_info.get('camid') == camid:
+                if self._live_for(camid) is not None:
                     stop.wait(interval)
                     continue
 
@@ -138,8 +169,9 @@ class CountManager:
                 if n_new:
                     events.append((now, n_new))
                     # The AI page already logs this camera while it is watching it; do not count twice
-                    live = self.detector.get_stats()
-                    if not (live.get('active') and live.get('camid') == camid):
+                    live = self._live_for(camid)
+                    live_stats = live.get_stats() if live is not None else {}
+                    if not (live_stats.get('active') and live_stats.get('camid') == camid):
                         self.vehicle_log.add(camid, title, **new_vehicles)
                 while events and now - events[0][0] > RATE_WINDOW:
                     events.popleft()

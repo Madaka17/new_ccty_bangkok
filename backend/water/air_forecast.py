@@ -1,14 +1,16 @@
 """PM2.5 outlook for Bangkok, three days ahead.
 
 Open-Meteo's air-quality model gives hourly PM2.5 for the city. The model runs high or low, so each
-hour is scaled by the ratio of the live station average to the model's value now (clamped to 0.5-2.0).
-Refreshed hourly. On error the last good outlook is kept.
+hour is scaled by the ratio of the station average (a 24 h mean) to the model's 24 h mean up to now
+(clamped to 0.5-2.0).
+Refreshed hourly. On error the last good outlook is kept. At start it waits briefly for the station
+first load, and an outlook that is not scaled to the stations is retried sooner.
 """
 import json
 import threading
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from backend.water.air_service import LEVELS, _pm25_band, air
 from backend.core.log import get_logger
@@ -16,9 +18,10 @@ from backend.core.log import get_logger
 log = get_logger("AirForecast")
 
 FORECAST_URL = ("https://air-quality-api.open-meteo.com/v1/air-quality?latitude=13.75&longitude=100.52"
-                "&hourly=pm2_5&timezone=Asia%2FBangkok&forecast_days=3")
+                "&hourly=pm2_5&timezone=Asia%2FBangkok&forecast_days=3&past_days=1")
 REFRESH_SECONDS = 3600
-RETRY_SECONDS = 300       # after a failed refresh
+RETRY_SECONDS = 300       # after a failed or unscaled refresh
+STATION_WAIT_SECONDS = 60  # at start, how long to wait for the first station load
 MAX_AGE_SECONDS = 6 * 3600  # an older outlook is hidden, not shown as today
 BKK_TZ = timezone(timedelta(hours=7))
 DAY_LABELS = ["วันนี้", "พรุ่งนี้", "มะรืนนี้"]
@@ -40,17 +43,14 @@ def build(model, station_avg, now):
     values = model["hourly"]["pm2_5"]
     pairs = [(_local(t), v) for t, v in zip(times, values)]
 
-    # model value at the current hour, or the nearest earlier one that has data
-    model_now = None
-    for when, v in reversed(pairs):
-        if when <= current and v is not None:
-            model_now = v
-            break
+    # the model's mean over the 24 hours ending now, so it is compared with a 24 h station mean
+    window = [v for when, v in pairs if current - timedelta(hours=24) < when <= current and v is not None]
+    model_mean = sum(window) / len(window) if window else None
 
-    if station_avg is None or not model_now:
+    if station_avg is None or not model_mean:
         ratio = 1.0
     else:
-        ratio = min(2.0, max(0.5, station_avg / model_now))
+        ratio = min(2.0, max(0.5, station_avg / model_mean))
 
     hours = []  # future hours only
     adjusted = []  # every hour with data, so a day's stats hold after its hours pass
@@ -85,6 +85,20 @@ def build(model, station_avg, now):
     return {"updated_at": int(time.time()), "ratio": round(ratio, 3), "hours": hours, "days": days}
 
 
+def relabel(result, today):
+    """Copy of a cached outlook for the date `today`: past days dropped, labels counted from today.
+
+    The cached result is built hourly, so after midnight its "today" can be yesterday.
+    The input is left unchanged.
+    """
+    days = []
+    for d in result["days"]:
+        offset = (date.fromisoformat(d["date"]) - today).days
+        if 0 <= offset < len(DAY_LABELS):
+            days.append({**d, "label": DAY_LABELS[offset]})
+    return {**result, "days": days}
+
+
 def bkk_average(items):
     """Mean PM2.5 of the Bangkok stations (same set as the page headline), or None."""
     vals = [i["pm25"] for i in items if i.get("province") == "กรุงเทพมหานคร" and i.get("pm25") is not None]
@@ -113,15 +127,22 @@ class AirForecast:
         with self.lock:
             self.result = result
         log.info(f"{len(result['days'])} days, ratio {result['ratio']}")
+        return station_avg is not None
 
     def _delay(self, ok):
         return REFRESH_SECONDS if ok else RETRY_SECONDS
 
+    def _wait_for_stations(self):
+        """Give the station thread a moment to load, so the first outlook is scaled."""
+        deadline = time.monotonic() + STATION_WAIT_SECONDS
+        while air.status()["updated_at"] is None and time.monotonic() < deadline:
+            time.sleep(1)
+
     def _loop(self):
+        self._wait_for_stations()
         while True:
             try:
-                self.refresh()
-                ok = True
+                ok = self.refresh()
             except Exception as e:
                 ok = False
                 log.warning(f"refresh error: {e}")
@@ -133,7 +154,9 @@ class AirForecast:
         if r is None:
             return None
         t = now() if callable(now) else now
-        return r if t - r["updated_at"] <= MAX_AGE_SECONDS else None
+        if t - r["updated_at"] > MAX_AGE_SECONDS:
+            return None
+        return relabel(r, datetime.now(BKK_TZ).date())
 
 
 air_forecast = AirForecast()

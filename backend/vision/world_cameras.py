@@ -13,8 +13,6 @@ failed read keeps the last good list):
   the newest file name, then a POST for the file, so it goes through image_bytes().
 - Pak Kret city (thaiclouderp.com), ~53, a JPEG each.
 - Koh Samui city (prj.smartsamui.com), ~24, a webm stream each (media "video").
-- Hat Yai City Climate (hatyaicityclimate.org), ~25 flood cameras with a picture each. Its weather pictures
-  (radar, satellite, weather map) and cameras whose newest picture is over a week old are left out.
 - EGAT dams, from the national water data centre's list (api-v3.thaiwater.net), 8 with an https picture. The
   rest of that list is DWR's (read above, from DWR) or links straight into the cameras over plain http.
 - Udon Thani city (udoncity.go.th), ~35, an HLS stream each that the browser plays straight from the city's host.
@@ -29,7 +27,6 @@ import json
 from backend.core.atomic_file import write_json_atomic
 import os
 import re
-import ssl
 import threading
 import time
 import urllib.parse
@@ -37,7 +34,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from backend.core import thai_regions
-from backend.core.instance import BASE_DIR, DATA_DIR
+from backend.core.tls import extra_ca_context
+from backend.core.instance import DATA_DIR
 from backend.core.log import get_logger
 
 log = get_logger("World cameras")
@@ -54,9 +52,6 @@ PAKKRED_PAGE = "https://www.thaiclouderp.com/CCTV_MONITOR/web/pakkred"
 PAKKRED_IMAGE = "https://www.thaiclouderp.com/src/img.php?name={}_thumb.jpg"
 SAMUI_MAP = "https://prj.smartsamui.com/samui_cctv/map.php"
 SAMUI_STREAM = "https://prj.smartsamui.com/samui_cctv/proxy/stream.php?id={}"
-HATYAI_LIST = "https://hatyaicityclimate.org/api/flood/cams"
-HATYAI_NOT_CCTV = re.compile(r"เรดาร์|ดาวเทียม|แผนที่อากาศ|เครือข่าย")
-HATYAI_MAX_AGE_S = 7 * 86400
 THAIWATER_LIST = "https://api-v3.thaiwater.net/api/v1/thaiwater30/analyst/cctv"
 UDON_LIST = "https://www.udoncity.go.th/frontend/web/cctv/api/cameras"
 DDPM_API = "https://cctv.disaster.go.th/api/v1"
@@ -80,7 +75,6 @@ SOURCES = {
     "pakkred": {"group": "city", "organization": "เทศบาลนครปากเกร็ด", "province": "นนทบุรี"},
     "samui": {"group": "city", "organization": "เทศบาลนครเกาะสมุย", "province": "สุราษฎร์ธานี"},
     "dwr": {"group": "water", "organization": "กรมทรัพยากรน้ำ", "province": ""},
-    "hatyai": {"group": "city", "organization": "Hatyai City Climate", "province": "สงขลา"},
     "egat": {"group": "water", "organization": "กฟผ. (เขื่อน)", "province": ""},
     "udon": {"group": "city", "organization": "เทศบาลนครอุดรธานี", "province": "อุดรธานี"},
     "ddpm": {"group": "water", "organization": "ปภ. (ระดับน้ำ)", "province": ""},
@@ -88,22 +82,9 @@ SOURCES = {
 }
 
 
-# Intermediate certificates some camera hosts forget to send. Windows fetches a missing one by itself (AIA),
-# OpenSSL on Linux (the Raspberry Pi) does not: udoncity.go.th sends only its leaf, issued by Certum DV TLS G2 R39 CA.
-EXTRA_CA_DIR = os.path.join(BASE_DIR, "config", "certs")
-_ctx = None
-
-
 def _ssl_context():
-    """System trust store plus the bundled intermediates in config/certs (built once)."""
-    global _ctx
-    if _ctx is None:
-        ctx = ssl.create_default_context()
-        for name in sorted(os.listdir(EXTRA_CA_DIR)) if os.path.isdir(EXTRA_CA_DIR) else []:
-            if name.endswith(".pem"):
-                ctx.load_verify_locations(cafile=os.path.join(EXTRA_CA_DIR, name))
-        _ctx = ctx
-    return _ctx
+    """System trust store plus the bundled intermediates in config/certs (see backend.core.tls)."""
+    return extra_ca_context()
 
 
 def _get(url, data=None, headers=None):
@@ -199,21 +180,6 @@ def read_samui():
             for row in rows if str(row.get("id") or "").isdigit()]
 
 
-def read_hatyai():
-    out = []
-    for row in json.loads(_get(HATYAI_LIST)).get("items") or []:
-        loc = row.get("location") or {}
-        try:
-            age = time.time() - time.mktime(time.strptime(row.get("atDate") or "", "%Y-%m-%d %H:%M:%S"))
-        except ValueError:
-            continue
-        if (not row.get("enable") or HATYAI_NOT_CCTV.search(row.get("title") or "") or age > HATYAI_MAX_AGE_S
-                or not str(row.get("photo") or "").startswith("https://") or not re.fullmatch(r"\w{1,40}", str(row.get("name") or ""))):
-            continue
-        out.append(_camera("hatyai", row["name"], row.get("title"), loc.get("latitude"), loc.get("longitude"), "image", imgurl=row["photo"]))
-    return out
-
-
 def read_thaiwater():
     out = []
     for row in json.loads(_get(THAIWATER_LIST)).get("data") or []:
@@ -267,7 +233,7 @@ def read_nonthaburi():
 
 
 READERS = {"flood": read_flood, "pattaya": read_pattaya, "nakhon": read_nakhon, "dwr": read_dwr,
-           "pakkred": read_pakkred, "samui": read_samui, "hatyai": read_hatyai, "thaiwater": read_thaiwater,
+           "pakkred": read_pakkred, "samui": read_samui, "thaiwater": read_thaiwater,
            "udon": read_udon, "ddpm": read_ddpm, "nonthaburi": read_nonthaburi}
 
 
@@ -300,6 +266,9 @@ class WorldCameras:
             with open(CACHE_FILE, encoding="utf-8") as f:
                 data = json.load(f)
             self._lists, self._updated = data.get("lists") or {}, data.get("updated") or {}
+            # a source that was removed from READERS must not keep being served from an old cache
+            self._lists = {n: c for n, c in self._lists.items() if n in READERS}
+            self._updated = {n: t for n, t in self._updated.items() if n in READERS}
         except (OSError, ValueError):
             pass
         self._by_id = {c["camid"]: c for cams in self._lists.values() for c in cams}

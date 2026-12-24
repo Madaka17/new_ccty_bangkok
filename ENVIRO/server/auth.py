@@ -1,5 +1,6 @@
 import secrets
 import threading
+import time
 from functools import wraps
 
 from flask import request, jsonify
@@ -8,7 +9,8 @@ from werkzeug.security import check_password_hash
 from . import db as dbmod
 
 _lock = threading.Lock()
-_tokens = {}  # token -> {"username":..., "role":..., "display_name":...}
+_tokens = {}  # token -> (time.monotonic() at login, {"username":..., "role":..., "display_name":...})
+TOKEN_TTL_S = 12 * 3600  # a login lasts half a day; after that the visitor logs in again
 
 # A visitor who has not logged in browses as this read-only guest, so the dashboard opens without a
 # password (it is embedded in BKK StreetSmart). require_auth lets the guest through; require_role
@@ -24,7 +26,10 @@ def login(username, password):
         return None
     token = secrets.token_hex(20)
     with _lock:
-        _tokens[token] = {"username": row["username"], "role": row["role"], "display_name": row["display_name"]}
+        now = time.monotonic()
+        for old in [t for t, (issued, _) in _tokens.items() if now - issued > TOKEN_TTL_S]:
+            del _tokens[old]   # tokens never shown again would otherwise stay for ever
+        _tokens[token] = (now, {"username": row["username"], "role": row["role"], "display_name": row["display_name"]})
     return {"token": token, "username": row["username"], "role": row["role"], "display_name": row["display_name"]}
 
 
@@ -35,12 +40,20 @@ def logout(token):
 
 def user_for_token(token):
     with _lock:
-        return _tokens.get(token)
+        entry = _tokens.get(token)
+        if entry is None:
+            return None
+        issued, user = entry
+        if time.monotonic() - issued > TOKEN_TTL_S:
+            _tokens.pop(token, None)
+            return None
+        return user
 
 
 def current_user():
     auth = request.headers.get("Authorization", "")
-    token = auth[7:] if auth.startswith("Bearer ") else request.args.get("token")
+    # Header only: a ?token= query string would leak the token into logs and history
+    token = auth[7:] if auth.startswith("Bearer ") else None
     if not token:
         return GUEST
     # An unknown token (e.g. from before a server restart) still answers 401, so the page drops it

@@ -1,7 +1,8 @@
 """Public-exposure guard: operator-only control endpoints, chat rate limit, forwarded-IP handling."""
 from types import SimpleNamespace
 
-from fastapi import FastAPI
+import pytest
+from fastapi import Body, FastAPI
 from fastapi.testclient import TestClient
 
 from backend.core import access_guard
@@ -80,8 +81,12 @@ def _app():
         return {"ok": True}
 
     @app.post("/api/chat")
-    def chat():
-        return {"ok": True}
+    def chat(payload: dict = Body(None)):
+        return {"ok": True, "got": payload}
+
+    @app.post("/api/telemetry/view")
+    def telemetry_view(payload: dict = Body(None)):
+        return {"ok": True, "got": payload}
 
     @app.post("/api/flood/parking/{sid}/full")
     def parking_full(sid: str):
@@ -129,6 +134,59 @@ def test_chat_body_size_capped():
     r = TestClient(_app()).post("/api/chat", content=b"x" * (access_guard.CHAT_MAX_BODY + 1),
                                 headers={"content-type": "application/json"})
     assert r.status_code == 413
+
+
+@pytest.fixture
+def no_rate_limit(monkeypatch):
+    monkeypatch.setattr(access_guard, "chat_min", _Window(0, 60))
+    monkeypatch.setattr(access_guard, "chat_day", _Window(0, 86400))
+    monkeypatch.setattr(access_guard, "general_min", _Window(0, 60))
+    monkeypatch.setattr(access_guard, "general_day", _FixedWindow(0, 86400))
+
+
+def _chunked(total):
+    # a generator body has no Content-Length, so the request goes out chunked
+    yield b'{"pad":"'
+    yield b"x" * (total - len(b'{"pad":""}') )
+    yield b'"}'
+
+
+def test_telemetry_body_size_capped(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/telemetry/view", content=b"x" * (access_guard.TELEMETRY_MAX_BODY + 1),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 413
+
+
+def test_chunked_chat_body_over_limit_refused(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/chat", content=_chunked(access_guard.CHAT_MAX_BODY + 1),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 413
+
+
+def test_chunked_telemetry_body_over_limit_refused(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/telemetry/view", content=_chunked(access_guard.TELEMETRY_MAX_BODY + 1),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 413
+
+
+def test_small_chunked_body_reaches_handler(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    body = iter([b'{"a":', b'1}'])
+    r = c.post("/api/telemetry/view", content=body,
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "got": {"a": 1}}
+
+
+def test_trusted_caller_body_not_capped(monkeypatch, no_rate_limit):
+    monkeypatch.setattr(access_guard, "ADMIN_TOKEN", "secret")
+    r = TestClient(_app()).post("/api/chat", content=_chunked(access_guard.CHAT_MAX_BODY + 1),
+                                headers={"content-type": "application/json", "X-Admin-Token": "secret"})
+    assert len(r.json()["got"]["pad"]) == access_guard.CHAT_MAX_BODY - 9   # the whole body reached the route
+    assert r.status_code == 200
 
 
 def test_api_needs_page_session(monkeypatch, tmp_path):
@@ -315,3 +373,37 @@ def test_bad_self_check_header_records_real_kind(monkeypatch):
     r = c.get("/.env", headers={access_guard.SELF_CHECK_HEADER: "0" * 32})
     assert r.status_code == 404
     assert [x[0] for x in fake.calls] == ["probe"]
+
+
+def test_upload_dropped_mid_stream_is_refused_quietly():
+    import asyncio
+    from starlette.requests import ClientDisconnect
+
+    class _Dropped:
+        headers = {}
+
+        async def stream(self):
+            yield b"partial"
+            raise ClientDisconnect()
+
+    assert asyncio.run(access_guard._body_over(_Dropped(), 1000)) is True
+
+
+def test_empty_chunked_body_reaches_handler(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/telemetry/view", content=iter([]),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 200
+    assert r.json() == {"ok": True, "got": None}
+
+
+def test_publish_user_report_is_operator_only():
+    app = _app()
+
+    @app.post("/api/flood/user-reports/{rid}/publish")
+    def publish(rid: str):
+        return {"ok": True}
+
+    r = TestClient(app).post("/api/flood/user-reports/abc/publish")
+    assert r.status_code == 403
+    assert "ok" not in r.text

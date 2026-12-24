@@ -74,7 +74,7 @@ SYSTEM_PROMPT = """คุณคือนักวิเคราะห์คว�
 - hotspots: 5-8 เขตที่ควรจัดการก่อน level (สูง/ปานกลาง/ต่ำ) และ reasons อ้างตัวเลขจาก districts
 - time_patterns: 1-3 ประโยค เดือน วันในสัปดาห์ และแนวโน้มรายปีที่เสี่ยง
 - recommendations: police (ตำรวจ/จราจร), engineering (สำนักการจราจรและขนส่ง/วิศวกรรม), public (ประชาชน) อย่างละ 2-4 ข้อ
-- data_caveats: ข้อจำกัดของข้อมูล 1-3 ข้อ"""
+- data_caveats: ข้อจำกัดของข้อมูล 1-3 ข้อ""" + local_llm.PLAIN_THAI
 
 _STR_LIST = {"type": "array", "items": {"type": "string"}}
 REPORT_SCHEMA = {
@@ -228,7 +228,7 @@ class RiskAgent:
                   "ส่งรายงานเป็น JSON ตาม schema เท่านั้น")
         text = local_llm.default.chat([{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
                                       max_tokens=REPLY_TOKENS, temperature=0.2, json_schema=REPORT_SCHEMA)
-        return json.loads(text[text.find("{"):text.rfind("}") + 1])
+        return local_llm.json_object(text)
 
     @staticmethod
     def _rules(stats):

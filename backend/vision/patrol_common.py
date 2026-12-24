@@ -1,16 +1,24 @@
 """Code the helmet and wrong-way patrols share: SQLite log, evidence archive, cloud vision call, cache cleanup."""
 import base64
 import csv
+import json
 import os
 import sqlite3
+import threading
 import time
 from datetime import datetime
 
 import cv2
+import numpy as np
 
 from backend.core import local_llm
 from backend.vision.frame_utils import safe_name, write_jpeg
 from backend.core.log import get_logger
+
+AGENT_BACKOFF_S = 600             # after a 402/401 (credits / key) from the agent: no calls for this long
+RATE_BACKOFF_S = 60               # after a 429 (per-minute rate limit): short pause
+PENDING_RETRY_S = 300             # how often pending checks are offered to the agent again
+CACHE_KEEP_H = 48
 
 
 class PatrolStore:
@@ -144,3 +152,237 @@ def ask_cloud_vision(vision, system_prompt, jpeg, context, models, timeout_ms, l
     )
     local_llm.note_cloud(response.model, response, caller or __name__)
     return "".join(b.text for b in response.content if b.type == "text").strip()
+
+
+class Patrol:
+    """What HelmetPatrol and WrongWayPatrol share: the checks table, pause after agent errors, the pending
+    retry, the worker, the API lists and cache cleanup. A subclass sets table, api, bad_verdict, verdict_th,
+    today_verdicts, log, and the properties cache_dir, archive_dir, gemini_model, cooldown, per_camera; it
+    defines evidence_path(id), _analyse, _ask, _archive, _open_store and its own __init__ and check_now."""
+    _switched_off = False   # class default: patrols built with __new__ (tests) read it too
+
+    def _init_db(self):
+        self._store.init()
+
+    def _db(self):
+        return self._store.connect()
+
+    def _insert(self, row):
+        self._store.insert(row)
+
+    def _update(self, rid, **fields):
+        self._store.update(rid, **fields)
+
+    def _paused(self, now):
+        return bool(self.agent_error) and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S)
+
+    def _budget_ok(self, now):
+        return not self._paused(now) and self._budget.allows(now)
+
+    def _agent_reason(self, now):
+        if self._paused(now):
+            return "AI ตรวจซ้ำพักชั่วคราว: " + self.agent_error["message"]
+        return "ใช้ AI ตรวจซ้ำครบโควตาชั่วโมงนี้แล้ว"
+
+    def _note_agent_error(self, msg, now):
+        """Pause the agent after its failure. Returns 'rate' (429), 'quota' (402 / 401 / 400 / credits / key) or None;
+        the caller writes the log line, which differs per patrol."""
+        if "429" in msg or "RATE_LIMIT" in msg:
+            self.agent_error = {"ts": now, "message": "เรียกใช้ถี่เกินไป", "for": RATE_BACKOFF_S}
+            return "rate"
+        if any(k in msg for k in ("402", "401", "400", "RESOURCE_EXHAUSTED", "credits", "API key")):
+            short = "โควตา AI หมด" if ("402" in msg or "credits" in msg or "RESOURCE_EXHAUSTED" in msg) else "ตั้งค่า AI ไม่ถูกต้อง"
+            self.agent_error = {"ts": now, "message": short, "for": AGENT_BACKOFF_S}
+            return "quota"
+        return None
+
+    def _worker(self):
+        while True:
+            item = self._queue.get()
+            try:
+                self._analyse(*item)
+            except Exception as e:  # noqa: BLE001 - one bad crop must not kill the worker
+                self.log.warning(f"check failed {item[0]}: {e}")
+                try:
+                    self._update(item[0], verdict="error", note=str(e)[:200])
+                except Exception as e2:  # noqa: BLE001 - a failed write must not kill the worker either
+                    self.log.warning(f"could not mark check {item[0]}: {e2}")
+            finally:
+                self._queue.task_done()
+
+    def _row(self, rid):
+        with self.lock:
+            conn = self._db()
+            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (rid,)).fetchone()
+            conn.close()
+        return self._decorate(dict(row)) if row else None
+
+    def _decorate(self, r):
+        r["verdict_th"] = self.verdict_th.get(r["verdict"], r["verdict"])
+        r["box"] = json.loads(r["box"]) if r.get("box") else None
+        r["crop"], r["frame"] = f"{self.api}/{r['id']}/crop", f"{self.api}/{r['id']}/frame"
+        return r
+
+    def _reply_json(self, text):
+        """The JSON object in a model reply; {} when there is none. ValueError when the braces hold broken JSON."""
+        start, end = text.find("{"), text.rfind("}")
+        return local_llm.json_object(text) if start >= 0 and end > start else {}
+
+    def _camera(self, camid, row=None):
+        """The BMA camera with this id; without one, the camera as the row remembers it (for a reanalysis)."""
+        cam = next((c for c in (self.scanner.cameras if self.scanner else []) if str(c.get("camid")) == str(camid)), None)
+        if cam is None and row is not None:
+            cam = {"camid": camid, "title": row["title"], "district": row["district"]}
+        return cam
+
+    def _fresh_snapshot(self, camid):
+        """(image, None), or (None, reason) when the camera gives no usable picture."""
+        raw = self.scanner.session.fetch_snapshot(str(camid), timeout=7.0)
+        if not raw:
+            return None, "camera offline"
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None, "bad image"
+        return img, None
+
+    def _resume_once(self):
+        """One pass: ask the agent about pending checks (left by a restart, or deferred), newest first, within budget.
+        Nothing at all while YOLO is off."""
+        if self._switched_off or not self.provider() or not self._budget_ok(time.time()):
+            return
+        with self.lock:
+            conn = self._db()
+            ids = [r["id"] for r in conn.execute(
+                f"SELECT id FROM {self.table} WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
+                (int(time.time() - CACHE_KEEP_H * 3600),))]
+            conn.close()
+        errors = []
+        for rid in ids:
+            if not self._budget_ok(time.time()):
+                break
+            if os.path.exists(self.evidence_path(rid)):
+                try:
+                    self.reanalyse(rid, "auto")
+                except Exception as e:  # noqa: BLE001 - one bad row must not hold up the older ones
+                    errors.append(e)
+        if errors:
+            self.log.warning(f"{len(errors)} pending checks failed, first: {errors[0]}")
+
+    def _resume_pending(self):
+        time.sleep(20)   # let the cloud client / local model come up first
+        last_error = None
+        while True:
+            try:
+                self._resume_once()
+                last_error = None
+            except Exception as e:  # noqa: BLE001 - the resume loop must go on; a repeated error is logged once
+                if str(e) != last_error:
+                    self.log.warning(f"resume pending checks failed: {e}")
+                last_error = str(e)
+            time.sleep(PENDING_RETRY_S)
+
+    def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
+        """Re-run checks without a firm verdict (unclear / error / pending) through the agent or the local detector, one after another."""
+        with self.lock:
+            conn = self._db()
+            ids = [r["id"] for r in conn.execute(
+                f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','error','pending') ORDER BY ts DESC LIMIT ?",
+                (int(time.time() - hours * 3600), limit))]
+            conn.close()
+        ids = [i for i in ids if os.path.exists(self.evidence_path(i))]
+
+        def run():
+            for rid in ids:
+                self.reanalyse(rid, agent)
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "queued": len(ids), "agent": agent}
+
+    def recent(self, hours=24, verdict=None, camid=None, limit=200):
+        q, args = f"SELECT * FROM {self.table} WHERE ts >= ?", [int(time.time() - hours * 3600)]
+        if verdict:
+            q += " AND verdict = ?"
+            args.append(verdict)
+        if camid:
+            q += " AND camid = ?"
+            args.append(str(camid))
+        q += " ORDER BY ts DESC LIMIT ?"
+        args.append(limit)
+        with self.lock:
+            conn = self._db()
+            rows = [self._decorate(dict(r)) for r in conn.execute(q, args)]
+            conn.close()
+        return {"updated": int(time.time()), "hours": hours, "items": rows}
+
+    def _agent_model(self):
+        p = self.provider()
+        if p == "qwen":
+            return local_llm.vision.model
+        if p == "gemini":
+            return self.gemini_model
+        return os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5") if p else None
+
+    def status(self):
+        """The fields both patrols share; each subclass adds its own."""
+        now = time.time()
+        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        with self.lock:
+            conn = self._db()
+            today = {r["verdict"]: r["n"] for r in conn.execute(
+                f"SELECT verdict, COUNT(*) n FROM {self.table} WHERE ts >= ? GROUP BY verdict", (day0,))}
+            total = conn.execute(f"SELECT COUNT(*) FROM {self.table} WHERE verdict = ?", (self.bad_verdict,)).fetchone()[0]
+            conn.close()
+        return {
+            "updated": int(now), "enabled": self.enabled(), "agent": self.provider() or "off",
+            "agent_model": self._agent_model(),
+            "archive_dir": self.archive_dir, "archive_ok": os.path.isdir(os.path.dirname(self.archive_dir.rstrip("/\\"))),
+            "calls_last_hour": self._budget.used(now), "calls_per_hour_max": self._budget.limit, "queue": self._queue.qsize(),
+            "agent_error": (self.agent_error["message"] if self._paused(now) else None),
+            "last_check": self.last_check, "cooldown_s": self.cooldown, "per_camera": self.per_camera,
+            "today": {"captures": sum(today.values()), "pending": today.get("pending", 0),
+                      **{v: today.get(v, 0) for v in self.today_verdicts},
+                      "unclear": today.get("unclear", 0) + today.get("error", 0)},
+            f"total_{self.bad_verdict}": total,
+        }
+
+    def _camera_fields(self, cid, live):
+        """The subclass's own per-camera fields, from the live scan entry."""
+        return {}
+
+    def cameras(self):
+        """Every BMA camera with its live status and today's patrol result; each subclass sorts and adds its fields."""
+        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        with self.lock:
+            conn = self._db()
+            stats = {}
+            for r in conn.execute(f"SELECT camid, verdict, COUNT(*) n, MAX(ts) last FROM {self.table} WHERE ts >= ? GROUP BY camid, verdict", (day0,)):
+                s = stats.setdefault(r["camid"], {"captures": 0, "bad": 0, "last": 0})
+                s["captures"] += r["n"]
+                if r["verdict"] == self.bad_verdict:
+                    s["bad"] += r["n"]
+                s["last"] = max(s["last"], r["last"] or 0)
+            conn.close()
+        latest = {str(c.get("camid")): c for c in (self.scanner.db.get_all_latest() if self.scanner else [])}
+        items = []
+        for cam in (self.scanner.cameras if self.scanner else []):
+            cid = str(cam.get("camid"))
+            live = latest.get(cid, {})
+            s = stats.get(cid, {"captures": 0, "bad": 0, "last": 0})
+            items.append({"camid": cid, "title": cam.get("title") or cam.get("short_title") or cid, "district": cam.get("district"),
+                          "status": live.get("status") or "unknown", "total": live.get("total") or 0,
+                          "captures": s["captures"], self.bad_verdict: s["bad"], "last": s["last"],
+                          **self._camera_fields(cid, live)})
+        return {"updated": int(time.time()), "total": len(items), "items": items}
+
+    def _cleanup_extra(self):
+        """Hook for a subclass's own housekeeping, run after the cache and log cleanup."""
+
+    def _cleanup_loop(self):
+        while True:
+            time.sleep(1800)
+            cutoff = time.time() - CACHE_KEEP_H * 3600
+            try:
+                clean_cache_dir(self.cache_dir, cutoff)
+                self._store.delete_older(cutoff, self.bad_verdict)   # the bad-verdict log stays forever
+                self._cleanup_extra()
+            except (OSError, sqlite3.Error) as e:
+                self.log.warning(f"cleanup failed: {e}")   # keep the thread alive for the next round

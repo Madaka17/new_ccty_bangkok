@@ -15,6 +15,7 @@ import urllib.request
 URL = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat}&lon={lng}"
 USER_AGENT = "BKK-StreetSmart/1.0 github.com/Madaka17/new_ccty_bangkok"
 CACHE_SECONDS = 600
+MAX_AGE_S = 6 * 3600     # an older series is not shown as the weather now
 BKK = (13.756, 100.502)
 # MET symbol (without _day/_night/_polartwilight) -> Thai text, tone
 SYMBOL_TH = {
@@ -99,13 +100,25 @@ def _ts(t):
     return calendar.timegm(time.strptime(t["time"], "%Y-%m-%dT%H:%M:%SZ"))
 
 
+def _current(lat, lng):
+    """(series, fetched_at). Raises when the series was fetched over MAX_AGE_S ago or has no entry from this
+    hour on: the caller then shows no data, never an old forecast as now."""
+    series = _series(lat, lng)
+    with _lock:
+        fetched_at = (_cache.get((lat, lng)) or (0,))[0]
+    now = time.time()
+    if now - fetched_at > MAX_AGE_S or not any(_ts(t) >= now - 3600 for t in series):
+        raise RuntimeError("weather forecast is out of date")
+    return series, fetched_at
+
+
 def get(lat=None, lng=None):
     """{temp, humidity, rain_1h, symbol, text, tone, lat, lng, updated_at} for the hour now."""
     lat, lng = _place(lat, lng)
     now = time.time()
-    series = _series(lat, lng)
+    series, fetched_at = _current(lat, lng)
     # the first entry at or after the start of this hour
-    cur = next((t for t in series if _ts(t) >= now - 3600), series[0])
+    cur = next(t for t in series if _ts(t) >= now - 3600)
     inst = cur["data"]["instant"]["details"]
     nxt = cur["data"].get("next_1_hours") or cur["data"].get("next_6_hours") or {}
     symbol = (nxt.get("summary") or {}).get("symbol_code")
@@ -113,7 +126,7 @@ def get(lat=None, lng=None):
     return {"temp": inst.get("air_temperature"), "humidity": inst.get("relative_humidity"),
             "wind_speed": inst.get("wind_speed"),
             "rain_1h": (nxt.get("details") or {}).get("precipitation_amount"), "symbol": symbol,
-            "text": text, "tone": tone, "lat": lat, "lng": lng, "updated_at": int(now)}
+            "text": text, "tone": tone, "lat": lat, "lng": lng, "updated_at": int(fetched_at)}
 
 
 DAY_TH = ("วันนี้", "พรุ่งนี้", "มะรืนนี้")
@@ -125,7 +138,7 @@ def outlook(lat=None, lng=None, days=3):
     """Day by day for `days` days from today (Thai time): low / high temperature, rain total, the hours it
     rains and the worst weather of the day. MET's series is hourly for about 2.5 days, then 6-hourly."""
     lat, lng = _place(lat, lng)
-    series = _series(lat, lng)
+    series, _ = _current(lat, lng)
     tz = 7 * 3600
     today = int((time.time() + tz) // 86400)
     out = {}

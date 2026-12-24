@@ -71,6 +71,8 @@ INTERVAL = int(os.getenv("FLOOD_CAM_INTERVAL", "300"))           # seconds betwe
 WET_INTERVAL = int(os.getenv("FLOOD_CAM_WET_INTERVAL", "300"))   # ... of a camera that had water, to see it drain
 WORKERS = int(os.getenv("FLOOD_CAM_WORKERS", "4"))               # grids asked at once, so a full round fits in INTERVAL
 MAX_PER_HOUR = int(os.getenv("FLOOD_CAM_MAX_PER_HOUR", "1500"))  # a full round is ~70 screen calls + confirms, 12 an hour
+# seconds between batches: the hourly budget spread over the hour (40/h -> 90 s), not spent in one burst
+PACE_S = 3600 / MAX_PER_HOUR if MAX_PER_HOUR > 0 else 0
 GRID = 3
 TILES = GRID * GRID
 TILE_W, TILE_H = 352, 288      # the BMA frame size
@@ -160,15 +162,16 @@ _EXPIRED_TH = "ยังไม่ยืนยัน: ตรวจซ้ำไม
 def _parse(text):
     """The JSON object in a reply. A small local model (qwen3.5-4b) sometimes answers the screen with the bare
     tile list, [{"tile": 1, ...}, ...], instead of {"tiles": [...]}; that list is taken as the tiles."""
+    decoder = json.JSONDecoder()
     obj, arr = text.find("{"), text.find("[")
     if arr >= 0 and (obj < 0 or arr < obj):
-        end = text.rfind("]")
-        if end > arr:
-            tiles = json.loads(text[arr:end + 1])
-            if isinstance(tiles, list):
-                return {"tiles": tiles}
-    start, end = obj, text.rfind("}")
-    return json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+        tiles, _ = decoder.raw_decode(text, arr)  # the first JSON value only; text after it is ignored
+        if isinstance(tiles, list):
+            return {"tiles": tiles}
+    if obj < 0:
+        return {}
+    value, _ = decoder.raw_decode(text, obj)
+    return value
 
 
 def _verdict(v):
@@ -308,6 +311,7 @@ class FloodCamWatch:
         self._force = set()    # camids to check now whatever their turn (check_all)
         self._inflight = set() # camids a worker is checking now, so no other worker takes them too
         self._budget = HourlyBudget(MAX_PER_HOUR)   # vision calls in the last hour
+        self._next_take = 0.0  # earliest time the next batch may go out (PACE_S apart)
         self._save_lock = threading.Lock()
         self._lock = threading.Lock()
         self.last_error = None
@@ -419,11 +423,16 @@ class FloodCamWatch:
         """The next grid of due cameras, marked in flight for this worker. A camera waiting for its second look
         (a candidate) is taken alone, so it goes straight to the single-frame confirm."""
         with self._lock:
-            self._expire_candidates(time.time())
+            now = time.time()
+            self._expire_candidates(now)
+            if now < self._next_take:
+                return []
             due = self._due()
             cands = [c for c in due if (self._state.get(c) or {}).get("candidate")]
             batch = cands[:1] or due[:TILES]
             self._inflight.update(batch)
+            if batch:
+                self._next_take = now + PACE_S
         return batch
 
     def _expire_candidates(self, now):
@@ -460,7 +469,6 @@ class FloodCamWatch:
         return self._budget.allows()
 
     def _ask(self, jpeg, prompt, text, max_tokens):
-        self._budget.spend()
         image = "data:image/jpeg;base64," + base64.standard_b64encode(jpeg).decode("ascii")
         return local_llm.default.chat(
             [{"role": "system", "content": prompt},
@@ -485,9 +493,13 @@ class FloodCamWatch:
             # a candidate goes straight to the single-frame confirm; the grid is not needed for one camera
             if self._budget_ok():
                 camid, jpeg, ts, fp = frames[0]
-                v, extra = self._confirm(camid, jpeg, ts)
-                self._record(camid, jpeg, ts, fp, v, "confirm", extra)
+                judged = self._confirm(camid, jpeg, ts)
+                if judged is not None:
+                    v, extra = judged
+                    self._record(camid, jpeg, ts, fp, v, "confirm", extra)
             return
+        if not self._budget.try_spend():
+            return   # cap used up by a parallel call: the frames stay due for a later grid
         reply = _parse(self._ask(_mosaic([f[1] for f in frames]), SCREEN_PROMPT, f"{len(frames)} tiles.", 120 * len(frames)))
         by_tile = {}
         for t in reply.get("tiles") or []:
@@ -505,7 +517,10 @@ class FloodCamWatch:
                 if not self._budget_ok():
                     continue
                 try:
-                    v, extra = self._confirm(camid, jpeg, ts)
+                    judged = self._confirm(camid, jpeg, ts)
+                    if judged is None:
+                        continue   # cap used up by a parallel call: the camera stays due
+                    v, extra = judged
                     source = "confirm"
                 except Exception as e:  # noqa: BLE001 - the loop backs off after this grid
                     failed = failed or e
@@ -516,7 +531,10 @@ class FloodCamWatch:
 
     def _confirm(self, camid, jpeg, ts):
         """One frame asked alone: the verdict to publish and the state fields to keep with it. The previous state is
-        read before the model call, so a candidate that expires while the model thinks still counts."""
+        read before the model call, so a candidate that expires while the model thinks still counts.
+        None when the hourly cap is used up (the slot is reserved here, at the call)."""
+        if not self._budget.try_spend():
+            return None
         with self._lock:
             prev = dict(self._state.get(camid) or {})
         answer = _parse(self._ask(_enlarge(jpeg), CONFIRM_PROMPT, "One camera.", 300))

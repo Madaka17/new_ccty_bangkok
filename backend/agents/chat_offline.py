@@ -11,9 +11,12 @@ def _flood_reply(w):
     if not w:
         return "ยังโหลดข้อมูลน้ำท่วม/ฝนไม่สำเร็จ ลองใหม่อีกครั้งนะ"
     out = []
-    roads = w.get("flood_roads") or {}
-    out.append(f"• น้ำท่วมถนน กทม. ตอนนี้: ท่วม {roads.get('flooding', 0)} จุด ท่วมเล็กน้อย {roads.get('slight', 0)} จุด")
-    out += [f"  - {r['name']} เขต{r['district']} {r['depth_cm']:.0f} ซม." for r in (roads.get("items") or [])[:3]]
+    roads = w.get("flood_roads")
+    if roads is None:
+        out.append("• น้ำท่วมถนน กทม.: ยังไม่มีข้อมูล")
+    else:
+        out.append(f"• น้ำท่วมถนน กทม. ตอนนี้: ท่วม {roads.get('flooding', 0)} จุด ท่วมเล็กน้อย {roads.get('slight', 0)} จุด")
+        out += [f"  - {r['name']} เขต{r['district']} {r['depth_cm']:.0f} ซม." for r in (roads.get("items") or [])[:3]]
     over = [r["name"] for r in w.get("river", []) + w.get("canals", []) if r["level"] == "overflow"][:3]
     if over:
         out.append("• ล้นตลิ่ง: " + ", ".join(over))
@@ -26,12 +29,11 @@ def _flood_reply(w):
     worst = zones[0] if zones else None
     if worst and worst["watch"] in ("orange", "red"):
         out.append(f"แนะนำ: {worst['name']} เลี่ยงถนนลุ่มต่ำ ย้ายรถขึ้นที่สูง เตรียมกระสอบทราย และไม่จอดใต้ต้นไม้ช่วงพายุ")
-    else:
+    elif zones and roads is not None:
         out.append("แนะนำ: สถานการณ์ปกติ ติดตามฝนช่วงบ่าย-เย็นและเช็กท่อระบายน้ำหน้าบ้านไว้ก่อน")
+    else:
+        out.append("แนะนำ: ยังไม่มีข้อมูลพอจะบอกว่าปกติ ตรวจจากหน่วยงานหรือสื่อก่อนเดินทาง")
     return "\n".join(out)
-
-
-ACCIDENT_WORDS = ("อุบัติเหตุ", "ชน", "รถคว่ำ", "เสียชีวิต", "บาดเจ็บ", "เหตุการณ์", "ปิดถนน")
 
 
 def _accident_reply(extra):
@@ -41,7 +43,6 @@ def _accident_reply(extra):
 
 
 OFFLINE_NOTE = "(โหมดออฟไลน์: เชื่อมต่อโมเดล AI ไม่ได้ตอนนี้ ตอบจากข้อมูลสดแทน)"
-TRAFFIC_WORDS = ("ถนน", "จราจร", "รถ", "ติด", "ทาง", "เส้น", "ไป", "โล่ง", "แยก", "ซอย", "สะพาน", "ด่วน")
 
 
 def route_reply(r):

@@ -1,0 +1,12 @@
+# Starts bkk-watchdog.service 5 minutes after boot, then every 2 minutes. Installed and enabled by
+# install_watchdog_uas.sh (run once with sudo); status: systemctl list-timers bkk-watchdog.timer
+[Unit]
+Description=Run the BKK StreetSmart watchdog every 2 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

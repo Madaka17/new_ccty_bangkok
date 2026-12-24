@@ -1,5 +1,4 @@
 import os
-import shutil
 import sqlite3
 import time
 from datetime import datetime
@@ -9,16 +8,16 @@ from flask import Blueprint, jsonify, request, current_app
 from .. import db as dbmod
 from .. import auth
 from .. import telegram_notify
+from ..inputs import BadInput, num, text
 from ..ws import broadcast
 
 bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 
 PROCESS_STARTED_AT = time.time()
 
-UPTIME_BASELINE = {
-    "API Gateway": 99.98, "Ingestion Service (MQTT)": 99.91, "Edge AI Model Service": 99.87,
-    "Alert Dispatch Engine": 99.52, "Calibration Service": 99.99, "Database / Storage Cluster": 99.95,
-}
+
+def _invalid_number():
+    return jsonify({"error": "invalid_number"}), 400
 
 
 def _fmt_uptime_duration():
@@ -43,7 +42,6 @@ def services():
         status = r["forced_status"] or "good"
         out.append({
             "name": r["name"], "status": status,
-            "uptime_pct": UPTIME_BASELINE.get(r["name"], 99.9),
             "process_uptime": _fmt_uptime_duration(),
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "note": r["note"],
@@ -51,8 +49,9 @@ def services():
     return jsonify(out)
 
 
+# Staff-only: account counts per role and the internal permission model.
 @bp.get("/roles")
-@auth.require_auth
+@auth.require_role("admin", "operator", "auditor")
 def roles():
     conn = dbmod.get_conn()
     rows = conn.execute("SELECT * FROM roles").fetchall()
@@ -60,18 +59,24 @@ def roles():
     return jsonify([dict(r) for r in rows])
 
 
+# Staff-only: usernames and what they did.
 @bp.get("/audit-log")
-@auth.require_auth
+@auth.require_role("admin", "operator", "auditor")
 def audit_log():
-    limit = min(int(request.args.get("limit", 25)), 200)
+    try:
+        limit = num(request.args.get("limit", 25), int)
+    except BadInput:
+        limit = 25
+    limit = max(1, min(limit, 200))
     conn = dbmod.get_conn()
     rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
 
 
+# Staff-only: the full server disk path of the backup file.
 @bp.get("/backup")
-@auth.require_auth
+@auth.require_role("admin", "operator", "auditor")
 def backup_status():
     conn = dbmod.get_conn()
     row = conn.execute("SELECT * FROM backups ORDER BY id DESC LIMIT 1").fetchone()
@@ -112,7 +117,10 @@ def run_backup():
 @auth.require_role("admin", "operator")
 def test_alert():
     body = request.get_json(silent=True) or {}
-    level = int(body.get("level", 1))
+    try:
+        level = num(body.get("level", 1), int)
+    except BadInput:
+        return _invalid_number()
     region = body.get("region", "ทั่วประเทศ (สาธิต)")
     ts = dbmod.now_iso()
 
@@ -217,11 +225,21 @@ HISTORICAL_MAE_LAO_2014 = {
 @bp.post("/simulate-quake")
 @auth.require_role("admin", "operator")
 def simulate_quake():
+    try:
+        return _simulate_quake(request.get_json(silent=True) or {})
+    except BadInput:
+        return _invalid_number()
+
+
+def _simulate_quake(body):
     from ..seismology import solve_magnitude_for_mmi
 
-    body = request.get_json(silent=True) or {}
-    speed_multiplier = min(100.0, max(1.0, float(body.get("speed_multiplier", 1.0))))
+    # Numbers are parsed before any DB connection is opened, so a bad one leaks nothing
+    speed_multiplier = min(100.0, max(1.0, num(body.get("speed_multiplier", 1.0))))
     target_level = body.get("target_level")
+    if target_level is not None:
+        target_level = max(1, min(6, num(target_level, int)))
+    magnitude = min(9.0, max(3.0, num(body.get("magnitude", 4.8))))
 
     if body.get("historical_event") == "myanmar_2025":
         d = HISTORICAL_MYANMAR_2025
@@ -266,13 +284,11 @@ def simulate_quake():
         # Solve for the magnitude that realistically produces this level's
         # MMI floor at the reference location, from a fixed nearby demo point
         # -- see DEMO_EPICENTER_NEAR_REFERENCE.
-        target_level = max(1, min(6, int(target_level)))
         level_row = conn.execute("SELECT lv, mmi_min FROM levels WHERE lv=?", (target_level,)).fetchone()
         if level_row is None:
             conn.close()
             return jsonify({"error": "unknown_level"}), 400
         d = DEMO_EPICENTER_NEAR_REFERENCE
-        sim = current_app.config["SIMULATOR"]
         conn.close()
         return _simulate_from_params(
             lat=d["lat"], lng=d["lng"], place=d["place"], fault=d["fault"], region=d["region"],
@@ -282,23 +298,28 @@ def simulate_quake():
         )
 
     custom = body.get("custom_epicenter")
-    if custom:
+    if custom is not None:
         # A specific real-world epicenter that isn't one of the seeded Thai
         # faults (e.g. reproducing a real historical event elsewhere in the
         # region) -- lat/lng/depth/magnitude taken as given, not looked up.
         conn.close()
-        magnitude = min(9.5, max(3.0, float(custom.get("magnitude", 4.8))))
+        if not isinstance(custom, dict):
+            return jsonify({"error": "invalid_epicenter"}), 400
+        lat, lng = num(custom.get("lat")), num(custom.get("lng"))
+        depth = num(custom.get("depth", 10.0))
+        # The simulator thread dies on a depth such as 1e200, so the range is checked here
+        if not (-90 <= lat <= 90 and -180 <= lng <= 180 and 0 <= depth <= 700):
+            raise BadInput()
+        magnitude = min(9.5, max(3.0, num(custom.get("magnitude", 4.8))))
         return _simulate_from_params(
-            lat=float(custom["lat"]), lng=float(custom["lng"]),
+            lat=lat, lng=lng,
             place=custom.get("place", "ตำแหน่งที่กำหนดเอง"), fault=custom.get("fault", "-"),
-            region=custom.get("region", "-"), depth=float(custom.get("depth", 10.0)),
+            region=custom.get("region", "-"), depth=depth,
             speed_multiplier=speed_multiplier, magnitude_solver=lambda dist_km: magnitude,
             note=custom.get("note", ""),
         )
 
     epicenter_key = str(body.get("epicenter_key", ""))
-    magnitude = float(body.get("magnitude", 4.8))
-    magnitude = min(9.0, max(3.0, magnitude))
 
     fault = conn.execute("SELECT id, name, region, lat1, lng1, lat2, lng2 FROM fault_lines WHERE id=?", (epicenter_key,)).fetchone()
     if fault is None:
@@ -369,12 +390,17 @@ def telegram_get():
 @auth.require_role("admin")
 def telegram_set():
     body = request.get_json(silent=True) or {}
+    try:
+        raw_token = text(body.get("bot_token") or "")
+        raw_chat = text(body.get("chat_id") or "")
+    except BadInput:
+        return jsonify({"error": "bad_request"}), 400
     cfg = telegram_notify.get_config()
-    submitted_token = (body.get("bot_token") or "").strip()
+    submitted_token = raw_token.strip()
     # An unchanged masked value (or a blank field when a token is already saved)
     # means "keep the existing token" -- the UI never round-trips the real secret.
     bot_token = cfg["bot_token"] if (not submitted_token or submitted_token == telegram_notify.mask_token(cfg["bot_token"])) else submitted_token
-    chat_id = (body.get("chat_id") or "").strip()
+    chat_id = raw_chat.strip()
     enabled = bool(body.get("enabled"))
     telegram_notify.set_config(bot_token, chat_id, enabled)
 

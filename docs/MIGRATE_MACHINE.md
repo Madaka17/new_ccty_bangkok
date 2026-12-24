@@ -84,7 +84,7 @@ robocopy "$SRC\instances\production" "$DST\instances\production" /E /XD dist_old
 robocopy "$SRC\instances\test" "$DST\instances\test" /E
 
 # ข้อมูล ENVIRO
-robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt
+robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt initial_passwords.txt
 
 # สถิติและรูปหลักฐาน (BMA_DATA_DIR ใน .env)
 robocopy 'E:\data smartstreet' '\\NEWPC\E$\data smartstreet' /E
@@ -183,7 +183,7 @@ Set-Service cloudflared -StartupType Disabled
 ```powershell
 robocopy "$SRC\instances\production" "$DST\instances\production" /E /XD dist_old dist_prev* dist_river_* dist_next
 robocopy "$SRC\instances\test" "$DST\instances\test" /E
-robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt
+robocopy "$SRC\ENVIRO\data" "$DST\ENVIRO\data" enviro.db accounts.txt initial_passwords.txt
 robocopy 'E:\data smartstreet' '\\NEWPC\E$\data smartstreet' /E
 ```
 
@@ -257,14 +257,17 @@ schtasks /create /tn "BKK StreetSmart backup" /tr "\"E:\new_ccty_bangkok\local\p
 
 ## 9. ย้ายไป Raspberry Pi (เว็บอยู่ Pi, YOLO อยู่คอม)
 
+> **ตอนนี้เว็บจริงรันบน Acer** (LAN `192.168.1.129`, Tailscale `100.72.148.85`) ไม่ใช่ Pi แล้ว ย้ายจาก Pi ภายใน 2026-12-10 (commit `c6824eb`)
+> ข้อ 9.1-9.6 เป็นบันทึกตอนย้ายไป Pi เมื่อ 2026-11 คำว่า Pi และ IP `192.168.1.109` ในนั้นคือเครื่องเดิม
+
 ส่วนนี้ต่างจากข้อ 1-8: ไม่ได้ย้ายทุกอย่าง แต่แบ่งงานกันสองเครื่อง
 
 | เครื่อง | รันอะไร |
 |---|---|
-| Pi 4 (`192.168.1.109`, user `test`, โค้ดที่ `/mnt/ssd/new_ccty_bangkok`) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
-| คอม (RTX 3080) | AI worker :8100 (YOLO ทุกโมเดลให้ Pi), Bionic :1235, test :8001, build เว็บ |
+| Acer (`192.168.1.129`, user `test` และโค้ดที่ `/mnt/ssd/new_ccty_bangkok` ตาม unit ใน `launch/pi/`) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
+| คอม (RTX 3080) | AI worker :8100 (YOLO ทุกโมเดลให้ Acer), Bionic :1235, test :8001, build เว็บ |
 
-ถ้าคอมปิด Pi ยังเปิดเว็บได้ แต่ไม่มี AI ตรวจภาพ
+ถ้าคอมปิด Acer ยังเปิดเว็บได้ แต่ไม่มี AI ตรวจภาพ
 
 ### 9.1 ติดตั้งบน Pi (ทำแล้ว 2026-11-02)
 
@@ -361,6 +364,7 @@ C รอบแรกทำแล้ว 2026-11-02 ตอนเว็บบนค
 | `instances\production` (ไม่รวม `dist_old`, `dist_prev*`, `dist_river_*`, `dist_next`, `*.db`) | `/mnt/ssd/new_ccty_bangkok/instances/production` | 5.2 GB, ~177k ไฟล์ (ส่วนใหญ่เป็น cache รูปแผนที่) | 11 นาที |
 | `vehicle_counts.db`, `cache/telemetry.db`, `ENVIRO\data\enviro.db` (ทำสำเนาด้วย sqlite backup ก่อน) | ที่เดียวกัน | 970 MB | `integrity_check` ok ทั้ง 3 ตัว |
 | `ENVIRO\data\accounts.txt` | `ENVIRO/data/` (สิทธิ์ 600) | | |
+| `ENVIRO\data\initial_passwords.txt` (ฐานข้อมูลที่ติดตั้งใหม่) | `ENVIRO/data/` (สิทธิ์ 600) | | |
 | `E:\data smartstreet` ไม่รวม `backup\` | `/mnt/ssd/data_smartstreet` | 1.7 GB, 41,714 ไฟล์ ตรงกันทั้งสองฝั่ง | 38 วินาที |
 
 ไม่ได้คัดลอก: โฟลเดอร์ `backup\` (11 GB, ไฟล์สำรองเก่าของคอม Pi จะทำของตัวเอง) และไฟล์ `.pt` (YOLO รันบนคอม)
@@ -380,7 +384,7 @@ tar -cf - --exclude='./backup' -C "/e/data smartstreet" . |
 รอบสุดท้าย (ตอน D หลังหยุด server บนคอม) ให้ทำซ้ำคำสั่งเดิม แล้วทำสำเนา DB ทั้ง 3 ตัวใหม่
 ไฟล์ cache ที่เปลี่ยนระหว่างรอบแรกจะถูกทับเป็นของใหม่
 
-D ทำแล้ว 2026-11-03 ตอนนี้เว็บจริงอยู่บน Pi
+D ทำแล้ว 2026-11-03 เว็บจริงย้ายไปอยู่บน Pi (ต่อมาย้ายไป Acer ดูต้นข้อ 9)
 
 | เวลา | ทำอะไร |
 |---|---|
@@ -395,31 +399,34 @@ D ทำแล้ว 2026-11-03 ตอนนี้เว็บจริงอย
 (ขั้นที่ต้องใช้ admin) ก่อนหยุด server จะได้ไม่มีช่วงรอแบบนี้
 
 หลังสลับเครื่อง บนคอมยังต้องเปิดไว้: AI worker :8100 (watchdog เช็คให้แล้ว เพราะมี `launch\watchdog\state\enabled_8100`),
-test :8001, Bionic และการ build เว็บ ถ้าคอมปิด เว็บบน Pi ยังเปิดได้ แต่ AI ตรวจภาพจะปิดไปด้วย
+test :8001, Bionic และการ build เว็บ ถ้าคอมปิด เว็บบน Acer ยังเปิดได้ แต่ AI ตรวจภาพจะปิดไปด้วย
 
-ส่ง web build ใหม่ไป Pi: build บนคอมเป็น `instances\production\dist_next` ตามเดิม แล้วคัดลอกไป Pi ด้วย tar ผ่าน ssh
-ไปที่ `instances/production/dist_next` จากนั้นสลับชื่อโฟลเดอร์บน Pi
+ส่ง web build ใหม่ไป Acer: build บนคอมเป็น `instances\production\dist_next` ตามเดิม แล้วคัดลอกไป Acer ด้วย tar ผ่าน ssh
+ไปที่ `instances/production/dist_next` จากนั้นสลับชื่อโฟลเดอร์บน Acer
 
 ### 9.7 ย้อนกลับไปใช้คอม
 
-1. บน Pi: `sudo systemctl disable --now cloudflared bkk-camera-status bkk-production bkk-enviro bkk-backup.timer`
+1. บน Acer: `sudo systemctl disable --now cloudflared bkk-camera-status bkk-production bkk-enviro bkk-backup.timer`
 2. บนคอม (PowerShell แบบ administrator): `Set-Service cloudflared -StartupType Automatic; Start-Service cloudflared`
 3. บนคอม: `launch\production\start.bat` และ `launch\enviro\start.bat` (ลบ marker ให้เอง watchdog จะดูแลต่อ)
 4. บนคอม: `Enable-ScheduledTask -TaskName 'BKK StreetSmart backup'`
 
-ข้อมูลที่ Pi เขียนหลังสลับเครื่อง (DB, สถิติ, รูปหลักฐาน) จะไม่อยู่บนคอม ถ้าต้องการให้คัดลอกกลับก่อนข้อ 3
+ข้อมูลที่ Acer เขียนหลังสลับเครื่อง (DB, สถิติ, รูปหลักฐาน) จะไม่อยู่บนคอม ถ้าต้องการให้คัดลอกกลับก่อนข้อ 3
 โดยใช้คำสั่งเดียวกับ 9.6 แต่สลับต้นทางกับปลายทาง และใช้ sqlite backup กับไฟล์ DB
 
-### 9.8 สำรองข้อมูล Pi ออกนอก SSD (คอม)
+### 9.8 สำรองข้อมูล Acer ออกนอก SSD (คอม)
 
-สำเนาของ Pi วางอยู่บน SSD เดียวกับข้อมูลสด ถ้า SSD เสียก็หายพร้อมกัน จึงมีงานบนคอมดึงสำเนามาเก็บไว้ที่ `D:\BKK-Backup\pi`
+สำเนาของ Acer วางอยู่บน SSD เดียวกับข้อมูลสด ถ้า SSD เสียก็หายพร้อมกัน จึงมีงานบนคอมดึงสำเนามาเก็บไว้ที่ `D:\BKK-Backup\pi`
 ทุกวัน 04:30 (งานชื่อ `BKK StreetSmart pull Pi backup`, สคริปต์ `local\pipeline\pull_pi_backup.py`)
 
 - `db\<วันเวลา>\` มีไฟล์ `vehicle_counts.db` และ `security_events.db` เก็บไว้ 14 ชุดล่าสุด โฟลเดอร์ที่มีไฟล์ `.complete` คือใช้ได้แล้ว
 - `db\.bad-<ชื่อ>\` คือสำเนาที่ตรวจแล้วเสียหาย ไม่ต้องลบทิ้งเอง ดูก่อนว่าเกิดอะไร
 - `files\data_smartstreet\` และ `files\user_reports\` คือไฟล์ล่าสุดของ helmet, violations, wrongway และ user_reports (ทับของเก่า)
-- ไฟล์ `.env` ไม่ถูกคัดลอกลงคอม (มีความลับ และ Pi เก็บสำเนาของตัวเองอยู่แล้ว)
+- ไฟล์ `.env` ไม่ถูกคัดลอกลงคอม (มีความลับ และ Acer เก็บสำเนาของตัวเองอยู่แล้ว)
 - ดูผลล่าสุดได้ที่ `D:\BKK-Backup\pi\pull.log` และ `last_ok.txt`
+
+สคริปต์ดึงจาก `test@192.168.1.129` (Acer) เป็นค่าเริ่มต้น เปลี่ยนได้ด้วย env `PI_HOST` ชื่องาน ชื่อสคริปต์ และโฟลเดอร์ยังมีคำว่า pi จากตอนที่เว็บอยู่บน Pi
+ก่อนใช้ครั้งแรกต้อง `ssh` จากคอมไป Acer ด้วยมือหนึ่งครั้งเพื่อตรวจและยอมรับ host key เพราะสคริปต์ใช้ `BatchMode` จึงตอบคำถามเองไม่ได้
 
 ติดตั้งงาน (ไม่ต้องใช้สิทธิ์ admin, รันซ้ำได้):
 
@@ -429,6 +436,6 @@ powershell -ExecutionPolicy Bypass -File E:\new_ccty_bangkok\launch\backup\insta
 
 กู้คืนบนเครื่องปลายทาง:
 
-1. หยุดเซอร์วิสก่อน แล้วคัดลอก `vehicle_counts.db` และ `security_events.db` จากโฟลเดอร์ชุดที่ต้องการ ไปไว้ใน `instances\production\` (หรือ `instances/production/` บน Pi)
-2. เปิดเซอร์วิสกลับ เช่น `sudo systemctl start bkk-production` บน Pi หรือ `launch\production\start.bat` บนคอม
+1. หยุดเซอร์วิสก่อน แล้วคัดลอก `vehicle_counts.db` และ `security_events.db` จากโฟลเดอร์ชุดที่ต้องการ ไปไว้ใน `instances\production\` (หรือ `instances/production/` บน Acer)
+2. เปิดเซอร์วิสกลับ เช่น `sudo systemctl start bkk-production` บน Acer หรือ `launch\production\start.bat` บนคอม
 3. ตรวจว่าหน้าเว็บและข้อมูลกลับมาปกติ

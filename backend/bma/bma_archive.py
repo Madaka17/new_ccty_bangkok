@@ -56,6 +56,46 @@ def _period_keys(dt):
     return dt.strftime("%Y-%m-%d"), _week_key(dt), dt.strftime("%Y-%m")
 
 
+def _period_start(dt, col):
+    """Local midnight that starts the day, the ISO week (Monday) or the month of `dt`."""
+    day = datetime(dt.year, dt.month, dt.day)
+    if col == "week":
+        return day - timedelta(days=dt.weekday())
+    if col == "month":
+        return day.replace(day=1)
+    return day
+
+
+def _period_dt(start, end, cycle_seconds):
+    """Local time halfway through the cycle that ran from `start` to `end`.
+
+    A cycle normally lasts `cycle_seconds`. After a long outage `start` can be days old,
+    so only the last `cycle_seconds` before `end` count as the cycle's own time.
+    """
+    begin = max(start or 0, end - cycle_seconds)
+    return datetime.fromtimestamp((begin + end) / 2)
+
+
+def public_files(files):
+    """The folder layout without server paths or file names, for callers that are not trusted."""
+    return {"exists": files["exists"], "total_files": files["total_files"],
+            "folders": {name: {"count": f["count"]} for name, f in files["folders"].items()}}
+
+
+def public_cycle(cycle):
+    """The cycle status without the data folder. The error text can name a path, so only a flag goes out."""
+    out = {k: v for k, v in cycle.items() if k != "data_dir"}
+    out["last_error"] = True if out.get("last_error") else None
+    return out
+
+
+def counted_cameras(latest, now_ts):
+    """The cameras whose counts make the live numbers: status online, or a count from the last 30 minutes
+    whatever the status, except frozen and offline cameras."""
+    return [c for c in latest if c.get('status') == 'online'
+            or (c.get('status') not in ('frozen', 'offline') and c.get('total', 0) > 0 and c.get('ts', 0) > now_ts - 1800)]
+
+
 class CycleArchiver:
     """Owns the cycle schedule and every CSV under DATA_DIR. Shares the scanner's SQLite file."""
 
@@ -135,14 +175,14 @@ class CycleArchiver:
         local = int(since) + offset
         return (local // self.cycle_seconds + 1) * self.cycle_seconds - offset
 
-    def status(self):
+    def status(self, trusted=False):
         with self.db.lock:
             conn = self._conn()
             row = conn.execute("SELECT COALESCE(SUM(acc_total),0), COALESCE(SUM(acc_cars),0), COALESCE(SUM(acc_motorcycles),0), "
                                "COALESCE(SUM(acc_trucks),0), COALESCE(MAX(acc_scans),0), COUNT(*) FROM bma_latest").fetchone()
             cycles = conn.execute("SELECT COUNT(DISTINCT cycle_end) FROM bma_cycles").fetchone()[0]
             conn.close()
-        return {
+        out = {
             "data_dir": self.data_dir,
             "cycle_minutes": self.cycle_seconds // 60,
             "cycle_started": self.cycle_started(),
@@ -152,6 +192,7 @@ class CycleArchiver:
             "last_archive": self.last_archive,
             "last_error": self.last_error,
         }
+        return out if trusted else public_cycle(out)
 
     def run_forever(self):
         """Archive + reset on every clock-aligned boundary. Catches up if the server was down."""
@@ -174,52 +215,52 @@ class CycleArchiver:
     def archive_and_reset(self, auto=False):
         now = int(time.time())
         start = self.cycle_started()
+        # One lock hold for the read and the reset: a count added in between would be zeroed without being archived
         with self.db.lock:
             conn = self._conn()
-            conn.row_factory = sqlite3.Row
-            cams = [dict(r) for r in conn.execute("SELECT * FROM bma_latest WHERE acc_scans > 0").fetchall()]
-            conn.close()
+            try:
+                conn.row_factory = sqlite3.Row
+                cams = [dict(r) for r in conn.execute("SELECT * FROM bma_latest WHERE acc_scans > 0").fetchall()]
+                if cams:
+                    end_dt = datetime.fromtimestamp(now)
+                    key_dt = _period_dt(start, now, self.cycle_seconds)
+                    date_s, week_s, month_s = _period_keys(key_dt)
+                    rows = []
+                    for c in cams:
+                        rows.append({
+                            "cycle_start": start, "cycle_end": now, "date": date_s, "week": week_s, "month": month_s,
+                            "camid": c["camid"], "camera_code": c.get("camera_code") or "", "title": c.get("title") or "",
+                            "road": (c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), "district": c.get("district") or "",
+                            "scans": c["acc_scans"], "cars": c["acc_cars"], "motorcycles": c["acc_motorcycles"],
+                            "trucks": c["acc_trucks"], "total": c["acc_total"], "level": c.get("level") or "",
+                            "latitude": c.get("latitude"), "longitude": c.get("longitude"),
+                        })
+                    conn.executemany("""INSERT OR REPLACE INTO bma_cycles
+                        (cycle_start, cycle_end, date, week, month, camid, camera_code, title, road, district,
+                         scans, cars, motorcycles, trucks, total, level, latitude, longitude)
+                        VALUES (:cycle_start, :cycle_end, :date, :week, :month, :camid, :camera_code, :title, :road, :district,
+                                :scans, :cars, :motorcycles, :trucks, :total, :level, :latitude, :longitude)""", rows)
+                    tot = {k: sum(r[k] for r in rows) for k in ("cars", "motorcycles", "trucks", "total")}
+                    conn.execute("""INSERT OR REPLACE INTO bma_archives (archive_id, ts, date_str, total_cameras, online_cameras,
+                        total_vehicles, cars, motorcycles, trucks, free_count, moderate_count, heavy_count, csv_dir, notes)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                 (f"CYC-{end_dt.strftime('%Y%m%d-%H%M%S')}", now, end_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                                  len(rows), sum(1 for c in cams if c.get("status") == "online"),
+                                  tot["total"], tot["cars"], tot["motorcycles"], tot["trucks"],
+                                  sum(1 for r in rows if r["level"] == "free"), sum(1 for r in rows if r["level"] == "moderate"),
+                                  sum(1 for r in rows if r["level"] == "heavy"), self.data_dir,
+                                  f"{'auto' if auto else 'manual'} cycle {self.cycle_seconds // 60} min"))
+                    conn.execute("UPDATE bma_latest SET acc_cars = 0, acc_motorcycles = 0, acc_trucks = 0, acc_total = 0, acc_scans = 0")
+                    conn.execute("INSERT INTO bma_meta (key, value) VALUES ('cycle_started', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(now),))
+                    conn.commit()   # an exception before this leaves the archive and the reset both undone
+            finally:
+                conn.close()
         if not cams:
             self._set_meta("cycle_started", str(now))
             return {"status": "empty", "cycle_start": start, "cycle_end": now}
 
-        end_dt = datetime.fromtimestamp(now)
-        date_s, week_s, month_s = _period_keys(end_dt)
-        rows = []
-        for c in cams:
-            rows.append({
-                "cycle_start": start, "cycle_end": now, "date": date_s, "week": week_s, "month": month_s,
-                "camid": c["camid"], "camera_code": c.get("camera_code") or "", "title": c.get("title") or "",
-                "road": (c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), "district": c.get("district") or "",
-                "scans": c["acc_scans"], "cars": c["acc_cars"], "motorcycles": c["acc_motorcycles"],
-                "trucks": c["acc_trucks"], "total": c["acc_total"], "level": c.get("level") or "",
-                "latitude": c.get("latitude"), "longitude": c.get("longitude"),
-            })
-
-        with self.db.lock:
-            conn = self._conn()
-            conn.executemany("""INSERT OR REPLACE INTO bma_cycles
-                (cycle_start, cycle_end, date, week, month, camid, camera_code, title, road, district,
-                 scans, cars, motorcycles, trucks, total, level, latitude, longitude)
-                VALUES (:cycle_start, :cycle_end, :date, :week, :month, :camid, :camera_code, :title, :road, :district,
-                        :scans, :cars, :motorcycles, :trucks, :total, :level, :latitude, :longitude)""", rows)
-            tot = {k: sum(r[k] for r in rows) for k in ("cars", "motorcycles", "trucks", "total")}
-            conn.execute("""INSERT OR REPLACE INTO bma_archives (archive_id, ts, date_str, total_cameras, online_cameras,
-                total_vehicles, cars, motorcycles, trucks, free_count, moderate_count, heavy_count, csv_dir, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                         (f"CYC-{end_dt.strftime('%Y%m%d-%H%M%S')}", now, end_dt.strftime("%Y-%m-%d %H:%M:%S"),
-                          len(rows), sum(1 for c in cams if c.get("status") == "online"),
-                          tot["total"], tot["cars"], tot["motorcycles"], tot["trucks"],
-                          sum(1 for r in rows if r["level"] == "free"), sum(1 for r in rows if r["level"] == "moderate"),
-                          sum(1 for r in rows if r["level"] == "heavy"), self.data_dir,
-                          f"{'auto' if auto else 'manual'} cycle {self.cycle_seconds // 60} min"))
-            conn.execute("UPDATE bma_latest SET acc_cars = 0, acc_motorcycles = 0, acc_trucks = 0, acc_total = 0, acc_scans = 0")
-            conn.execute("INSERT INTO bma_meta (key, value) VALUES ('cycle_started', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(now),))
-            conn.commit()
-            conn.close()
-
-        files = self.write_cycle_files(rows, end_dt)
-        self.write_period_files(end_dt)
+        files = self.write_cycle_files(rows, key_dt)
+        self.write_period_files(key_dt)
         self.last_archive = {"ts": now, "cycle_start": start, "cameras": len(rows), **tot, "files": files}
         self.last_error = None
         log.info(f"archived {len(rows)} cameras, {tot['total']} vehicles -> {self.data_dir}")
@@ -307,7 +348,8 @@ class CycleArchiver:
         for r in rows:
             by_end.setdefault(r["cycle_end"], []).append(r)
         for end, items in sorted(by_end.items()):
-            self.write_cycle_files(items, datetime.fromtimestamp(end))
+            # Use the stored date, the same one the period files use, so old rows stay together
+            self.write_cycle_files(items, datetime.strptime(items[0]["date"], "%Y-%m-%d"))
         for key in sorted({(r["date"], r["week"], r["month"]) for r in rows}):
             self.write_period_files(datetime.strptime(key[0], "%Y-%m-%d"))
         return len(rows)
@@ -323,7 +365,7 @@ class CycleArchiver:
                            c.get("status"), c.get("acc_scans", 0), c.get("acc_total", 0), c.get("latitude"), c.get("longitude")]
                           for c in cams])
         by_road = {}
-        for c in cams:
+        for c in counted_cameras(cams, time.time()):
             by_road.setdefault((c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), []).append(c)
         rows = []
         for road, items in sorted(by_road.items(), key=lambda kv: -sum(i.get("total", 0) for i in kv[1])):
@@ -335,7 +377,7 @@ class CycleArchiver:
                          ["Road", "Cameras_Count", "Total_Vehicles", "Cars", "Motorcycles", "Trucks", "Cycle_Total", "Congestion_Level", "Last_Export"], rows)
 
     # ------------------------------------------------------------ comparison (dashboard)
-    def comparison(self, period="day", roads=15):
+    def comparison(self, period="day", roads=15, trusted=False):
         """Current period vs previous period, per road and overall, from archived cycles only (no estimates)."""
         col = {"day": "date", "week": "week", "month": "month"}.get(period, "date")
         now = datetime.now()
@@ -343,14 +385,23 @@ class CycleArchiver:
         prev_dt = now - {"date": timedelta(days=1), "week": timedelta(days=7), "month": timedelta(days=now.day)}[col]
         prev = _period_keys(prev_dt)[("date", "week", "month").index(col)]
         limit = {"date": 14, "week": 8, "month": 6}[col]
+        # The previous period counts only the cycles up to the same offset as the newest cycle of this one
+        cutoff = 0   # no current cycle: nothing of the previous period counts
         with self.db.lock:
             conn = self._conn()
             series = conn.execute(f"""
                 SELECT {col}, SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total), SUM(scans), COUNT(DISTINCT camid), COUNT(DISTINCT cycle_end)
                 FROM bma_cycles GROUP BY {col} ORDER BY {col} DESC LIMIT ?""", (limit,)).fetchall()
+            newest = conn.execute(f"SELECT MAX(cycle_end) FROM bma_cycles WHERE {col} = ?", (cur,)).fetchone()[0]
+            if newest:
+                offset = newest - _period_start(now, col).timestamp()
+                cutoff = _period_start(prev_dt, col).timestamp() + offset + self.cycle_seconds / 2
             per_road = conn.execute(f"""
                 SELECT road, {col}, SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total), SUM(scans)
-                FROM bma_cycles WHERE {col} IN (?, ?) GROUP BY road, {col}""", (cur, prev)).fetchall()
+                FROM bma_cycles WHERE {col} = ? OR ({col} = ? AND cycle_end <= ?) GROUP BY road, {col}""", (cur, prev, cutoff)).fetchall()
+            prev_part = conn.execute(f"""
+                SELECT SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total), COUNT(DISTINCT cycle_end)
+                FROM bma_cycles WHERE {col} = ? AND cycle_end <= ?""", (prev, cutoff)).fetchone()
             archives = [dict(zip(("archive_id", "ts", "date_str", "total_vehicles", "cars", "motorcycles", "trucks", "total_cameras"), r))
                         for r in conn.execute("SELECT archive_id, ts, date_str, total_vehicles, cars, motorcycles, trucks, total_cameras "
                                               "FROM bma_archives ORDER BY ts DESC LIMIT 12").fetchall()]
@@ -360,7 +411,9 @@ class CycleArchiver:
                   "scans": sc, "cam_count": n, "cycles": cy, "avg_per_scan": round(tot / max(1, sc), 2)}
                  for k, c, m, t, tot, sc, n, cy in reversed(series)]
         cur_d = next((x for x in chart if x["period_key"] == cur), None)
-        prev_d = next((x for x in chart if x["period_key"] == prev), None)
+        prev_d = None
+        if prev_part[4]:
+            prev_d = {"cars": prev_part[0], "motorcycles": prev_part[1], "trucks": prev_part[2], "total": prev_part[3], "cycles": prev_part[4]}
 
         roads_map = {}
         for road, key, c, m, t, tot, sc in per_road:
@@ -368,31 +421,32 @@ class CycleArchiver:
             slot["cur" if key == cur else "prev"] = {"cars": c, "motorcycles": m, "trucks": t, "total": tot, "scans": sc}
         road_rows = []
         for r in roads_map.values():
-            c_tot = r["cur"]["total"] if r["cur"] else 0
+            c_tot = r["cur"]["total"] if r["cur"] else None
             p_tot = r["prev"]["total"] if r["prev"] else None
             road_rows.append({
                 "road": r["road"], "current_volume": c_tot, "previous_volume": p_tot,
-                "diff": None if p_tot is None else c_tot - p_tot,
-                "diff_pct": None if not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
-                "cars": r["cur"]["cars"] if r["cur"] else 0, "motorcycles": r["cur"]["motorcycles"] if r["cur"] else 0,
-                "trucks": r["cur"]["trucks"] if r["cur"] else 0,
-                "avg_per_scan": round(c_tot / max(1, r["cur"]["scans"]), 2) if r["cur"] else 0,
+                "diff": None if c_tot is None or p_tot is None else c_tot - p_tot,
+                "diff_pct": None if c_tot is None or not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
+                "cars": r["cur"]["cars"] if r["cur"] else None, "motorcycles": r["cur"]["motorcycles"] if r["cur"] else None,
+                "trucks": r["cur"]["trucks"] if r["cur"] else None,
+                "avg_per_scan": round(c_tot / max(1, r["cur"]["scans"]), 2) if r["cur"] else None,
             })
-        road_rows.sort(key=lambda x: -x["current_volume"])
+        road_rows.sort(key=lambda x: -(x["current_volume"] or 0))
 
-        labels = {"date": ("วันนี้", "เมื่อวาน", "รายวัน"), "week": ("สัปดาห์นี้", "สัปดาห์ที่แล้ว", "รายสัปดาห์"),
-                  "month": ("เดือนนี้", "เดือนที่แล้ว", "รายเดือน")}[col]
-        c_tot = cur_d["total"] if cur_d else 0
+        labels = {"date": ("วันนี้", "เมื่อวาน ถึงเวลาเดียวกัน", "รายวัน"),
+                  "week": ("สัปดาห์นี้", "สัปดาห์ที่แล้ว ถึงเวลาเดียวกัน", "รายสัปดาห์"),
+                  "month": ("เดือนนี้", "เดือนที่แล้ว ถึงเวลาเดียวกัน", "รายเดือน")}[col]
+        c_tot = cur_d["total"] if cur_d else None
         p_tot = prev_d["total"] if prev_d else None
         return {
             "period": period, "title": f"เปรียบเทียบปริมาณจราจร{labels[2]}", "curr_label": labels[0], "prev_label": labels[1],
             "current_key": cur, "previous_key": prev,
             "metrics": {
                 "current_total": c_tot, "previous_total": p_tot,
-                "diff": None if p_tot is None else c_tot - p_tot,
-                "diff_pct": None if not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
-                "current_cars": cur_d["cars"] if cur_d else 0, "current_motos": cur_d["motorcycles"] if cur_d else 0,
-                "current_trucks": cur_d["trucks"] if cur_d else 0,
+                "diff": None if c_tot is None or p_tot is None else c_tot - p_tot,
+                "diff_pct": None if c_tot is None or not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
+                "current_cars": cur_d["cars"] if cur_d else None, "current_motos": cur_d["motorcycles"] if cur_d else None,
+                "current_trucks": cur_d["trucks"] if cur_d else None,
                 "prev_cars": prev_d["cars"] if prev_d else None, "prev_motos": prev_d["motorcycles"] if prev_d else None,
                 "prev_trucks": prev_d["trucks"] if prev_d else None,
                 "current_cycles": cur_d["cycles"] if cur_d else 0, "previous_cycles": prev_d["cycles"] if prev_d else 0,
@@ -400,11 +454,15 @@ class CycleArchiver:
             "chart_data": chart,
             "road_comparisons": road_rows[:roads],
             "archives": archives,
-            "cycle": self.status(),
-            "drive_d": self.files_status(),
+            "cycle": self.status(trusted=trusted),
+            "drive_d": self.files_status(trusted=trusted),
         }
 
-    def files_status(self):
+    def files_status(self, trusted=False):
+        out = self._listing()
+        return out if trusted else public_files(out)
+
+    def _listing(self):
         out = {"path": self.data_dir, "exists": os.path.isdir(self.data_dir), "folders": {}, "total_files": 0}
         if not out["exists"]:
             return out

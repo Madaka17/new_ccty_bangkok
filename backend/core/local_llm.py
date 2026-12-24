@@ -8,6 +8,7 @@ fact already, and with thinking on the model spends its whole token budget reaso
     LOCAL_LLM_URL         server base URL                       http://localhost:1234/v1
     LOCAL_LLM_MODEL       model id as the server lists it       qwen3.5-4b (empty = AI off)
     LOCAL_LLM_API_KEY     bearer token, if the server wants one (empty = none)
+    LOCAL_LLM_API_KEY_2   second key for the same endpoint; requests alternate between the two (empty = one key)
     LOCAL_LLM_REASONING   reasoning_effort sent with a request  none (empty = do not send)
     LOCAL_LLM_CONTEXT     context length of the model, in tokens    8192
     LOCAL_LLM_TIMEOUT     seconds per request                   240
@@ -17,7 +18,8 @@ fact already, and with thinking on the model spends its whole token budget reaso
 
 The gateway behind LOCAL_LLM_URL allows 3 requests in flight per key (LiteLLM max_parallel_requests) and
 answers 429 to a 4th. The flood watch, the helmet patrol, the agents and the chat bot all share that key,
-so every Client waits for one of MAX_PARALLEL slots per endpoint + key, and retries a 429 twice.
+so every Client waits for one of MAX_PARALLEL slots per endpoint + key, and retries a 429 twice. With two keys a
+refused request (429, 401, 403) goes to the other key first, and the wait before a retry comes only once both are tried.
 
 The flood and traffic agents use `default`. The chat bot uses `chat`, which reads the same names with a CHAT_LLM_
 prefix and falls back to the LOCAL_LLM_ value for any it does not set, so the chat can point at another
@@ -30,6 +32,7 @@ Every request is counted by the module that made it, with the prompt and reply t
 the last USAGE_KEEP_H hours for /api/ai/usage.
 """
 import base64
+import itertools
 import json
 import os
 import re
@@ -46,11 +49,12 @@ log = get_logger("LocalLLM")
 # Thai text runs about 2.2 characters per token on the Qwen tokenizer (measured on the chat context)
 CHARS_PER_TOKEN = 2.2
 _THINK = re.compile(r"<think>.*?</think>", re.S)
-_KEY = re.compile(r"sk-[A-Za-z0-9_-]+|\b[0-9a-f]{32,}\b")   # API keys and key hashes in gateway error text
+_KEY = re.compile(r"(?:sk-|nvapi-|tm_live_)[A-Za-z0-9_-]+|\b[0-9a-f]{32,}\b")   # API keys and key hashes in gateway error text
 MAX_PARALLEL = int(os.getenv("LOCAL_LLM_MAX_PARALLEL", "3"))
 RETRY_429 = (2, 5)   # seconds to wait before each retry of a 429
 _slots = {}          # (url, api_key) -> BoundedSemaphore shared by every Client on that endpoint + key
 _slots_lock = threading.Lock()
+_turn = itertools.count()   # which key goes first, shared by every Client
 
 
 def _slot(url, api_key):
@@ -128,6 +132,27 @@ def fix_thai(text):
     return _TWICE.sub(r"\1", text)
 
 
+# Appended to every prompt whose Thai text people read; image checks and extraction prompts do not use it.
+PLAIN_THAI = """
+
+วิธีใช้คำ (ใช้กับทุกข้อความภาษาไทยที่เขียนให้คนอ่าน)
+- เขียนเหมือนเล่าให้คนในบ้านฟัง คนที่ไม่รู้เรื่องน้ำ อากาศ หรือจราจร อ่านรอบเดียวต้องเข้าใจ
+- หนึ่งประโยคบอกเรื่องเดียว ใช้ประโยคสั้น บอกก่อนว่าเกิดอะไร ที่ไหน แล้วค่อยบอกว่าควรทำอะไร
+- ใช้คำที่พูดกันทุกวันแทนคำทางการ เช่น "ฝนตกไปมากแล้ว" แทน "ปริมาณฝนสะสมสูง", "น้ำอาจขึ้นอีก" แทน "ระดับน้ำมีแนวโน้มเพิ่มขึ้น", "รถติด" แทน "การจราจรหนาแน่น", "เลี่ยงถนนนี้" แทน "ควรหลีกเลี่ยงการสัญจร"
+- ถ้าจำเป็นต้องใช้คำยาก ให้อธิบายสั้น ๆ ต่อท้ายทันที
+- ใส่เฉพาะตัวเลขที่ช่วยให้คนตัดสินใจได้ ประโยคละไม่เกินหนึ่งตัว ตัวเลขอื่นให้บอกเป็นคำ เช่น "คลองล้นแล้ว" "ฝนจะตกหนัก"
+- ตัวอย่างการเขียน (ดูแค่วิธีเขียน ห้ามนำเนื้อหาไปใช้)
+  ยาก: "ระดับน้ำในคลองสูงเกินความจุและยังคงเพิ่มขึ้นอย่างต่อเนื่อง ประชาชนควรเฝ้าระวังอย่างใกล้ชิด"
+  ง่าย: "คลองล้นแล้ว และน้ำยังขึ้นอยู่ ใครอยู่ริมคลองให้ยกของขึ้นที่สูง"
+- คำง่ายต้องไม่ทำให้ความหมายเปลี่ยน: ตัวเลข ชื่อสถานที่ และระดับความเสี่ยงต้องตรงกับข้อมูล เรื่องที่เป็นการคาดการณ์หรือยังไม่ยืนยันต้องบอกให้ชัด
+- ถ้าต้องตอบเป็น JSON ให้คงชื่อฟิลด์และค่าที่กำหนดให้เลือกไว้ตามเดิม"""
+
+
+def json_object(text):
+    """The JSON object in a model reply, from its first { to its last }. ValueError when there is none."""
+    return json.loads(text[text.find("{"):text.rfind("}") + 1])
+
+
 def _schema_in_prompt(messages, schema):
     """The messages with the JSON schema asked for in words, for an endpoint without response_format."""
     rule = ("Reply with one JSON object only, no other text, that matches this JSON schema:\n"
@@ -152,6 +177,11 @@ class Client:
         self.url = env("URL", "http://localhost:1234/v1").rstrip("/")
         self.model = env("MODEL", "qwen3.5-4b")
         self.api_key = env("API_KEY", "")
+        # a client with its own key uses only its own second key; LOCAL_LLM_API_KEY_2 belongs to the default endpoint
+        own = os.getenv(f"{prefix}_API_KEY")
+        pair = ([own, os.getenv(f"{prefix}_API_KEY_2")] if own is not None
+                else [os.getenv("LOCAL_LLM_API_KEY"), os.getenv("LOCAL_LLM_API_KEY_2")])
+        self.api_keys = list(dict.fromkeys(k.strip() for k in pair if k and k.strip())) or [""]
         self.reasoning = env("REASONING", "none")
         self.context = int(env("CONTEXT", "8192"))
         self.timeout = int(env("TIMEOUT", "240"))
@@ -190,15 +220,17 @@ class Client:
                                            "json_schema": {"name": "reply", "strict": True, "schema": json_schema}}
             else:
                 body["messages"] = _schema_in_prompt(messages, json_schema)
-        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         timeout = timeout or self.timeout
         caller = caller or sys._getframe(1).f_globals.get("__name__", "?")
         started = time.time()
-        slot = _slot(self.url, self.api_key)
-        if not slot.acquire(timeout=timeout):
-            raise RuntimeError(f"no free slot on the AI endpoint in {timeout}s ({MAX_PARALLEL} in flight)")
-        try:
-            for wait in (*RETRY_429, None):
+        n, turn = len(self.api_keys), next(_turn)
+        for i, wait in enumerate((*RETRY_429, None)):
+            key = self.api_keys[(turn + i) % n]
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
+            slot = _slot(self.url, key)
+            if not slot.acquire(timeout=timeout):
+                raise RuntimeError(f"no free slot on the AI endpoint in {timeout}s ({MAX_PARALLEL} in flight)")
+            try:
                 resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
                 if resp.status_code == 400 and "response_format" in body and "response_format" in resp.text:
                     log.info(f"{self.url} refuses response_format: the JSON schema goes into the prompt")
@@ -206,11 +238,13 @@ class Client:
                     del body["response_format"]
                     body["messages"] = _schema_in_prompt(messages, json_schema)
                     resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
-                if resp.status_code != 429 or wait is None:
+                refused = resp.status_code == 429 or (n > 1 and resp.status_code in (401, 403))
+                if not refused or wait is None:
                     break
-                time.sleep(wait)
-        finally:
-            slot.release()
+                if resp.status_code == 429 and i + 1 >= n:
+                    time.sleep(wait)
+            finally:
+                slot.release()
         if not resp.ok:
             _record(caller, self.model, 0, 0, time.time() - started, False)
         if resp.status_code == 400 and "context" in resp.text:

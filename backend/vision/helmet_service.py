@@ -24,10 +24,8 @@ Assistive log, not an enforcement record: confidence and both images are kept fo
 import json
 import os
 import queue
-import sqlite3
 import threading
 import time
-from datetime import datetime
 
 import cv2
 import numpy as np
@@ -40,7 +38,8 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import PatrolStore, archive_evidence, ask_cloud_vision, clean_cache_dir
+from backend.vision.patrol_common import (Patrol, PatrolStore, AGENT_BACKOFF_S, RATE_BACKOFF_S, archive_evidence,
+                                          ask_cloud_vision)
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -67,11 +66,7 @@ MAX_PER_HOUR = int(os.getenv("HELMET_PATROL_MAX_PER_HOUR", "240"))
 HELMET_MIN_CONF = 0.7
 LOCAL_DET_CONF = 0.5
 WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
-AGENT_BACKOFF_S = 600             # after a 402/401 (credits / key) from the agent: no calls for this long
-RATE_BACKOFF_S = 60               # after a 429 (per-minute rate limit): short pause
-PENDING_RETRY_S = 300             # how often pending captures are offered to the agent again
 FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
-CACHE_KEEP_H = 48
 VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (
@@ -87,7 +82,32 @@ AGENT_PROMPT = (
 )
 
 
-class HelmetPatrol:
+class HelmetPatrol(Patrol):
+    table, api, bad_verdict = "helmet_checks", "/api/helmet", "no_helmet"
+    today_verdicts = ("helmet", "no_helmet")
+    verdict_th = VERDICT_TH
+    log = log
+
+    @property
+    def cache_dir(self):
+        return CACHE_DIR
+
+    @property
+    def archive_dir(self):
+        return ARCHIVE_DIR
+
+    @property
+    def gemini_model(self):
+        return HELMET_MODEL
+
+    @property
+    def cooldown(self):
+        return COOLDOWN
+
+    @property
+    def per_camera(self):
+        return PER_CAM
+
     def __init__(self, db_path, vision=None, scanner=None, load_models=True):
         """vision: IncidentManager-like object with .provider/.client. scanner: BmaScanner (for check_now)."""
         self.db_path = db_path
@@ -165,18 +185,6 @@ class HelmetPatrol:
         )""",
                                   "CREATE INDEX IF NOT EXISTS helmet_checks_ts ON helmet_checks(ts)", self.lock)
 
-    def _init_db(self):
-        self._store.init()
-
-    def _db(self):
-        return self._store.connect()
-
-    def _insert(self, row):
-        self._store.insert(row)
-
-    def _update(self, hid, **fields):
-        self._store.update(hid, **fields)
-
     # ------------------------------------------------------------ paths
     @staticmethod
     def crop_path(hid):
@@ -185,6 +193,10 @@ class HelmetPatrol:
     @staticmethod
     def frame_path(hid):
         return os.path.join(CACHE_DIR, f"{safe_id(hid)}_frame.jpg")
+
+    def evidence_path(self, hid):
+        """The picture a pending check still needs: the crop."""
+        return self.crop_path(hid)
 
     def provider(self):
         if HELMET_AGENT == "qwen" and local_llm.vision.enabled():
@@ -249,15 +261,12 @@ class HelmetPatrol:
         """Fetch a fresh snapshot of one camera and run the patrol on it regardless of cooldown."""
         if not self.scanner:
             return {"ok": False, "error": "no scanner"}
-        cam = next((c for c in self.scanner.cameras if str(c.get("camid")) == str(camid)), None)
+        cam = self._camera(camid)
         if not cam:
             return {"ok": False, "error": "unknown camera"}
-        raw = self.scanner.session.fetch_snapshot(str(camid), timeout=7.0)
-        if not raw:
-            return {"ok": False, "error": "camera offline"}
-        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            return {"ok": False, "error": "bad image"}
+        img, err = self._fresh_snapshot(camid)
+        if err:
+            return {"ok": False, "error": err}
         try:
             with self.scanner.infer_lock:
                 boxes = self.scanner._detect(img)
@@ -277,27 +286,6 @@ class HelmetPatrol:
         return {"ok": True, "camid": str(camid), "motorcycles": motos, "captures": ids, "message": msg}
 
     # ------------------------------------------------------------ analysis
-    def _budget_ok(self, now):
-        if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S):
-            return False
-        return self._budget.allows(now)
-
-    def _agent_reason(self, now):
-        if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S):
-            return "AI ตรวจซ้ำพักชั่วคราว: " + self.agent_error["message"]
-        return "ใช้ AI ตรวจซ้ำครบโควตาชั่วโมงนี้แล้ว"
-
-    def _worker(self):
-        while True:
-            hid, camid, cam, crop, marked = self._queue.get()
-            try:
-                self._analyse(hid, camid, cam, crop, marked)
-            except Exception as e:  # noqa: BLE001 - one bad crop must not kill the worker
-                log.warning(f"check failed {hid}: {e}")
-                self._update(hid, verdict="error", note=str(e)[:200])
-            finally:
-                self._queue.task_done()
-
     def _local_verdict(self, crop):
         """(verdict, conf) from the YOLO26x helmet detector, or None when it sees no head at all."""
         with self._det_lock:
@@ -336,24 +324,23 @@ class HelmetPatrol:
         if agent == "auto" and self._switched_off:
             return      # YOLO off: the row stays pending, no cloud call until it is switched on again
         provider = self.provider()
-        if not provider or (agent == "auto" and not self._budget_ok(now)):
+        if not provider or (agent == "auto" and not (self._budget_ok(now) and self._budget.try_spend(now))):
             reason = self._agent_reason(now) if provider else "ไม่มี AI ตรวจซ้ำ"
             self._settle_without_agent(hid, camid, cam, crop, marked, local, reason, provider or "none")
             return
         jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
         hint = f" A local detector suspects no helmet ({local[1]:.0%})." if local else ""
         context = f"Camera: {cam.get('title') or camid}, Bangkok. One motorcycle crop from a 352x288 CCTV frame.{hint}"
-        self._budget.spend(now)
+        if agent != "auto":
+            self._budget.spend(now)   # operator-forced (reanalyse): recorded whatever the cap says
         try:
             text = self._ask(jpeg, context)
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            if "429" in msg or "RATE_LIMIT" in msg:
-                self.agent_error = {"ts": now, "message": "เรียกใช้ถี่เกินไป", "for": RATE_BACKOFF_S}
+            kind = self._note_agent_error(msg, now)
+            if kind == "rate":
                 log.info(f"cloud agent rate-limited, pausing {RATE_BACKOFF_S}s")
-            elif any(k in msg for k in ("402", "401", "400", "RESOURCE_EXHAUSTED", "credits", "API key")):
-                short = "โควตา AI หมด" if ("402" in msg or "credits" in msg or "RESOURCE_EXHAUSTED" in msg) else "ตั้งค่า AI ไม่ถูกต้อง"
-                self.agent_error = {"ts": now, "message": short, "for": AGENT_BACKOFF_S}
+            elif kind == "quota":
                 log.info(f"cloud agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
             else:
                 log.warning(f"cloud agent error: {msg[:160]}")
@@ -364,8 +351,7 @@ class HelmetPatrol:
 
     def _apply_verdict(self, hid, camid, cam, crop, marked, text, source):
         now = time.time()
-        start, end = text.find("{"), text.rfind("}")
-        v = json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+        v = self._reply_json(text)
         riders = int(v.get("riders", 0) or 0)
         bad = int(v.get("no_helmet", 0) or 0)
         conf = float(v.get("confidence", 0) or 0)
@@ -378,19 +364,6 @@ class HelmetPatrol:
             self._update(hid, verdict="helmet", source=source, riders=riders, no_helmet=bad, confidence=round(conf, 2), note=note)
         else:
             self._update(hid, verdict="unclear", source=source, riders=riders, no_helmet=bad, confidence=round(conf, 2), note=note)
-
-    def _row(self, hid):
-        with self.lock:
-            conn = self._db()
-            row = conn.execute("SELECT * FROM helmet_checks WHERE id = ?", (hid,)).fetchone()
-            conn.close()
-        if not row:
-            return None
-        r = dict(row)
-        r["verdict_th"] = VERDICT_TH.get(r["verdict"], r["verdict"])
-        r["box"] = json.loads(r["box"]) if r.get("box") else None
-        r["crop"], r["frame"] = f"/api/helmet/{hid}/crop", f"/api/helmet/{hid}/frame"
-        return r
 
     def reanalyse(self, hid, agent="cloud"):
         """Second opinion on a saved capture from the page. Runs inline (a few seconds) and returns the row."""
@@ -405,8 +378,7 @@ class HelmetPatrol:
         if agent != "local" and not self.provider():
             return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen/Gemini/Claude)"}
         camid = row["camid"]
-        cam = next((c for c in (self.scanner.cameras if self.scanner else []) if str(c.get("camid")) == camid), None) \
-            or {"camid": camid, "title": row["title"], "district": row["district"]}
+        cam = self._camera(camid, row)
         crop = cv2.imdecode(np.fromfile(crop_p, np.uint8), cv2.IMREAD_COLOR)
         marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR) if os.path.exists(frame_p) else crop
         try:
@@ -415,42 +387,6 @@ class HelmetPatrol:
             self._update(hid, verdict="error", note=str(e)[:200])
             return {"ok": False, "error": str(e)[:200]}
         return {"ok": True, "item": self._row(hid)}
-
-    def _resume_pending(self):
-        """Every PENDING_RETRY_S, ask the agent again about pending captures (left by a restart, or flagged by
-        the local detector while the agent was over budget or not answering), newest first, within budget."""
-        time.sleep(20)   # let the cloud client / local model come up first
-        while True:
-            if not self._switched_off and self.provider() and self._budget_ok(time.time()):
-                with self.lock:
-                    conn = self._db()
-                    ids = [r["id"] for r in conn.execute(
-                        "SELECT id FROM helmet_checks WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
-                        (int(time.time() - CACHE_KEEP_H * 3600),))]
-                    conn.close()
-                for hid in ids:
-                    if not self._budget_ok(time.time()):
-                        break
-                    if os.path.exists(self.crop_path(hid)):
-                        self.reanalyse(hid, "auto")
-            time.sleep(PENDING_RETRY_S)
-
-    def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
-        """Re-run captures without a firm verdict (unclear / error / pending) through the cloud agent or the local detector, sequentially."""
-        verdicts = "('unclear','error','pending')"
-        with self.lock:
-            conn = self._db()
-            ids = [r["id"] for r in conn.execute(
-                f"SELECT id FROM helmet_checks WHERE ts >= ? AND verdict IN {verdicts} ORDER BY ts DESC LIMIT ?",
-                (int(time.time() - hours * 3600), limit))]
-            conn.close()
-        ids = [h for h in ids if os.path.exists(self.crop_path(h))]
-
-        def run():
-            for hid in ids:
-                self.reanalyse(hid, agent)
-        threading.Thread(target=run, daemon=True).start()
-        return {"ok": True, "queued": len(ids), "agent": agent}
 
     def _settle_local(self, hid, camid, cam, crop, marked, local):
         """Verdict from the local helmet detector alone (reanalyse with agent=local): no API call at all."""
@@ -492,83 +428,15 @@ class HelmetPatrol:
 
     # ------------------------------------------------------------ API
     def status(self):
-        now = time.time()
-        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            today = {r["verdict"]: r["n"] for r in conn.execute(
-                "SELECT verdict, COUNT(*) n FROM helmet_checks WHERE ts >= ? GROUP BY verdict", (day0,))}
-            total_no_helmet = conn.execute("SELECT COUNT(*) FROM helmet_checks WHERE verdict = 'no_helmet'").fetchone()[0]
-            conn.close()
-        return {
-            "updated": int(now), "enabled": self.enabled(), "agent": self.provider() or "off",
-            "agent_model": local_llm.vision.model if self.provider() == "qwen"
-            else HELMET_MODEL if self.provider() == "gemini"
-            else (os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5") if self.provider() else None),
-            "local_detector": os.path.basename(LOCAL_DET_PATH) if self.local_det is not None else None,
-            "archive_dir": ARCHIVE_DIR, "archive_ok": os.path.isdir(os.path.dirname(ARCHIVE_DIR.rstrip("/\\"))),
-            "calls_last_hour": self._budget.used(now), "calls_per_hour_max": MAX_PER_HOUR, "queue": self._queue.qsize(),
-            "agent_error": (self.agent_error["message"] if self.agent_error and now - self.agent_error["ts"] < self.agent_error.get("for", AGENT_BACKOFF_S) else None),
-            "last_check": self.last_check, "cooldown_s": COOLDOWN, "per_camera": PER_CAM, "min_box_h": MIN_BOX_H,
-            "today": {"captures": sum(today.values()), "pending": today.get("pending", 0), "helmet": today.get("helmet", 0),
-                      "no_helmet": today.get("no_helmet", 0),
-                      "unclear": today.get("unclear", 0) + today.get("error", 0)},
-            "total_no_helmet": total_no_helmet,
-        }
+        s = super().status()
+        s.update({"local_detector": os.path.basename(LOCAL_DET_PATH) if self.local_det is not None else None,
+                  "min_box_h": MIN_BOX_H})
+        return s
 
-    def recent(self, hours=24, verdict=None, camid=None, limit=200):
-        q, args = "SELECT * FROM helmet_checks WHERE ts >= ?", [int(time.time() - hours * 3600)]
-        if verdict:
-            q += " AND verdict = ?"
-            args.append(verdict)
-        if camid:
-            q += " AND camid = ?"
-            args.append(str(camid))
-        q += " ORDER BY ts DESC LIMIT ?"
-        args.append(limit)
-        with self.lock:
-            conn = self._db()
-            rows = [dict(r) for r in conn.execute(q, args)]
-            conn.close()
-        for r in rows:
-            r["verdict_th"] = VERDICT_TH.get(r["verdict"], r["verdict"])
-            r["box"] = json.loads(r["box"]) if r.get("box") else None
-            r["crop"] = f"/api/helmet/{r['id']}/crop"
-            r["frame"] = f"/api/helmet/{r['id']}/frame"
-        return {"updated": int(time.time()), "hours": hours, "items": rows}
+    def _camera_fields(self, cid, live):
+        return {"motorcycles": live.get("motorcycles") or 0}
 
     def cameras(self):
-        """Every BMA camera with its live motorcycle count and today's patrol result."""
-        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            stats = {}
-            for r in conn.execute("SELECT camid, verdict, COUNT(*) n, MAX(ts) last FROM helmet_checks WHERE ts >= ? GROUP BY camid, verdict", (day0,)):
-                s = stats.setdefault(r["camid"], {"captures": 0, "no_helmet": 0, "last": 0})
-                s["captures"] += r["n"]
-                if r["verdict"] == "no_helmet":
-                    s["no_helmet"] += r["n"]
-                s["last"] = max(s["last"], r["last"] or 0)
-            conn.close()
-        latest = {str(c.get("camid")): c for c in (self.scanner.db.get_all_latest() if self.scanner else [])}
-        items = []
-        for cam in (self.scanner.cameras if self.scanner else []):
-            cid = str(cam.get("camid"))
-            live = latest.get(cid, {})
-            s = stats.get(cid, {"captures": 0, "no_helmet": 0, "last": 0})
-            items.append({"camid": cid, "title": cam.get("title") or cam.get("short_title") or cid, "district": cam.get("district"),
-                          "status": live.get("status") or "unknown", "motorcycles": live.get("motorcycles") or 0,
-                          "total": live.get("total") or 0, "captures": s["captures"], "no_helmet": s["no_helmet"], "last": s["last"]})
-        items.sort(key=lambda c: (-c["no_helmet"], -c["captures"], -c["motorcycles"]))
-        return {"updated": int(time.time()), "total": len(items), "items": items}
-
-    # ------------------------------------------------------------ housekeeping
-    def _cleanup_loop(self):
-        while True:
-            time.sleep(1800)
-            cutoff = time.time() - CACHE_KEEP_H * 3600
-            try:
-                clean_cache_dir(CACHE_DIR, cutoff)
-                self._store.delete_older(cutoff, "no_helmet")   # the no-helmet log stays forever
-            except (OSError, sqlite3.Error) as e:
-                log.warning(f"cleanup failed: {e}")   # keep the thread alive for the next round
+        out = super().cameras()
+        out["items"].sort(key=lambda c: (-c["no_helmet"], -c["captures"], -c["motorcycles"]))
+        return out

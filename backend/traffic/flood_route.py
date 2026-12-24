@@ -27,6 +27,7 @@ import urllib.parse
 
 import requests
 
+from backend.core.geo import flat_km as km
 from backend.core.instance import CACHE_DIR
 from backend.core.log import get_logger
 
@@ -65,11 +66,6 @@ ALIASES = {
 _FILLER = re.compile(r"^(แถว|ย่าน|ที่|บริเวณ|ตรง|ไปที่|ไป|จาก)\s*|\s*(หน่อย|ครับ|ค่ะ|คะ|นะ|ด้วย)$")
 HERE = ("ที่นี่", "ตรงนี้", "ตำแหน่งฉัน", "ตำแหน่งของฉัน", "ตำแหน่งปัจจุบัน", "ที่อยู่ตอนนี้", "here")
 
-
-def km(lat1, lng1, lat2, lng2):
-    dlat = (lat2 - lat1) * 110.57
-    dlng = (lng2 - lng1) * 111.32 * math.cos(math.radians((lat1 + lat2) / 2))
-    return math.hypot(dlat, dlng)
 
 
 def decode(shape, precision=6):
@@ -164,7 +160,9 @@ def _road_key(name):
 # ---------------------------------------------------------------- flood sources
 def sensor_spots(status):
     """BMA road sensors, from FloodRoads.status(): its wet stations (key "wet"), to avoid when deep enough to
-    stop a car, otherwise only mentioned."""
+    stop a car, otherwise only mentioned. No live station raises: gather then names the source as missing."""
+    if status.get("stale"):
+        raise RuntimeError("no live road sensor")
     return [{"lat": s["lat"], "lng": s["lng"], "name": s.get("short_name") or s.get("road") or s.get("name"),
              "source": "เซ็นเซอร์น้ำ กทม.", "depth_cm": s.get("level_cm"), "avoid": s.get("status") == "flood"}
             for s in status["wet"] if s.get("lat") and s.get("lng")]

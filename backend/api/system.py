@@ -8,9 +8,10 @@ import threading
 import time
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from backend.core import access_guard
 from backend.core.instance import DATA_DIR, IS_STAGE, PORT
 from backend.core.env_flags import flag_on
 from backend.vision.yolo_switch import gpu_memory
@@ -79,10 +80,11 @@ def healthz():
 
 
 @router.get("/api/health")
-def health():
+def health(request: Request):
     """One call for a watchdog: 200 + ok=true when the scanner ran recently and the detector answers.
     Returns 503 when the BMA scan is stale (> 3 cycles) so an external monitor can restart the server."""
     now = time.time()
+    trusted = access_guard.is_trusted(request)
     scan, scan_age, scan_ok = _scan_state(now)
     gpu = None
     mem = gpu_memory()      # nvidia-smi until torch has its own CUDA context: no context made for a health poll
@@ -97,7 +99,9 @@ def health():
         gpu = {"name": name, **mem}
     try:
         disk = shutil.disk_usage(os.getenv("BMA_DATA_DIR", DATA_DIR))
-        data_disk = {"path": os.getenv("BMA_DATA_DIR", DATA_DIR), "free_gb": round(disk.free / 2**30, 1), "total_gb": round(disk.total / 2**30, 1)}
+        data_disk = {"free_gb": round(disk.free / 2**30, 1), "total_gb": round(disk.total / 2**30, 1)}
+        if trusted:
+            data_disk["path"] = os.getenv("BMA_DATA_DIR", DATA_DIR)
     except OSError:
         data_disk = None
     hs = helmet.status()
@@ -111,7 +115,7 @@ def health():
         "wrongway": {"enabled": wrongway.enabled(), "queue": wrongway._queue.qsize()},
         "gpu": gpu, "data_disk": data_disk,
         "db_mb": round(os.path.getsize(os.path.join(DATA_DIR, "vehicle_counts.db")) / 2**20, 1),
-        "instance": {"port": PORT, "stage": IS_STAGE, "data_dir": DATA_DIR},
+        "instance": {"port": PORT, "stage": IS_STAGE, **({"data_dir": DATA_DIR} if trusted else {})},
     }
     return JSONResponse(body, status_code=200 if body["ok"] else 503)
 

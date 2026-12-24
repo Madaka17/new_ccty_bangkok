@@ -8,6 +8,7 @@ from backend.core.response_cache import cached_json
 from backend.water import water_service, weather_now, wind_field
 from backend.water.air_forecast import air_forecast
 from backend.water.air_service import air
+from backend.water.road_air import road_air
 from backend.water.flood_feeds import tmd_warnings
 from backend.water.nasa_feeds import nasa_feeds
 
@@ -29,6 +30,11 @@ def air_stations(request: Request):
     """PM2.5 / AQI per monitoring station in Bangkok + surrounding provinces (Air4Thai)."""
     return cached_json(request, ("air/stations",), air.status)
 
+@router.get("/api/air/national")
+def air_national(request: Request):
+    """PM2.5 for every station in Thailand (Air4Thai) for the map, and the 24 h mean per province."""
+    return cached_json(request, ("air/national",), air.national)
+
 @router.get("/api/air/forecast")
 def air_forecast_route(request: Request):
     """PM2.5 outlook for today, tomorrow and the day after, scaled to the live stations (air_forecast.py).
@@ -36,6 +42,13 @@ def air_forecast_route(request: Request):
     if air_forecast.status() is None:
         return JSONResponse(status_code=202, content={"ready": False})
     return cached_json(request, ("air/forecast",), air_forecast.status)
+
+@router.get("/api/air/roads")
+def air_roads(request: Request):
+    """PM2.5 per main road in Bangkok: now, 24 h means and a 48 h forecast (road_air.py). 202 until the first read."""
+    if road_air.status() is None:
+        return JSONResponse(status_code=202, content={"ready": False})
+    return cached_json(request, ("air/roads",), road_air.status)
 
 @router.get("/api/nasa/fires")
 def nasa_fires():
@@ -57,7 +70,7 @@ def weather_now_at(lat: float = Query(None), lng: float = Query(None)):
     try:
         return weather_now.get(lat, lng)
     except Exception as e:  # noqa: BLE001 - upstream down
-        raise HTTPException(status_code=502, detail=f"weather: {str(e)[:120]}")
+        raise HTTPException(status_code=502, detail=f"weather: {str(e)[:120]}") from None
 
 @router.get("/api/weather/warnings")
 def weather_warnings():

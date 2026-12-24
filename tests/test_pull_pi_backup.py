@@ -58,14 +58,18 @@ def fake_opener(payload):
 # ---- ssh command builder ----
 
 def test_build_ssh_args_has_key_batchmode_timeout_host_and_command():
-    cfg = {"PI_HOST": "test@192.168.1.109", "PI_KEY": r"C:\Users\u\.ssh\bkkpi_ed25519"}
+    cfg = {"PI_HOST": "test@192.168.1.129", "PI_KEY": r"C:\Users\u\.ssh\bkkpi_ed25519"}
     args = pull.build_ssh_args(cfg, "ls -1d /x/20*")
     assert args[0] == "ssh"
     assert args[args.index("-i") + 1] == r"C:\Users\u\.ssh\bkkpi_ed25519"
     assert "BatchMode=yes" in args
     assert "ConnectTimeout=15" in args
-    assert args[-2] == "test@192.168.1.109"
+    assert args[-2] == "test@192.168.1.129"
     assert args[-1] == "ls -1d /x/20*"
+
+
+def test_load_config_default_host_is_acer():
+    assert pull.load_config({})["PI_HOST"] == "test@192.168.1.129"
 
 
 # ---- picking the newest backup ----

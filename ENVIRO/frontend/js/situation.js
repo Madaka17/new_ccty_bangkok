@@ -795,7 +795,7 @@ function paintMap(data){
   const you = resolveYouLocation(data);
   if(ev){
     L.marker([ev.lat, ev.lng], {icon: epicenterIcon()})
-      .bindPopup(`<b>${ev.id}</b><br>ศูนย์กลาง M${ev.magnitude} ลึก ${ev.depth} กม.<br>${ev.place}<br><span style="color:#8a94a6;">เหตุการณ์จำลองของ ENVIRO</span>`)
+      .bindPopup(`<b>${ev.id}</b><br>ศูนย์กลาง M${ev.magnitude} ลึก ${ev.depth} กม.<br>${ev.place}<br><span style="color:var(--ink-note);">เหตุการณ์จำลองของ ENVIRO</span>`)
       .addTo(mapLayer);
     startRipple(ev, data.vp_km_s, data.vs_km_s, you ? you.lat : null, you ? you.lng : null);
     autoFitMapToEvent(ev, you);

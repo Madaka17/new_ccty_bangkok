@@ -33,3 +33,33 @@ def test_offline_air_reply_has_outlook(monkeypatch):
     from backend.agents import chat_offline as offline
     reply = offline.rule_based_reply(None, "ฝุ่นวันนี้เป็นยังไง", None, {"air": {"items": []}, "air_forecast": FORECAST})
     assert "พรุ่งนี้" in reply
+
+
+def test_air_context_header_says_24h_mean():
+    lines = ctx.air_context(STATIONS, "ฝุ่นวันนี้")
+    assert "เฉลี่ย 24 ชม." in lines[0]
+    assert "รายชั่วโมง" not in lines[0]
+
+
+def test_air_context_latest_hour_after_outlook():
+    import time
+    air = {**STATIONS, "bkk_1h": {"pm25": 33.3, "points": 4, "ts": int(time.time()) - 600}}
+    lines = ctx.air_context(air, "ฝุ่นวันนี้", forecast=FORECAST)
+    assert lines[1].startswith("ฝุ่นคาดการณ์ กทม. (ค่าประมาณ)")
+    assert lines[2].startswith("ชั่วโมงล่าสุด กทม. 33.3 µg/m³")
+    assert "จาก 4 สถานี" in lines[2]
+
+
+def test_air_context_station_shows_latest_hour_only_when_recent():
+    import time
+    now = int(time.time())
+    air = {**STATIONS, "items": [
+        {"name": "สถานี 1", "area": "เขต 1", "province": "กรุงเทพมหานคร", "pm25": 20, "label": "ดี",
+         "pm25_1h": 35, "pm25_1h_ts": now - 600},
+        {"name": "สถานี 2", "area": "เขต 2", "province": "กรุงเทพมหานคร", "pm25": 21, "label": "ดี",
+         "pm25_1h": 36, "pm25_1h_ts": now - 4 * 3600},
+    ]}
+    text = "\n".join(ctx.air_context(air, "ฝุ่น"))
+    assert "PM2.5 เฉลี่ย 24 ชม. 20 µg/m³ ดี (ชั่วโมงล่าสุด 35)" in text
+    assert "PM2.5 เฉลี่ย 24 ชม. 21 µg/m³ ดี\n" in text + "\n"
+    assert "ชั่วโมงล่าสุด 36" not in text

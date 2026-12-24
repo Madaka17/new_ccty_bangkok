@@ -29,7 +29,6 @@ BKK_TZ = timezone(timedelta(hours=7))
 POLL_SECONDS = 60
 PAGES = 2            # 10 events per page
 MAX_KEEP = 200
-DETAIL_TIMEOUT = 20
 
 KINDS = (
     ("flood", ("น้ำท่วม", "น้ำขัง", "น้ำรอระบาย")),

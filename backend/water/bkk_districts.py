@@ -21,7 +21,6 @@ the computed figures and reasons.
 Served by /api/flood/bkk-districts.
 """
 import json
-from backend.core.atomic_file import write_json_atomic
 import os
 import threading
 import time
@@ -29,15 +28,17 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
-from backend.agents.flood_agent import ZONE_DISTRICTS
 from backend.core import local_llm
+from backend.agents.flood_agent import ZONE_DISTRICTS
 from backend.core.instance import BASE_DIR
+from backend.water.ai_report import AiReporter
 from backend.water.water_service import OPEN_METEO, _num
 from backend.core.log import get_logger
 
 log = get_logger("BkkDistricts")
 
 REFRESH_SECONDS = int(os.getenv("BKK_DISTRICTS_SECONDS", "1800"))
+FORECAST_MAX_AGE = 12 * 3600   # an older Open-Meteo forecast is not shown or scored
 RAIN_TTL = 3 * 3600          # Open-Meteo for 50 places: about 400 location-calls a day at this rate
 AI_MAX_AGE = int(os.getenv("BKK_DISTRICTS_AI_MAX_AGE", "10800"))
 REPORT_HOURS = 12
@@ -52,14 +53,14 @@ LEVELS = (("high", 60, "เสี่ยงสูง"), ("medium", 35, "ปาน
 
 PROMPT = """คุณคือนักวิเคราะห์น้ำท่วมของกรุงเทพมหานคร อ่านข้อมูลน้ำรายเขตที่แนบมา แล้วเขียน JSON ตาม schema:
 - overview: ภาพรวมทั้งกรุงเทพฯ 3-4 ประโยค เขตไหนน่าห่วง น้ำในคลองและแม่น้ำเป็นอย่างไร ฝนจะตกเพิ่มไหม
-- districts: ทุกเขตในข้อมูล summary: 1-2 ประโยค บอกปริมาณน้ำในเขตนั้น (คลองเต็มกี่ % แม่น้ำห่างตลิ่งเท่าไร น้ำบนถนน ฝน)
-  และแนวโน้มว่าจะขึ้นหรือลด advice: คำแนะนำ 1 ประโยคสั้น (เขตปกติให้เว้นว่างได้)
+- districts: ทุกเขตในข้อมูล summary: 1-3 ประโยคสั้น บอกเรื่องน้ำที่น่าห่วงที่สุดในเขตนั้น 1-2 เรื่อง (คลอง แม่น้ำ น้ำบนถนน หรือฝน)
+  และบอกว่าน้ำกำลังขึ้นหรือลด advice: คำแนะนำ 1 ประโยคสั้น (เขตปกติให้เว้นว่างได้)
 ข้อมูลแต่ละเขต: score = คะแนนเสี่ยงที่คำนวณไว้ (60 ขึ้นไป สูง, 35-59 ปานกลาง, 15-34 เฝ้าระวัง), canals = คลอง (จำนวนจุดวัด, ล้นตลิ่ง, ใกล้ล้น,
 คลองที่เต็มที่สุดกี่ %, กำลังขึ้นกี่จุด), main = จุดวัดน้ำหลักที่ใกล้ตลิ่งที่สุด (ต่ำกว่าตลิ่งกี่ เมตร ติดลบ = ล้น), road_cm = น้ำบนถนนลึกสุด,
 rain24 = ฝน 24 ชม. ที่ตกแล้ว, rain_next24 / rain_3d = ฝนพยากรณ์, reports = คนแจ้งน้ำท่วมผ่าน Traffy
 หลักการ
 - ใช้ชื่อสถานที่ และตัวเลขจากข้อมูลที่แนบมาเท่านั้น ห้ามแต่งตัวเลขหรือสถานที่
-- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ"""
+- ภาษาไทยง่าย ๆ ประโยคสั้น ข้อความล้วน ไม่ใช้ Markdown ไม่ใส่ชื่อฟิลด์ภาษาอังกฤษ""" + local_llm.PLAIN_THAI
 
 SCHEMA = {
     "type": "object",
@@ -88,6 +89,49 @@ def middles():
         ring = g["coordinates"][0] if g["type"] == "Polygon" else max((poly[0] for poly in g["coordinates"]), key=len)
         out[name] = (sum(c[1] for c in ring) / len(ring), sum(c[0] for c in ring) / len(ring))
     return out
+
+
+_OUTLINE = None     # [(min_lat, min_lng, max_lat, max_lng, ring)] for each Bangkok district, read once
+
+
+def _outline():
+    global _OUTLINE
+    if _OUTLINE is None:
+        with open(GEO_FILE, encoding="utf-8") as f:
+            feats = json.load(f)["features"]
+        out = []
+        for ft in feats:
+            if ft["properties"].get("pro_code") != "10":
+                continue
+            g = ft["geometry"]
+            polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+            for poly in polys:
+                ring = poly[0]                      # [lng, lat] pairs, the outer ring
+                lngs, lats = [c[0] for c in ring], [c[1] for c in ring]
+                out.append((min(lats), min(lngs), max(lats), max(lngs), ring))
+        _OUTLINE = out
+    return _OUTLINE
+
+
+def _inside(lng, lat, ring):
+    """Ray casting: is (lng, lat) inside the polygon ring?"""
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = ring[i][0], ring[i][1]
+        xj, yj = ring[j][0], ring[j][1]
+        if (yi > lat) != (yj > lat) and lng < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def in_bangkok(lat, lng):
+    """True when the point is inside one of Bangkok's 50 district outlines (local file, no network)."""
+    for min_lat, min_lng, max_lat, max_lng, ring in _outline():
+        if min_lat <= lat <= max_lat and min_lng <= lng <= max_lng and _inside(lng, lat, ring):
+            return True
+    return False
 
 
 def rain_forecast(points):
@@ -142,7 +186,7 @@ def score(d):
     if d["rain24"] >= 35:
         s += 15 if d["rain24"] >= 90 else 8
         why.append(f"ฝน 24 ชม. {d['rain24']:.0f} มม.")
-    if d["rain_next24"] >= 35:
+    if d["rain_next24"] is not None and d["rain_next24"] >= 35:
         s += 15 if d["rain_next24"] >= 70 else 8
         why.append(f"คาดฝน 24 ชม. ข้างหน้า {d['rain_next24']:.0f} มม.")
     if d["reports"] >= 3:
@@ -168,7 +212,9 @@ def build(water, roads, rain, reports, forecast, river_outlook):
         canals = [w for w in gs if w["kind"] == "canal"]
         rivers = [w for w in gs if w["kind"] == "river"]
         full = max(canals, key=lambda w: w.get("storage_pct") or 0, default=None)
-        wet = sorted((x for x in roads if x.get("district") == name and (x.get("level_cm") or 0) > 0), key=lambda x: -(x.get("level_cm") or 0))
+        # roads None: no live road sensor, so no road figure (not 0 wet roads)
+        wet = None if roads is None else sorted((x for x in roads if x.get("district") == name and (x.get("level_cm") or 0) > 0),
+                                                key=lambda x: -(x.get("level_cm") or 0))
         rmm = [r.get("rain_24h") or 0 for r in rain if r.get("province") == "กรุงเทพมหานคร" and r.get("district") == name]
         closest = min((w for w in rivers if w.get("diff_bank") is not None), key=lambda w: w["diff_bank"], default=None)
         d = {
@@ -182,9 +228,10 @@ def build(water, roads, rain, reports, forecast, river_outlook):
             "river": {"gauges": [{"name": w["name"], "below_bank": w.get("diff_bank")} for w in rivers],
                       "below_bank": closest["diff_bank"] if closest else None, "closest": closest["name"] if closest else None,
                       "outlook_over": name in RIVERSIDE and over_bank_7d},
-            "road_cm": wet[0]["level_cm"] if wet else 0,
-            "roads": [{"name": x.get("short_name") or x.get("name"), "cm": x.get("level_cm")} for x in wet[:4]],
-            "rain24": max(rmm, default=0), "rain_next24": (forecast.get(name) or (0, 0))[0], "rain_3d": (forecast.get(name) or (0, 0))[1],
+            "road_cm": (wet[0]["level_cm"] if wet else 0) if wet is not None else None,
+            "roads": None if wet is None else [{"name": x.get("short_name") or x.get("name"), "cm": x.get("level_cm")} for x in wet[:4]],
+            "rain24": max(rmm, default=0), "rain_next24": (forecast.get(name) or (None, None))[0],
+            "rain_3d": (forecast.get(name) or (None, None))[1],
             "reports": sum(1 for r in reports if r.get("district") == name and now - (r.get("ts") or 0) <= REPORT_HOURS * 3600),
         }
         d["score"], d["why"] = score(d)
@@ -194,7 +241,13 @@ def build(water, roads, rain, reports, forecast, river_outlook):
     return out
 
 
-class BkkDistricts:
+class BkkDistricts(AiReporter):
+    first_wait = 120  # let the water map and the road sensors make their first answers
+    interval = REFRESH_SECONDS
+    ai_max_age = AI_MAX_AGE
+    facts_label = "ข้อมูลน้ำรายเขต"
+    log = log
+
     def __init__(self, data_dir, sources):
         """sources: callables water() -> get_map(), roads() -> flood_roads.status(), rain() -> rain gauges,
         reports() -> Traffy items, river() -> north_route Nonthaburi-Bangkok days."""
@@ -225,14 +278,16 @@ class BkkDistricts:
             except Exception as e:  # noqa: BLE001 - the observed rain still counts
                 log.info(f"rain forecast: {e}")
         water = (self._get("water", {}) or {}).get("water") or []
-        roads = (self._get("roads", {}) or {}).get("wet") or []
-        rows = build(water, roads, self._get("rain", []), self._get("reports", []), self.forecast, self._get("river", []))
+        road_src = self._get("roads", {}) or {}
+        roads = None if not road_src or road_src.get("stale") else road_src.get("wet") or []
+        forecast = self.forecast if time.time() - self.forecast_at <= FORECAST_MAX_AGE else {}
+        rows = build(water, roads, self._get("rain", []), self._get("reports", []), forecast, self._get("river", []))
         data = {"updated_at": int(time.time()), "districts": rows,
                 "counts": {k: sum(d["level"] == k for d in rows) for k, _, _ in LEVELS},
                 "totals": {"canals": sum(d["canals"]["count"] for d in rows), "canal_overflow": sum(d["canals"]["overflow"] for d in rows),
-                           "canal_high": sum(d["canals"]["high"] for d in rows), "roads_wet": sum(len(d["roads"]) for d in rows),
+                           "canal_high": sum(d["canals"]["high"] for d in rows), "roads_wet": None if roads is None else sum(len(d["roads"]) for d in rows),
                            "rain24_max": max((d["rain24"] for d in rows), default=0),
-                           "rain_next24_max": max((d["rain_next24"] for d in rows), default=0)},
+                           "rain_next24_max": max((d["rain_next24"] for d in rows if d["rain_next24"] is not None), default=None)},
                 "zones": list(ZONE_DISTRICTS)}
         with self.lock:
             self.data, self.error = data, None
@@ -245,12 +300,6 @@ class BkkDistricts:
         if not d.get("districts"):
             return
         sig = json.dumps([(x["district"], x["level"]) for x in d["districts"] if x["level"] != "normal"], ensure_ascii=False)
-        if sig == self.ai_sig and time.time() - (self.ai.get("generated_at") or 0) < AI_MAX_AGE:
-            return
-        if not local_llm.default.enabled():
-            with self.lock:
-                self.ai_error = "ยังไม่ได้ตั้งค่าโมเดล AI (LOCAL_LLM_MODEL)"
-            return
         facts = [{
             "district": x["district"], "zone": x["zone"], "score": x["score"], "why": x["why"],
             "canals": {k: x["canals"][k] for k in ("count", "overflow", "high", "rising")}
@@ -259,56 +308,21 @@ class BkkDistricts:
             "chao_phraya_over_in_7d": x["river"]["outlook_over"] or None,
             "road_cm": x["road_cm"] or None, "rain24": x["rain24"] or None, "rain_next24": x["rain_next24"] or None,
             "rain_3d": x["rain_3d"] or None, "reports": x["reports"] or None,
+            # no live road sensor: the model must not read the absence of water as a dry road
+            **({"road_sensors": "ไม่มีข้อมูลเครื่องวัดน้ำบนถนน"} if x["roads"] is None else {}),
         } for x in d["districts"]]
-        with self.lock:
-            self.ai_running = True
-        started = time.time()
-        prompt = (f"ข้อมูลน้ำรายเขต (JSON):\n{json.dumps(facts, ensure_ascii=False, separators=(',', ':'))}\n\n"
-                  f"เวลาปัจจุบัน {datetime.now().strftime('%Y-%m-%d %H:%M')} (เวลาไทย)\nส่งเป็น JSON ตาม schema เท่านั้น")
-        try:
-            text = local_llm.default.chat([{"role": "system", "content": PROMPT}, {"role": "user", "content": prompt}],
-                                          max_tokens=9000, temperature=0.2, json_schema=SCHEMA)
-            r = json.loads(text[text.find("{"):text.rfind("}") + 1])
-        except Exception as e:  # noqa: BLE001 - model down or bad JSON: keep the last report
-            with self.lock:
-                self.ai_error, self.ai_running = f"{local_llm.default.model}: {str(e)[:160]}", False
-            log.warning(f"model failed: {e}")
-            return
-        ai = {"overview": r.get("overview") or "",
-              "districts": {x["district"]: {"summary": x.get("summary") or "", "advice": x.get("advice") or ""}
-                            for x in r.get("districts") or [] if x.get("district") in ZONE_OF},
-              "model": local_llm.default.model, "generated_at": int(time.time()), "took_s": round(time.time() - started, 1)}
-        with self.lock:
-            self.ai, self.ai_sig, self.ai_error, self.ai_running = ai, sig, None, False
-        self._save()
+        def build():
+            r = self._ask(PROMPT, facts, SCHEMA, 9000)
+            return {"overview": r.get("overview") or "",
+                    "districts": {x["district"]: {"summary": x.get("summary") or "", "advice": x.get("advice") or ""}
+                                  for x in r.get("districts") or [] if x.get("district") in ZONE_OF}}
+        self._write_ai(sig, build)
 
-    def _save(self):
-        with self.lock:
-            data = {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "forecast": self.forecast, "forecast_at": self.forecast_at}
-        try:
-            write_json_atomic(self.path, data, ensure_ascii=False)
-        except OSError as e:
-            log.warning(f"save failed: {e}")
+    def _state(self):
+        return {"data": self.data, "ai": self.ai, "ai_sig": self.ai_sig, "forecast": self.forecast, "forecast_at": self.forecast_at}
 
     def status(self):
         with self.lock:
             return {**self.data, "ai": self.ai, "ai_error": self.ai_error, "ai_running": self.ai_running,
                     "error": self.error, "interval_s": REFRESH_SECONDS}
 
-    def _loop(self):
-        time.sleep(120)   # let the water map and the road sensors make their first answers
-        while True:
-            try:
-                self.refresh()
-            except Exception as e:  # noqa: BLE001 - keep the last good answer
-                with self.lock:
-                    self.error = str(e)[:200]
-                log.warning(f"refresh failed: {e}")
-            try:
-                self.analyse()
-            except Exception as e:  # noqa: BLE001 - keep the timer alive
-                log.warning(f"analysis failed: {e}")
-            time.sleep(REFRESH_SECONDS)
-
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="BkkDistricts").start()

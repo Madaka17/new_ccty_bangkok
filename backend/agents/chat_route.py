@@ -2,7 +2,6 @@
 Route questions ("จากบางนาไปสีลม", "ไปลาดกระบังทางไหนดี"): read the start and the destination from the conversation
 and plan the trip with flood_route.FloodRouter. Moved out of chat_service.py (Oct 2026).
 """
-import json
 import re
 
 from backend.core import local_llm
@@ -45,7 +44,7 @@ def extract_trip(history):
     try:
         raw = llm.chat([{"role": "system", "content": TRIP_PROMPT}, {"role": "user", "content": convo}],
                        max_tokens=120, temperature=0, json_schema=TRIP_SCHEMA, timeout=40)
-        got = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
+        got = local_llm.json_object(raw)
         return (got.get("origin") or "").strip(), (got.get("destination") or "").strip()
     except Exception as e:  # noqa: BLE001 - keep what the pattern read
         log.warning(f"trip extraction failed: {str(e)[:160]}")

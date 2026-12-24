@@ -321,6 +321,11 @@ class ViolationMonitor:
         return out
 
     # ------------------------------------------------------------ per-frame hook
+    def forget(self, camid):
+        """A new stream of this camera starts: its track ids mean other vehicles now."""
+        self._tracks.pop(camid, None)
+        self.flagged.pop(camid, None)
+
     def observe(self, camid, title, tracker, frame, dets, now):
         """Call once per analysed frame with the tracker output. Returns {track_id: kind} to overlay."""
         h, w = frame.shape[:2]
@@ -401,7 +406,7 @@ class ViolationMonitor:
         for tid in [t for t, s in states.items() if now - s["t"] > 10.0]:
             del states[tid]
         with self.lock:
-            self.flagged[camid] = dict(flagged, **{t: k for t, k in self.flagged.get(camid, {}).items() if t in seen and t not in flagged})
+            self.flagged[camid] = {**flagged, **{t: k for t, k in self.flagged.get(camid, {}).items() if t in seen and t not in flagged}}
         flow.save()
         return flagged
 
@@ -427,8 +432,9 @@ class ViolationMonitor:
         if not self._helmet_budget_ok(camid, now):
             return
         if self.helmet_cls is None:
+            if not self._helmet_budget.try_spend(now):
+                return   # cap used up by a parallel check: no API call
             self._helmet_last[camid] = now
-            self._helmet_budget.spend(now)
         h, w = frame.shape[:2]
         x1, y1, x2, y2 = box
         mx, my = int((x2 - x1) * CROP_MARGIN), int((y2 - y1) * CROP_MARGIN)
@@ -444,10 +450,12 @@ class ViolationMonitor:
             self._helmet_classify(camid, title, tid, crop, now)
             return
         jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
-        threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop), daemon=True).start()
+        seen = self._tracks[camid].get(tid)
+        threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop, seen), daemon=True).start()
 
     def _helmet_classify(self, camid, title, tid, crop, now):
         """Local classifier on the rider crop; optional API confirmation of a no-helmet verdict."""
+        seen = self._tracks[camid].get(tid)
         try:
             with self._cls_lock:
                 model = self.helmet_cls
@@ -460,22 +468,32 @@ class ViolationMonitor:
             p = float(probs.top1conf)
             if names[top] != "no_helmet" or p < HELMET_CLS_MIN_PROB:
                 return
-            if HELMET_CONFIRM_API and self.vision and getattr(self.vision, "client", None)                     and now - self._helmet_last.get(camid, 0) >= HELMET_COOLDOWN:
+            # Confirmed by the API when it is on, off cooldown and within the hourly budget; otherwise the local
+            # classifier's verdict is logged as it is (the same as during the cooldown).
+            if (HELMET_CONFIRM_API and self.vision and getattr(self.vision, "client", None)
+                    and now - self._helmet_last.get(camid, 0) >= HELMET_COOLDOWN
+                    and self._helmet_budget.try_spend(now)):
                 self._helmet_last[camid] = now
-                self._helmet_budget.spend(now)
                 jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
-                threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop), daemon=True).start()
+                threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop, seen), daemon=True).start()
                 return
             self._log(camid, title, "no_helmet", p, f"ผู้ขับขี่ไม่สวมหมวกกันน็อก (โมเดลจำแนก {p:.0%})", tid, crop)
             with self.lock:
-                st = self._tracks[camid].get(tid)
-                if st:
-                    st["kind"] = st["kind"] or "no_helmet"
-                self.flagged[camid][tid] = self.flagged[camid].get(tid) or "no_helmet"
+                self._flag_no_helmet(camid, tid, seen)
         except Exception as e:  # noqa: BLE001
             log.warning(f"helmet classifier failed at {title}: {e}")
 
-    def _helmet_verdict(self, camid, title, tid, jpeg, crop):
+    def _flag_no_helmet(self, camid, tid, seen):
+        """Mark the vehicle on the overlay. seen: its state when the check began; another one now means that the
+        tracker restarted meanwhile and the id belongs to another vehicle. Caller holds the lock."""
+        st = self._tracks[camid].get(tid)
+        if st is not seen:
+            return
+        if st:
+            st["kind"] = st["kind"] or "no_helmet"
+        self.flagged[camid][tid] = self.flagged[camid].get(tid) or "no_helmet"
+
+    def _helmet_verdict(self, camid, title, tid, jpeg, crop, seen):
         try:
             text = self._ask(jpeg, f"Camera: {title}. Crop of one motorcycle from the live feed.")
             start, end = text.find("{"), text.rfind("}")
@@ -488,10 +506,7 @@ class ViolationMonitor:
                 desc = v.get("note_th") or f"ผู้ขับขี่/ซ้อน {bad} จาก {riders} คน ไม่สวมหมวกกันน็อก"
                 self._log(camid, title, "no_helmet", conf, desc, tid, crop)
                 with self.lock:
-                    st = self._tracks[camid].get(tid)
-                    if st:
-                        st["kind"] = st["kind"] or "no_helmet"
-                    self.flagged[camid][tid] = self.flagged[camid].get(tid) or "no_helmet"
+                    self._flag_no_helmet(camid, tid, seen)
         except Exception as e:  # noqa: BLE001 - vision call is best effort
             log.warning(f"helmet check failed at {title}: {e}")
 
