@@ -108,6 +108,24 @@ def test_a_late_verdict_does_not_flag_the_next_vehicle_with_the_same_id(monkeypa
         m._tracks["cam"] = {1: other}     # the tracker restarted while the model was looking
         return '{"riders": 1, "no_helmet": 1, "confidence": 0.99}'
     m._ask = slow_answer
-    m._helmet_verdict("cam", "title", 1, b"", None)
+    m._helmet_verdict("cam", "title", 1, b"", None, m._tracks["cam"][1])
     assert m.logged == [("no_helmet", 0.99)]     # the finding itself is kept
     assert other["kind"] is None and 1 not in m.flagged["cam"]
+
+
+def test_a_check_started_before_the_restart_keeps_its_own_vehicle(monkeypatch):
+    """The classifier runs, the tracker restarts, then the API confirms: the thread must carry the first vehicle."""
+    passed = []
+    m, now = _forced_monitor(monkeypatch)
+    m._helmet_budget.try_spend = lambda now: True
+    m.vision = types.SimpleNamespace(client=object())
+    first = m._tracks["cam"][1] = {"kind": None}
+
+    def model(crop, imgsz=None, verbose=False):
+        m._tracks["cam"] = {1: {"kind": None}}
+        probs = types.SimpleNamespace(top1=0, top1conf=0.95)
+        return [types.SimpleNamespace(names={0: "no_helmet"}, probs=probs)]
+    m.helmet_cls = model
+    monkeypatch.setattr(vs, "threading", types.SimpleNamespace(Thread=lambda target, args, daemon: passed.append(args) or types.SimpleNamespace(start=lambda: None)))
+    m._helmet_classify("cam", "title", 1, np.zeros((80, 80, 3), np.uint8), now)
+    assert passed and passed[0][-1] is first

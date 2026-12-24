@@ -450,7 +450,8 @@ class ViolationMonitor:
             self._helmet_classify(camid, title, tid, crop, now)
             return
         jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
-        threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop), daemon=True).start()
+        seen = self._tracks[camid].get(tid)
+        threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop, seen), daemon=True).start()
 
     def _helmet_classify(self, camid, title, tid, crop, now):
         """Local classifier on the rider crop; optional API confirmation of a no-helmet verdict."""
@@ -474,7 +475,7 @@ class ViolationMonitor:
                     and self._helmet_budget.try_spend(now)):
                 self._helmet_last[camid] = now
                 jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
-                threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop), daemon=True).start()
+                threading.Thread(target=self._helmet_verdict, args=(camid, title, tid, jpeg, crop, seen), daemon=True).start()
                 return
             self._log(camid, title, "no_helmet", p, f"ผู้ขับขี่ไม่สวมหมวกกันน็อก (โมเดลจำแนก {p:.0%})", tid, crop)
             with self.lock:
@@ -492,8 +493,7 @@ class ViolationMonitor:
             st["kind"] = st["kind"] or "no_helmet"
         self.flagged[camid][tid] = self.flagged[camid].get(tid) or "no_helmet"
 
-    def _helmet_verdict(self, camid, title, tid, jpeg, crop):
-        seen = self._tracks[camid].get(tid)
+    def _helmet_verdict(self, camid, title, tid, jpeg, crop, seen):
         try:
             text = self._ask(jpeg, f"Camera: {title}. Crop of one motorcycle from the live feed.")
             start, end = text.find("{"), text.rfind("}")
