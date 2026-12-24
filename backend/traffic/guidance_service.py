@@ -160,7 +160,7 @@ class GuidanceService:
         self.lock = threading.Lock()
         self.items = []
         self.updated_at = None
-        self.ai_mode = "template"
+        self.ai_mode = "template"           # the model behind the tips on the cards now, or "template"
         self._ai_text = {}                  # corridor id -> {"action","signal"} from Gemini
         self._ai_at = 0.0
         self._ai_sig = None
@@ -341,8 +341,9 @@ class GuidanceService:
                 if isinstance(row, dict) and row.get("id") and row.get("action"):
                     out[row["id"]] = {"action": str(row["action"]).strip(), "signal": str(row.get("signal") or "").strip()}
             if out:
-                self._ai_text = out
-                self.ai_mode = mode
+                # each tip keeps the status and time it was written for: refresh() checks both before showing it
+                status = {i["id"]: i["status"] for i in items}
+                self._ai_text = {k: {**v, "status": status.get(k), "at": now, "mode": mode} for k, v in out.items()}
                 log.info(f"{mode} rewrote {len(out)} corridors")
         except Exception as e:
             log.warning(f"AI failed, using template: {e}")
@@ -352,19 +353,21 @@ class GuidanceService:
     def refresh(self):
         items = self.build()
         self._ai_refresh(items)
-        dropped = 0
+        now, dropped, mode = time.time(), 0, "template"
         for it in items:
             t = self._ai_text.get(it["id"])
-            if t:
+            if t and t["status"] == it["status"] and now - t["at"] < 2 * AI_INTERVAL:
                 if not ai_action_ok(t["action"], it):
                     dropped += 1
                     continue
                 it["action"], it["ai"] = t["action"], True
                 if t["signal"]:
                     it["signal"] = t["signal"]
+                mode = t["mode"]
         if dropped:
             log.info(f"dropped {dropped} AI tips that named roads the card does not show")
         with self.lock:
+            self.ai_mode = mode
             self.items = items
             self.updated_at = int(time.time())
 
@@ -382,4 +385,4 @@ class GuidanceService:
     def status(self):
         with self.lock:
             return {"updated_at": self.updated_at, "traffic_updated_at": self.traffic.summary.get("updated_at"),
-                    "ai_mode": self.ai_mode if self._ai_text else "template", "items": list(self.items)}
+                    "ai_mode": self.ai_mode, "items": list(self.items)}
