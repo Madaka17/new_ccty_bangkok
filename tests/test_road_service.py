@@ -29,9 +29,9 @@ def test_rain_bands(mm, cls):
     assert _classify(mm, RAIN_BANDS)[0] == cls
 
 
-@pytest.mark.parametrize("pct, cls", [(0, 0), (80.0, 0), (80.1, 2), (100.0, 2), (100.1, 4), (255, 4)])
+@pytest.mark.parametrize("pct, cls", [(0, 0), (79.9, 0), (80.0, 2), (99.9, 2), (100.0, 4), (255, 4)])
 def test_gauge_bands(pct, cls):
-    assert _classify(pct, GAUGE_BANDS)[0] == cls
+    assert _classify(pct, GAUGE_BANDS, below=True)[0] == cls
 
 
 def test_unknown_reading_has_no_class():
@@ -278,4 +278,5 @@ def test_road_skips_stale_and_offline_gauges():
     })
     gauges = RoadRisk(water=water)._gauges()
     assert [g["name"] for g in gauges] == ["เจ้าพระยา-สด"]
+
 
