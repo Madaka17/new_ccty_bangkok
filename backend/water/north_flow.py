@@ -654,9 +654,10 @@ def _read_station(s, now):
     st = status(out.get("q"), out.get("qmax"))
     if out.get("below_bank") is not None:
         st = _worse(st, "overflow" if out["below_bank"] <= 0 else "high" if out["below_bank"] <= 0.5 else "normal")
-    if st is None:
+    if st is None:   # no status without a qmax or a live level; a live discharge still shows its number
         st = "offline"
-        out.update({k: None for k in FLOW_KEYS + LEVEL_KEYS})
+        if not flow_live:
+            out.update({k: None for k in FLOW_KEYS + LEVEL_KEYS})
     out["status"] = st
     return out
 

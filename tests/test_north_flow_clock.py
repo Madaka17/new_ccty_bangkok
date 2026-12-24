@@ -67,3 +67,13 @@ def test_cache_without_level_ts_does_not_crash(monkeypatch):
     out = _cached(monkeypatch, old_cache)
     s = out["stations"][0]
     assert s["q"] == 2000 and s["msl"] is None and s["below_bank"] is None
+
+
+def test_live_discharge_without_qmax_or_a_live_level_keeps_q(monkeypatch):
+    now = time.time()
+    g = {**_gauge("C.2", now - 600, status="normal"), "qmax": None, "level_ts": now - 30 * 3600,
+         "msl": 12.0, "below_bank": -0.5, "level_pct": 110.0}
+    out = _cached(monkeypatch, g)
+    s = out["stations"][0]
+    assert s["q"] == 500
+    assert s["msl"] is None and s["below_bank"] is None and s["level_pct"] is None
