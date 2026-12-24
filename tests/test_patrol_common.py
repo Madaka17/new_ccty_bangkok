@@ -470,3 +470,94 @@ def test_wrongway_reply_without_json_is_unclear_and_broken_json_raises(tmp_path,
     monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: "{not json}")
     with pytest.raises(ValueError):
         p._analyse("w-1700000000-1", "c1", CAM, FRAME, FRAME)
+
+
+class _StopLoop(Exception):
+    pass
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def warning(self, msg):
+        self.lines.append(msg)
+
+
+def test_resume_pending_goes_on_after_an_error_without_flooding_the_log(tmp_path, monkeypatch):
+    from backend.vision import patrol_common as pc
+    p = _helmet(tmp_path)
+    p.log = _Log()
+    errors = iter(["db locked", "db locked", "db locked", "disk full"])
+    calls = []
+
+    def resume_once():
+        calls.append(1)
+        err = next(errors, None)
+        if err:
+            raise sqlite3.OperationalError(err)
+    p._resume_once = resume_once
+    sleeps = []
+
+    def sleep(s):
+        sleeps.append(s)
+        if len(sleeps) > 5:          # 1 start-up pause and 5 rounds, then the test stops the loop
+            raise _StopLoop()
+    monkeypatch.setattr(pc.time, "sleep", sleep)
+    with pytest.raises(_StopLoop):
+        p._resume_pending()
+    assert len(calls) == 5           # the error did not end the loop
+    assert len(p.log.lines) == 2     # the repeated "db locked" is logged once, the new error again
+
+
+def test_worker_goes_on_when_marking_the_check_as_error_fails(tmp_path):
+    import queue
+    import time as _time
+    p = _helmet(tmp_path)
+    p.log = _Log()
+    p._queue = queue.Queue()
+    done = []
+
+    def analyse(rid, *rest):
+        done.append(rid)
+        raise RuntimeError("model down")
+
+    def update(rid, **fields):
+        raise sqlite3.OperationalError("database is locked")
+    p._analyse = analyse
+    p._update = update
+    p._queue.put(("first",))
+    p._queue.put(("second",))
+    threading.Thread(target=p._worker, daemon=True).start()
+    end = _time.monotonic() + 5
+    while p._queue.unfinished_tasks and _time.monotonic() < end:
+        _time.sleep(0.02)
+    assert done == ["first", "second"]
+    assert p._queue.unfinished_tasks == 0
+
+
+def test_resume_once_one_bad_row_does_not_hold_up_the_older_ones(tmp_path):
+    import time as _time
+    from types import SimpleNamespace as NS
+    p = _helmet(tmp_path)
+    p._init_db()
+    now = int(_time.time())
+    for rid, ts in (("newer", now), ("older", now - 60)):
+        p._insert((rid, ts, "c1", "Cam A", "Dusit", "[1,2,3,4]", "pending", None, None, None, None, None, None))
+        (tmp_path / f"{rid}.jpg").write_bytes(b"x")
+    p.log = _Log()
+    p.provider = lambda: "claude"
+    p.agent_error = None
+    p._budget = NS(allows=lambda t: True)
+    p._switched_off = False
+    p.evidence_path = lambda rid: str(tmp_path / f"{rid}.jpg")
+    asked = []
+
+    def reanalyse(rid, agent):
+        asked.append(rid)
+        if rid == "newer":
+            raise RuntimeError("bad crop")
+    p.reanalyse = reanalyse
+    p._resume_once()     # must not raise
+    assert asked == ["newer", "older"]
+    assert len(p.log.lines) == 1

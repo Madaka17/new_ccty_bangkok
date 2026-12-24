@@ -113,6 +113,6 @@ export function usePlaceLabels(mapRef) {
       map.off('click', onBuildingClick);
       clearPois();
     };
-  }, [showPlaces]);
+  }, [showPlaces, mapRef]);
   return { showPlaces, setShowPlaces };
 }

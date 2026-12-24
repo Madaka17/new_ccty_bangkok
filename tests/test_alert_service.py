@@ -457,3 +457,29 @@ def test_candidates_with_every_source_filled(tmp_path, monkeypatch):
     svc, _ = _svc(tmp_path, monkeypatch, **_all_sources(now))
     found = svc.candidates(now=now)
     assert found == EXPECTED_ALL
+
+
+def test_status_answers_while_a_source_is_blocked(tmp_path, monkeypatch):
+    """A slow source runs outside the lock: the status and recent routes do not wait for it."""
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_source():
+        entered.set()
+        release.wait(5)
+        return None
+
+    svc, _ = _svc(tmp_path, monkeypatch, flood=slow_source)
+    checker = threading.Thread(target=svc.check, kwargs={"now": 1000})
+    checker.start()
+    try:
+        assert entered.wait(5)
+        answered = []
+        reader = threading.Thread(target=lambda: answered.append(svc.status()))
+        reader.start()
+        reader.join(2)
+        assert answered, "status() waited for the blocked source"
+    finally:
+        release.set()
+        checker.join(5)

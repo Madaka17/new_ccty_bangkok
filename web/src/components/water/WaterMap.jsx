@@ -59,6 +59,12 @@ const LAYERS = {
 };
 
 const fmt = (v, d = 2) => (v == null ? '–' : Number(v).toFixed(d));
+// The road layer's BMA sensors: with none live, the counts say nothing about which roads are flooded.
+export function sensorNote(points, loaded) {
+  if (!loaded) return null;   // nothing loaded yet is not "no data"
+  return (points || []).some((p) => p.kind === 'sensor') ? null : 'เครื่องวัดน้ำบนถนน กทม. ตอนนี้ไม่มีข้อมูล จึงยังบอกไม่ได้ว่าถนนไหนน้ำท่วม';
+}
+
 const colorOf = (layer, status) => (LAYERS[layer].status.find((s) => s[0] === status) || [])[2] || '#94a3b8';
 
 // Short value shown in the detail box and the station list
@@ -241,6 +247,7 @@ export default function WaterMap({ isActive, onPickStation }) {
 
   const sel = selected ? all.find((p) => p.id === selected) : null;
   const scale = LAYERS[layer].status;
+  const noSensor = layer === 'roads' ? sensorNote(all, !!data) : null;
   const total = inArea.length;
 
   return (
@@ -322,6 +329,7 @@ export default function WaterMap({ isActive, onPickStation }) {
               {scale.map(([k, , color]) => (counts[k] ? <div key={k} style={{ width: `${(counts[k] / total) * 100}%`, background: color }} /> : null))}
             </div>
           )}
+          {noSensor && <p className="text-[11px] text-amber-800 bg-amber-50 rounded-md px-2 py-1">{noSensor}</p>}
           <p className="text-[11px] text-slate-500">กดสถานะเพื่อกรองแผนที่</p>
           <div className="grid grid-cols-2 gap-2">
             {scale.map(([k, text, color]) => {

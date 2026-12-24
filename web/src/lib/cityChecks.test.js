@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { incidentCheck, waterCheck, waterReportCount, INCIDENTS_RED } from './cityChecks.js';
+import { cityVerdict } from './cityVerdict.js';
 
 const gauge = (province, level) => ({ province, level });
 const zone = (name, watch, storm_at = null) => ({ name, watch, storm_at });
@@ -48,8 +49,36 @@ describe('waterCheck', () => {
     expect(waterCheck(w, noFlood)).toMatchObject({ tone: 'green', status: 'ปกติ', bkkOverflow: 0 });
   });
 
+  test('no water data: dry sensors do not make the row green', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 0, slight: 0, normal: 5 } }))
+      .toMatchObject({ tone: 'neutral', known: false });
+  });
+
+  test('no water data: a positive flooding count still shows as red', () => {
+    expect(waterCheck(null, { total: 5, counts: { flood: 2, slight: 0 } }))
+      .toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 2 จุด', flooding: 2, known: true });
+  });
+
   test('nothing loaded yet', () => {
     expect(waterCheck(null, null)).toMatchObject({ tone: 'neutral', known: false });
+  });
+
+  test('no live BMA sensor: ThaiWater road counts stand in', () => {
+    const w = { river: [], weather: [], flood_roads: { flooding: 2, slight: 1, normal: 0 } };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'red', status: 'ถนนน้ำท่วม 3 จุด', flooding: 3 });
+  });
+
+  test('neither road source has data: neutral, not "normal"', () => {
+    const c = waterCheck({ river: [], weather: [], flood_roads: null }, { total: 0, counts: { flood: 0, slight: 0 } });
+    expect(c).toMatchObject({ tone: 'neutral', status: 'ยังไม่มีข้อมูลถนนน้ำท่วม', flooding: null, known: false });
+    const fine = ['traffic', 'incident', 'report', 'rain', 'air'].map((id) => ({ id, q: id, say: id, tone: 'green', known: true }));
+    const v = cityVerdict({ items: [...fine, { id: 'water', q: 'ฝนและน้ำ', say: c.status, ...c }], trafficTone: 'green', flooding: c.flooding });
+    expect(v).toMatchObject({ tone: 'neutral', label: 'ข้อมูลยังไม่ครบ' });
+  });
+
+  test('river overflow still shows when no road data exists', () => {
+    const w = { river: [gauge('กรุงเทพมหานคร', 'overflow')], weather: [], flood_roads: null };
+    expect(waterCheck(w, { total: 0, counts: { flood: 0, slight: 0 } })).toMatchObject({ tone: 'yellow', status: 'น้ำล้นตลิ่ง 1 จุด' });
   });
 });
 

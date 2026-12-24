@@ -120,12 +120,13 @@ def _norm(name):
     return s.replace(" ", "").lower()
 
 
-def _classify(value, bands):
-    """(class, label, the published rule it came from) for one reading, or a zero class when unknown."""
+def _classify(value, bands, below=False):
+    """(class, label, the published rule it came from) for one reading, or a zero class when unknown.
+    `below`: a ceiling is an upper bound not reached (80 % is already "น้ำมาก", not "ปกติ")."""
     if value is None:
         return None, None, None
     for ceiling, cls, label, source in bands:
-        if ceiling is None or value <= ceiling:
+        if ceiling is None or (value < ceiling if below else value <= ceiling):
             return cls, label, source
     return bands[-1][1], bands[-1][2], bands[-1][3]
 
@@ -173,8 +174,7 @@ class RoadRisk:
 
     def _flood_points(self):
         try:
-            with self.flood.lock:
-                items = list(self.flood.items)
+            items = self.flood.stations(limit=100000)["items"]   # offline here: an old reading, not a measurement
         except Exception:  # noqa: BLE001
             return []
         return [i for i in items if i.get("lat") and i.get("lng") and i.get("status") != "offline"]
@@ -214,7 +214,7 @@ class RoadRisk:
 
         water_cls, water_label, water_src = _classify(flood_cm, ROAD_WATER_BANDS)
         rain_cls, rain_label, rain_src = _classify(rain_mm, RAIN_BANDS)
-        gauge_cls, gauge_label, gauge_src = _classify(gauge_pct, GAUGE_BANDS)
+        gauge_cls, gauge_label, gauge_src = _classify(gauge_pct, GAUGE_BANDS, below=True)
 
         cls, basis = self._class_and_basis(water_cls, rain_cls, gauge_cls, bool(on_road))
         level = LEVEL_ORDER[cls]

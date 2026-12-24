@@ -265,7 +265,6 @@ def _charts(summary, owners=()):
                  f'(สูงสุด {mx:,} ครั้ง/วัน){_e(note)}</div>')
     else:
         left += '<div class="mut">ยังไม่มีข้อมูลรายวัน</div>'
-    sc = _n(summary.get("self_checks"))
     kinds = sorted(((k, _n(n)) for k, n in (summary.get("by_kind") or {}).items() if _n(n)), key=lambda kv: -kv[1])
     tot = sum(n for _, n in kinds) or 1
     rows = "".join(f'<tr><td>{_e(KIND_TH.get(k, k))}<div class="pct"><i style="width:{100 * n / tot:.0f}%"></i></div></td>'

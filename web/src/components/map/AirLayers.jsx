@@ -47,7 +47,7 @@ export function useAirLayers(mapRef, isActive) {
         `<span style="font:600 10px/1 var(--font-sans);color:#0f172a;background:rgba(255,255,255,.75);padding:1px 4px;border-radius:4px">${Math.round(kmh)}</span>`;
       windMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([p.lng, p.lat]).addTo(map));
     }
-  }, [wind, showWind]);
+  }, [wind, showWind, mapRef]);
   const [air, setAir] = useState(null);
 
   // PM2.5 stations (Air4Thai) every 10 min while the page is open
@@ -104,7 +104,7 @@ export function useAirLayers(mapRef, isActive) {
       );
       pmMarkersRef.current.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).setPopup(popup).addTo(map));
     }
-  }, [pins, showPm]);
+  }, [pins, showPm, mapRef]);
   return { air, national, pins, showPm, setShowPm, wind, showWind, setShowWind };
 }
 

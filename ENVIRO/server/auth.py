@@ -52,7 +52,8 @@ def user_for_token(token):
 
 def current_user():
     auth = request.headers.get("Authorization", "")
-    token = auth[7:] if auth.startswith("Bearer ") else request.args.get("token")
+    # Header only: a ?token= query string would leak the token into logs and history
+    token = auth[7:] if auth.startswith("Bearer ") else None
     if not token:
         return GUEST
     # An unknown token (e.g. from before a server restart) still answers 401, so the page drops it

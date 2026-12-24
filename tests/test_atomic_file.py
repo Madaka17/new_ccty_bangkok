@@ -1,8 +1,10 @@
 """write_json_atomic: a failed write leaves the old file in place and no tmp file behind."""
+import gzip
 import json
 import os
 import threading
 
+import mapbox_vector_tile
 import pytest
 
 from backend.core import atomic_file
@@ -79,7 +81,10 @@ def test_a_tile_being_rewritten_is_never_read_half_written(tmp_path, monkeypatch
     from backend.traffic import traffic_service
 
     monkeypatch.setattr(traffic_service, "TRAFFIC_TILE_DIR", str(tmp_path))
-    old, new = b"\x1f\x8b" + b"old" * 1000, b"\x1f\x8b" + b"new" * 1000
+    def tile(word):   # a real tile: a tile that does not decode is refused before it is written
+        layer = [{"name": "traffic", "features": [{"geometry": "POINT(0 0)", "properties": {"v": word * 1000}}]}]
+        return gzip.compress(mapbox_vector_tile.encode(layer))
+    old, new = tile("old"), tile("new")
     tile = tmp_path / "1_2_3.pbf"
     tile.write_bytes(old)
     seen = []

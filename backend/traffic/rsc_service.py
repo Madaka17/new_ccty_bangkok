@@ -16,7 +16,9 @@ What we build from them:
 
 Points are cached on disk per (district, year). Victim names are dropped before caching.
 """
+import glob
 import json
+import re
 from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
 import os
@@ -50,6 +52,8 @@ RADIUS_M = 300          # accident points counted for a camera
 COARSE_COORD_CASES = 20
 SUMMARY_TTL = 3600      # province / district aggregates
 POINTS_TTL_CURRENT = 6 * 3600   # current-year points refresh
+RISK_EVERY_S = 6 * 3600        # camera risk rebuild
+RISK_RETRY_S = 600             # after a failed rebuild
 FETCH_WORKERS = 4
 
 # thairsc.com serves a certificate chain that Python cannot verify; the data is public
@@ -366,6 +370,16 @@ def _district_codes():
     return sorted(d["geocode"] for d in data)
 
 
+def _cached_district_codes():
+    """The district codes in the point files already on disk (named points_<year>_<code>.json)."""
+    codes = set()
+    for path in glob.glob(os.path.join(CACHE_DIR, "points_*_*.json")):
+        m = re.match(r"points_\d{4}_(\w+)\.json$", os.path.basename(path))
+        if m:
+            codes.add(m.group(1))
+    return sorted(codes)
+
+
 # ---------------------------------------------------------------- camera risk
 _risk_lock = threading.RLock()
 _risk = {
@@ -459,7 +473,12 @@ def _camera_rows(cameras, points, years, radius_m):
 def _build(cameras, years, radius_m, force):
     from concurrent.futures import ThreadPoolExecutor
     try:
-        codes = _district_codes()
+        try:
+            codes = _district_codes()
+        except Exception:  # noqa: BLE001 - the list is down: the files from earlier builds still name the districts
+            codes = _cached_district_codes()
+            if not codes:
+                raise
         jobs = [(y, c) for y in years for c in codes]
         with _risk_lock:
             _risk.update(status="running", progress=0, total=len(jobs), error=None, years=years, radius_m=radius_m)
@@ -550,16 +569,19 @@ def get_points(camid=None, cameras=None, radius_m=None, lat=None, lon=None, limi
     return {"total": len(out), "radius_m": radius_m, "items": out}
 
 
-def get_points_geojson():
-    """Every cached Bangkok point as GeoJSON for a map layer (no PII)."""
+def usable_points():
+    """Accident points for the black spots: deduplicated, both years, the coarse ones left out."""
     with _risk_lock:
-        pts = _risk["points"]
-    feats = [{
-        "type": "Feature",
-        "geometry": {"type": "Point", "coordinates": [p["lon"], p["lat"]]},
-        "properties": {"d": p["date"], "i": p["injured"], "k": p["dead"], "p": p["place"][:80]},
-    } for p in pts if not p.get("coarse")]
-    return {"type": "FeatureCollection", "features": feats}
+        return [p for p in _risk["points"] if not p.get("coarse")]
+
+
+def _risk_loop(cameras):
+    """The one loop that rebuilds the camera risk: every 6 hours, and 10 minutes after a failed build."""
+    while True:
+        build_camera_risk(cameras, background=False)
+        with _risk_lock:
+            failed = _risk["status"] == "error"
+        time.sleep(RISK_RETRY_S if failed else RISK_EVERY_S)
 
 
 def warm(cameras):
@@ -571,4 +593,4 @@ def warm(cameras):
             log.info(f"Summary warm note: {e}")
 
     threading.Thread(target=_warm_summary, daemon=True, name="rsc-summary-warm").start()
-    build_camera_risk(cameras, background=True)
+    threading.Thread(target=_risk_loop, args=(cameras,), daemon=True, name="rsc-risk").start()

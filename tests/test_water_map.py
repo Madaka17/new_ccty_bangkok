@@ -12,6 +12,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.core import response_cache
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache(monkeypatch):
+    monkeypatch.setattr(response_cache, "_cache", response_cache.ResponseCache())
+
 
 @pytest.fixture(scope="module", autouse=True)
 def services_stub():
@@ -229,3 +236,15 @@ def test_one_broken_source_leaves_the_other_points(water, monkeypatch, capsys, l
     for name, _, _, _, marker in rows:
         assert (marker in text) == (name != label), name
     assert label in capsys.readouterr().out
+
+
+def test_water_map_is_gzipped_and_built_once_per_ttl(water, monkeypatch):
+    m, client, _ = water
+    calls = []
+    healthy = _answer(METRO)
+    monkeypatch.setattr(m.water_service, "get_map", lambda *a, **k: (calls.append(1), healthy())[1])
+    first = client.get("/api/water/map", headers={"Accept-Encoding": "gzip"})
+    second = client.get("/api/water/map", headers={"Accept-Encoding": "gzip"})
+    assert first.headers["content-encoding"] == "gzip"
+    assert first.json() == second.json() == PINNED
+    assert len(calls) == 1

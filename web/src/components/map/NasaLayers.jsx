@@ -97,7 +97,7 @@ export function useNasaLayers(mapRef, isActive) {
     };
     if (map.isStyleLoaded()) apply();
     else map.once('load', apply);
-  }, [nasaFires, nasaEvents, showFires, showStorms]);
+  }, [nasaFires, nasaEvents, showFires, showStorms, mapRef]);
   return { showFires, setShowFires, showStorms, setShowStorms, nasaFires, nasaEvents };
 }
 

@@ -22,6 +22,7 @@ import { useRoadEvents } from './map/roadEvents.js';
 import { useCalendarLayer } from './map/calendarLayer.js';
 import { readMapLayerRequest, clearMapLayerRequest } from '../lib/events.js';
 import { cameraMarker } from './map/cameraPin.js';
+import { cameraMarkerKey } from './map/cameraKey.js';
 
 // Vite bundles maplibre into one chunk, so its worker module must be served separately (see public/assets/)
 maplibregl.setWorkerUrl(`${window.location.origin}/assets/maplibre-gl-worker.mjs`);
@@ -30,6 +31,8 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   const mapEl = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef({});
+  const markerKeysRef = useRef({});   // camid -> cameraMarkerKey the marker was built from
+  const latestCamsRef = useRef({});   // camid -> newest camera data, read by the popup when it opens
   const [longdoCameras, setLongdoCameras] = useState([]);
   const [showTraffic, setShowTraffic] = useState(true);
   const [showRail, setShowRail] = useState(false);
@@ -248,18 +251,28 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   const radar = useRainRadar(mapRef, isActive);
   const { showRainRadar, setShowRainRadar, radarOpacity, setRadarOpacity, radarTime } = radar;
 
-  // Sync camera markers
+  // Sync camera markers: only a camera whose key changed is rebuilt, the others (and their open popups) stay
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    Object.values(markersRef.current).forEach((m) => m.remove());
-    markersRef.current = {};
-
-    currentCameras
-      .filter((c) => c.latitude && c.longitude && (pinsOn.cctv || (pinsOn.floodcam && c.floodRisk)))
-      .forEach((c) => {
-        markersRef.current[c.camid] = cameraMarker(map, c, active.includes(c.camid), pinsOn.floodcam);
-      });
+    const shown = currentCameras.filter((c) => c.latitude && c.longitude && (pinsOn.cctv || (pinsOn.floodcam && c.floodRisk)));
+    const keys = {};
+    shown.forEach((c) => {
+      keys[c.camid] = cameraMarkerKey(c, active.includes(c.camid), pinsOn.floodcam);
+      latestCamsRef.current[c.camid] = c;
+    });
+    Object.keys(markersRef.current).forEach((id) => {
+      if (keys[id] !== markerKeysRef.current[id]) {
+        markersRef.current[id].remove();
+        delete markersRef.current[id];
+      }
+    });
+    shown.forEach((c) => {
+      if (!markersRef.current[c.camid]) {
+        markersRef.current[c.camid] = cameraMarker(map, c, active.includes(c.camid), pinsOn.floodcam, () => latestCamsRef.current[c.camid]);
+      }
+    });
+    markerKeysRef.current = keys;
   }, [currentCameras, active, isActive, pinsOn.cctv, pinsOn.floodcam]);
 
   const { incidentList, closures, flyToClosure, flyToIncident, nationFloods } = useRoadEvents(mapRef, isActive, incidents, pinsOn, setPinsOn);
@@ -324,7 +337,7 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
   // Until Traffy has answered once, its empty list is not "0 reports"
   const reportHint = reports?.updated_at ? `คนแจ้ง ${reportPoints.length} เรื่อง (6 ชม.)` : reports || reportsFailed ? 'คนแจ้ง: ยังโหลดไม่ได้' : 'คนแจ้ง: กำลังโหลด';
   const waterHint = flood
-    ? `${camFlood ? `กล้องเห็นน้ำ ${camWet} จุด · ` : ''}ถนนท่วม ${floodCounts.flood + floodCounts.slight} จุด · ${reportHint}`
+    ? `${camFlood ? `กล้องเห็นน้ำ ${camWet} จุด · ` : ''}${flood.total ? `ถนนท่วม ${floodCounts.flood + floodCounts.slight} จุด` : 'ถนนท่วม: ยังไม่มีข้อมูล'} · ${reportHint}`
     : 'ฝนตก น้ำท่วมถนน คนแจ้งน้ำท่วม และระดับน้ำ';
 
   return (
@@ -661,7 +674,8 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
             {flood ? (
               <>
                 <p className="text-[11px] text-slate-500 mb-1.5">
-                  {floodCounts.flood + floodCounts.slight > 0
+                  {!flood.total ? 'ยังไม่มีข้อมูลเครื่องวัดบนถนน'
+                    : floodCounts.flood + floodCounts.slight > 0
                     ? `ท่วม ${floodCounts.flood} จุด · เล็กน้อย ${floodCounts.slight} จุด จาก ${flood.total} จุดวัด`
                     : `ตอนนี้ไม่มีถนนน้ำท่วม (วัด ${flood.total} จุด)`}
                   {floodCounts.offline > 0 ? ` · เครื่องวัดเสีย ${floodCounts.offline}` : ''}

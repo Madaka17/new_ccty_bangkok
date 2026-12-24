@@ -26,8 +26,8 @@ SCAN_FRESH_S = 15 * 60      # /api/health calls the scan stale after this too
 HELMET_FRESH_S = 15 * 60
 TAG = "[YOLO]"
 LOG = False                 # --watch: one log line per check, scrolling like the server window
-LEVEL_COLOR = {"INFO": "[32m", "WARNING": "[33m", "ERROR": "[31m"}
-RESET = "[0m"
+LEVEL_COLOR = {"INFO": "\x1b[32m", "WARNING": "\x1b[33m", "ERROR": "\x1b[31m"}
+RESET = "\x1b[0m"
 
 
 def log(level, text):

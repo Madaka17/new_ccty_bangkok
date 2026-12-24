@@ -81,7 +81,7 @@ function toGeo(points) {
 export default function NationalRoadsSection({ isActive }) {
   const { data, error, load } = useFloodForecast(isActive);
   const [allFlooded, setAllFlooded] = useState(false);
-  const items = data?.ai?.roads?.items || {};
+  const items = useMemo(() => data?.ai?.roads?.items || {}, [data]);
   const flooded = useMemo(() => data?.roads?.flooded || [], [data]);
   const risk = useMemo(
     () => (data?.roads?.risk || []).map((r) => ({ ...r, ai: items[`${r.road}|${r.province}`] }))

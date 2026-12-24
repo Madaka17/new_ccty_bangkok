@@ -22,7 +22,7 @@ const LEGEND = [
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const ROAD_COLOR = { สูง: '#dc2626', ปานกลาง: '#d97706', เฝ้าระวัง: '#2563eb' };
 const fmtQ = (q) => (q == null ? '–' : fmtNum(Math.round(q)));
-const inText = (h) => (h < 36 ? `~${h} ชม.` : `~${(h / 24).toFixed(1).replace('.0', '')} วัน`);
+const inText = (h) => (h < 1 ? 'ไม่ถึง 1 ชม.' : h < 36 ? `~${h} ชม.` : `~${(h / 24).toFixed(1).replace('.0', '')} วัน`);
 
 // Shapes are drawn in metres: metres per degree of longitude / latitude near a latitude
 export const mPerDeg = (lat) => [111320 * Math.cos((lat * Math.PI) / 180), 110540];

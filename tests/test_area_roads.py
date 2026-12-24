@@ -75,3 +75,38 @@ def test_an_event_on_the_road_marks_it(monkeypatch):
 def test_unknown_area(monkeypatch):
     fake_tiles(monkeypatch)
     assert area_roads.analyse("99") is None
+
+
+def test_slow_build_blocks_only_its_own_area(monkeypatch):
+    import threading
+    release, started = threading.Event(), threading.Event()
+
+    def fake_build(pcode, acode, events):
+        if pcode == "A":
+            started.set()
+            release.wait(5)
+        return {"area": pcode}
+
+    monkeypatch.setattr(area_roads, "_build", fake_build)
+    area_roads._cache.clear()
+    slow = threading.Thread(target=area_roads.analyse, args=("A",))
+    slow.start()
+    assert started.wait(2)
+
+    result = {}
+    other = threading.Thread(target=lambda: result.update(v=area_roads.analyse("B")), daemon=True)
+    other.start()
+    other.join(2)
+    release.set()
+    slow.join(2)
+
+    assert result.get("v") == {"area": "B"}
+
+
+def test_area_locks_do_not_grow_without_bound(monkeypatch):
+    monkeypatch.setattr(area_roads, "_build", lambda pcode, acode, events: {"area": pcode})
+    area_roads._cache.clear()
+    for i in range(500):
+        area_roads.analyse(str(i))
+
+    assert len(area_roads._area_locks) <= 201

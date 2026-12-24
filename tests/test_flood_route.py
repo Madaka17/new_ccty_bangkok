@@ -94,8 +94,9 @@ def _flood_roads_with(items):
 
 
 def _station(status, cm, lat=13.7002, lng=100.55):
+    import time
     return {"status": status, "level_cm": cm, "lat": lat, "lng": lng, "district": "คลองเตย", "short_name": "ถนนตรง",
-            "road": "ถนนพระราม 4", "name": "ถนนพระราม 4 หน้าตลาด"}
+            "road": "ถนนพระราม 4", "name": "ถนนพระราม 4 หน้าตลาด", "ts": int(time.time()) - 60}
 
 
 def test_sensor_spots_read_the_real_status():
@@ -103,6 +104,12 @@ def test_sensor_spots_read_the_real_status():
     spots = fr.sensor_spots(st)
     assert [(s["depth_cm"], s["avoid"]) for s in spots] == [(32, True), (8, False)]
     assert spots[0]["name"] == "ถนนตรง" and spots[0]["source"] == "เซ็นเซอร์น้ำ กทม."
+
+
+def test_no_live_road_sensor_is_missing_not_checked():
+    # a feed with no live station must not read as "checked, nothing wet"
+    spots, missing = fr.gather([("เซ็นเซอร์น้ำ กทม.", lambda: fr.sensor_spots(_flood_roads_with([]).status()))])
+    assert (spots, missing) == (None, ["เซ็นเซอร์น้ำ กทม."])
 
 
 def test_gather_keeps_the_sources_that_answer():

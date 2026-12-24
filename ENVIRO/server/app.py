@@ -1,7 +1,7 @@
 import os
 import threading
 
-from flask import Flask, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 
 from . import db as dbmod
 from . import sources_usgs
@@ -56,6 +56,18 @@ def create_app():
     app.register_blueprint(admin.bp)
     app.register_blueprint(world.bp)
     app.register_blueprint(nodes.bp)
+
+    @app.before_request
+    def _json_body_must_be_object():
+        # Route code reads a JSON body as a dict; a list or number would crash it
+        if not request.is_json:
+            return None
+        try:
+            body = request.get_json(silent=True)
+        except RecursionError:  # nested too deep to parse
+            return jsonify({"error": "invalid_body"}), 400
+        if not isinstance(body, (dict, type(None))):
+            return jsonify({"error": "invalid_body"}), 400
 
     register_ws(app, lambda: app.config["SIMULATOR"])
     app.wsgi_app = _StripPrefix(app.wsgi_app, "/enviro")

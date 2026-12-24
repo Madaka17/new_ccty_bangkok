@@ -232,6 +232,17 @@ def is_trusted(request: Request) -> bool:
     return _is_trusted_ip(client_ip(request))
 
 
+def without_paths(request: Request, body: dict) -> dict:
+    """A patrol or violation answer without this machine's paths (evidence folder and files, model file), unless
+    the caller is trusted. The keys stay, empty."""
+    if is_trusted(request):
+        return body
+    out = {**body, **{k: "" for k in ("archive_dir", "detector_path") if k in body}}
+    if "items" in out:
+        out["items"] = [{**i, "archive": None} if "archive" in i else i for i in out["items"]]
+    return out
+
+
 def _from_own_page(request: Request) -> bool:
     """True when a browser fetched this from one of this site's pages."""
     site = request.headers.get("sec-fetch-site")

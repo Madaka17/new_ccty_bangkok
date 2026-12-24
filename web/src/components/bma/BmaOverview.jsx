@@ -15,6 +15,7 @@ export const levelOf = (lv) => LEVEL[lv] || LEVEL.free;
 export default function BmaOverview({ analytics, cameras, loading, onOpenCamera, onFilterDistrict, onFilterRoad }) {
   const s = analytics?.summary || null;
   // New cache-buster on every analytics poll, otherwise the browser keeps the first thumbnail it loaded
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- analytics is the trigger: a new cache-buster on each poll
   const tick = useMemo(() => Date.now(), [analytics]);
   const online = s?.online_cameras ?? cameras.filter((c) => c.status === 'online').length;
   const total = s?.total_vehicles ?? cameras.reduce((a, c) => a + (c.total || 0), 0);

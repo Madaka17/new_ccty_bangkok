@@ -70,7 +70,7 @@ def weather_now_at(lat: float = Query(None), lng: float = Query(None)):
     try:
         return weather_now.get(lat, lng)
     except Exception as e:  # noqa: BLE001 - upstream down
-        raise HTTPException(status_code=502, detail=f"weather: {str(e)[:120]}")
+        raise HTTPException(status_code=502, detail=f"weather: {str(e)[:120]}") from None
 
 @router.get("/api/weather/warnings")
 def weather_warnings():

@@ -8,6 +8,7 @@ from .. import auth
 from .. import db as dbmod
 from .. import signal as dsp
 from ..ws import broadcast
+from ..inputs import BadInput, num
 
 # Real physical hardware nodes (e.g. firmware/prototype_node) reporting their
 # OWN onboard sensors -- separate from server/routes/stations.py, which is
@@ -104,11 +105,12 @@ def _ingest_wave(node_id, wave):
     with _wave_lock:
         for i in range(n):
             try:
-                bufs["x"].append(float(wx[i]))
-                bufs["y"].append(float(wy[i]))
-                bufs["z"].append(float(wz[i]))
-            except (TypeError, ValueError):
-                pass  # one malformed sample shouldn't drop the rest of the batch
+                x, y, z = num(wx[i]), num(wy[i]), num(wz[i])
+            except BadInput:
+                continue  # one malformed sample shouldn't drop the rest of the batch, and must not leave the axes uneven
+            bufs["x"].append(x)
+            bufs["y"].append(y)
+            bufs["z"].append(z)
 
 
 CLASS_LABELS = {
@@ -161,7 +163,7 @@ def set_node_location(node_id):
     try:
         lat = float(body.get("lat"))
         lng = float(body.get("lng"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return jsonify({"error": "invalid_location", "message": "ต้องระบุ lat/lng เป็นตัวเลข"}), 400
     if not (-90 <= lat <= 90 and -180 <= lng <= 180):
         return jsonify({"error": "invalid_location", "message": "ค่าพิกัดอยู่นอกช่วงที่ถูกต้อง"}), 400
@@ -230,7 +232,7 @@ def edit_node(node_id):
         try:
             lat = float(body.get("lat", row["lat"]))
             lng = float(body.get("lng", row["lng"]))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             conn.close()
             return jsonify({"error": "invalid_location", "message": "ต้องระบุ lat/lng เป็นตัวเลข"}), 400
         if not (-90 <= lat <= 90 and -180 <= lng <= 180):
@@ -316,8 +318,8 @@ def apply_node_telemetry(node_id, body):
         if v is None:
             continue
         try:
-            values[f] = float(v)
-        except (TypeError, ValueError):
+            values[f] = num(v)
+        except BadInput:
             pass  # malformed field on one reading shouldn't drop the rest of the upload
     if "battery_pct" in values:
         values["battery_pct"] = int(round(values["battery_pct"]))

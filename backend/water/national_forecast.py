@@ -508,6 +508,10 @@ class NationalForecast(AiReporter):
     def refresh(self):
         report = _ntw_get("/analyst/dam?dam_type=1").get("data") or {}
         large = parse_large(report.get("dam_daily") or [])
+        if not large:   # no answer: keep the last picture and its updated_at
+            with self.lock:
+                self.error = "no large dams in the answer"
+            raise RuntimeError("no large dams in the answer")
         medium = parse_medium(report.get("dam_medium") or [])
         history = self._history(large)
         dams = sorted((project(d, history.get(d["id"], {})) for d in large), key=lambda d: -d["pct_7d"])

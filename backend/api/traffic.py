@@ -19,7 +19,7 @@ from backend.traffic import analytics_service, area_roads, district_view, near_t
 from backend.traffic.events_calendar import EventsCalendar
 from backend.traffic.area_traffic import area_traffic
 from backend.traffic.road_service import road_risk
-from backend.traffic.traffic_service import get_osm_tile, get_traffic_tile, traffic
+from backend.traffic.traffic_service import get_osm_tile, get_traffic_tile, tile_to_lonlat, traffic
 
 router = APIRouter()
 
@@ -178,8 +178,24 @@ def traffic_road_cameras(name: str = Query(...), max_km: float = Query(0.25, ge=
     """Cameras located on / next to the named road, nearest first."""
     return {"name": name, "items": traffic.cameras_on_road(name, cameras_data, max_km)}
 
+THAI_BOX = (2, 94, 24, 109)   # south, west, north, east: Thailand widened by 3 degrees
+
+
+def _tile_asked_for(z, x, y, zmin, zmax):
+    """False for a tile no map asks for: outside the zoom or index range, or off Thailand above zoom 6."""
+    if not (zmin <= z <= zmax and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
+        return False
+    if z <= 6:
+        return True   # the base map of the whole region stays open
+    west, north = tile_to_lonlat(x, y, z)
+    east, south = tile_to_lonlat(x + 1, y + 1, z)
+    south_b, west_b, north_b, east_b = THAI_BOX
+    return west < east_b and east > west_b and south < north_b and north > south_b
+
 @router.get("/api/traffic/tile/{z}/{x}/{y}.pbf")
 def traffic_tile(z: int, x: int, y: int):
+    if not _tile_asked_for(z, x, y, 5, 12):   # the zoom range mapStyle.js uses for the traffic layer
+        return Response(status_code=204)
     data, stale = get_traffic_tile(z, x, y)
     if not data:
         return Response(status_code=204)
@@ -189,6 +205,8 @@ def traffic_tile(z: int, x: int, y: int):
 
 @router.get("/api/tiles/base/{z}/{x}/{y}.png")
 def base_tile(z: int, x: int, y: int):
+    if not _tile_asked_for(z, x, y, 0, 19):
+        return Response(status_code=204)
     try:
         data = get_osm_tile(z, x, y)
     except Exception:
@@ -212,10 +230,6 @@ def rsc_camera_risk(limit: int = Query(None, ge=1, le=600), district: str = Quer
 def rsc_points(camid: str = Query(None), lat: float = Query(None), lon: float = Query(None), radius: int = Query(None, ge=50, le=3000), limit: int = Query(500, ge=1, le=5000)):
     """Accident points near one camera (victim identity removed)."""
     return rsc_service.get_points(camid=camid, cameras=bma_scanner.cameras, radius_m=radius, lat=lat, lon=lon, limit=limit)
-
-@router.get("/api/rsc/points.geojson")
-def rsc_points_geojson():
-    return rsc_service.get_points_geojson()
 
 @router.post("/api/rsc/rebuild")
 def rsc_rebuild(force: bool = Query(False)):

@@ -42,6 +42,9 @@ class _FakeByteTrack:
     def update(self, det, frame):
         return self.rows
 
+    def reset(self):
+        pass
+
 
 def _script():
     """30 frames at 0.5 s: [(tracked rows, extra raw boxes)]. Row: x1,y1,x2,y2,id,conf,cls,idx."""
@@ -729,3 +732,42 @@ def test_update_matches_captured_sequence():
     out = _run()
     assert len(out) == 30
     assert out == EXPECTED
+
+
+def _frame(tr, t, boxes):
+    """One frame of (track_id, x1, y1, x2, y2) boxes, all cars."""
+    rows = [(x1, y1, x2, y2, tid, 0.9, 2, k) for k, (tid, x1, y1, x2, y2) in enumerate(boxes)]
+    tr.tracker.rows = np.array(rows, dtype=float).reshape(-1, 8)
+    return tr.update(_Result([(x1, y1, x2, y2, 0.9, 2) for _, x1, y1, x2, y2 in boxes]), None, t)[1]
+
+
+def test_video_clock_restart_forgets_tracks_and_passes():
+    # Stream reopened: video time goes back from ~600 s to 1 s. The old passes must not keep the turnover
+    # signal high, so the stats match a fresh tracker that sees the same jam.
+    tr = VehicleTracker()
+    tr.tracker = _FakeByteTrack()
+    for i in range(12):
+        _frame(tr, 580.0 + i, [(i, 0, 0, 10, 10)])
+        _frame(tr, 580.5 + i, [(i, 100, 0, 110, 10)])
+    assert len(tr._passes) == 12
+    fresh = VehicleTracker()
+    fresh.tracker = _FakeByteTrack()
+    for t in (1.0, 2.0, 3.0):
+        jam = [(1000 + k, 0, 0, 10, 10) for k in range(30)]
+        assert _frame(tr, t, jam) == _frame(fresh, t, jam)
+    assert len(tr._passes) == 0
+    assert set(tr._tracks) == {1000 + k for k in range(30)}
+
+
+def test_small_clock_step_back_keeps_tracks_and_passes():
+    # Frame order jitter (under 1 s back) must not forget anything
+    tr = VehicleTracker()
+    tr.tracker = _FakeByteTrack()
+    for i in range(12):
+        _frame(tr, 580.0 + i, [(i, 0, 0, 10, 10)])
+        _frame(tr, 580.5 + i, [(i, 100, 0, 110, 10)])
+    tracks_before = set(tr._tracks)
+    _frame(tr, 591.0, [])
+    _frame(tr, 590.5, [])
+    assert len(tr._passes) == 12
+    assert set(tr._tracks) == tracks_before

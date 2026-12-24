@@ -128,6 +128,7 @@ def get_traffic_tile(z, x, y, max_age=TRAFFIC_TILE_TTL):
         data = http_get(TRAFFIC_TILE_URL.format(z=z, x=x, y=y) + f"?_={int(time.time())}")
         if data and data[:2] != b"\x1f\x8b":
             data = gzip.compress(data)
+        decode_tile(data, z, x, y)   # an answer that is not a tile (an HTML error page) must not replace the cache
         write_bytes_atomic(path, data)
         return data, False
     except Exception:
@@ -373,23 +374,28 @@ class TrafficService:
         now = time.time()
         with self.lock:
             self.online = stale_tiles < len(bbox_tiles(z)) / 2
-            if flow_index is not None and not stale_tiles:
-                self.history.append({"t": int(now), "flow": flow_index,
-                                     "red_pct": round(100 * totals["red"] / total_km)})
-                self.history = self.history[-MAX_HISTORY:]
-                self._save_history()
-            self.summary = {
-                "ready": True,
-                "online": self.online,
-                "updated_at": int(now),
-                "total_km": round(total_km, 1),
-                "green_pct": round(100 * totals["green"] / total_km) if total_km else 0,
-                "yellow_pct": round(100 * totals["yellow"] / total_km) if total_km else 0,
-                "red_pct": round(100 * totals["red"] / total_km) if total_km else 0,
-                "flow_index": flow_index,
-                "roads": road_list,
-                "road_count": len(road_list),
-            }
+            if not total_km and self.summary.get("roads"):
+                # a refresh that read no roads keeps the last good summary, marked offline
+                self.online = False
+                self.summary = {**self.summary, "online": False}
+            else:
+                if flow_index is not None and not stale_tiles:
+                    self.history.append({"t": int(now), "flow": flow_index,
+                                         "red_pct": round(100 * totals["red"] / total_km)})
+                    self.history = self.history[-MAX_HISTORY:]
+                    self._save_history()
+                self.summary = {
+                    "ready": True,
+                    "online": self.online,
+                    "updated_at": int(now),
+                    "total_km": round(total_km, 1),
+                    "green_pct": round(100 * totals["green"] / total_km) if total_km else 0,
+                    "yellow_pct": round(100 * totals["yellow"] / total_km) if total_km else 0,
+                    "red_pct": round(100 * totals["red"] / total_km) if total_km else 0,
+                    "flow_index": flow_index,
+                    "roads": road_list,
+                    "road_count": len(road_list),
+                }
         log.info(f"refreshed: {len(road_list)} roads, flow index {flow_index}, stale tiles {stale_tiles}")
 
     def _loop(self):

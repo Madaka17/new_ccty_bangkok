@@ -138,7 +138,7 @@ def test_bkk_districts_characterisation(tmp_path, monkeypatch):
                                "canals": {"count": 3, "overflow": 1, "high": 0, "rising": 0,
                                           "fullest": {"name": "คลองX", "pct": 110.0}, "top": []},
                                "river": {"gauges": [], "below_bank": 0.5, "closest": "เจ้าพระยา", "outlook_over": False},
-                               "road_cm": 0, "rain24": 0, "rain_next24": 0, "rain_3d": 0, "reports": 0}]}
+                               "road_cm": 0, "roads": [], "rain24": 0, "rain_next24": 0, "rain_3d": 0, "reports": 0}]}
     obj.analyse()
     facts = [{"district": "บางรัก", "zone": zone, "score": 40, "why": ["คลองล้นตลิ่ง 1 จุด"],
               "canals": {"count": 3, "overflow": 1, "high": 0, "rising": 0, "fullest": "คลองX 110%"},

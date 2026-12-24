@@ -203,7 +203,10 @@ class Patrol:
                 self._analyse(*item)
             except Exception as e:  # noqa: BLE001 - one bad crop must not kill the worker
                 self.log.warning(f"check failed {item[0]}: {e}")
-                self._update(item[0], verdict="error", note=str(e)[:200])
+                try:
+                    self._update(item[0], verdict="error", note=str(e)[:200])
+                except Exception as e2:  # noqa: BLE001 - a failed write must not kill the worker either
+                    self.log.warning(f"could not mark check {item[0]}: {e2}")
             finally:
                 self._queue.task_done()
 
@@ -253,16 +256,29 @@ class Patrol:
                 f"SELECT id FROM {self.table} WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
                 (int(time.time() - CACHE_KEEP_H * 3600),))]
             conn.close()
+        errors = []
         for rid in ids:
             if not self._budget_ok(time.time()):
                 break
             if os.path.exists(self.evidence_path(rid)):
-                self.reanalyse(rid, "auto")
+                try:
+                    self.reanalyse(rid, "auto")
+                except Exception as e:  # noqa: BLE001 - one bad row must not hold up the older ones
+                    errors.append(e)
+        if errors:
+            self.log.warning(f"{len(errors)} pending checks failed, first: {errors[0]}")
 
     def _resume_pending(self):
         time.sleep(20)   # let the cloud client / local model come up first
+        last_error = None
         while True:
-            self._resume_once()
+            try:
+                self._resume_once()
+                last_error = None
+            except Exception as e:  # noqa: BLE001 - the resume loop must go on; a repeated error is logged once
+                if str(e) != last_error:
+                    self.log.warning(f"resume pending checks failed: {e}")
+                last_error = str(e)
             time.sleep(PENDING_RETRY_S)
 
     def reanalyse_pending(self, agent="cloud", limit=40, hours=24):

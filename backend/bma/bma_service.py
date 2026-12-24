@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from backend.bma import bma_site
 from backend.bma.bma_camera_list import REFRESH_SECONDS, RETRY_SECONDS, merge_cameras, parse_locations
-from backend.bma.bma_archive import CycleArchiver
+from backend.bma.bma_archive import CycleArchiver, counted_cameras
 from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_session import BmaSession
 from backend.core.env_flags import flag_on
@@ -132,13 +132,6 @@ def count_vehicles(boxes):
             trucks += 1
         dets.append({'class': category, 'name': CLASS_THAI.get(category, category), 'conf': round(conf, 2), 'box': [x1, y1, x2, y2]})
     return cars, motos, trucks, dets
-
-
-def counted_cameras(latest, now_ts):
-    """The cameras whose counts make the live numbers: status online, or a count from the last 30 minutes
-    whatever the status, except frozen and offline cameras."""
-    return [c for c in latest if c.get('status') == 'online'
-            or (c.get('status') not in ('frozen', 'offline') and c.get('total', 0) > 0 and c.get('ts', 0) > now_ts - 1800)]
 
 
 def bma_fetch_enabled(env=os.environ):
@@ -496,11 +489,11 @@ class BmaScanner:
             with self.lock:
                 self.current_index += 1
 
-    def get_comparison(self, period="day"):
-        return self.archiver.comparison(period=period)
+    def get_comparison(self, period="day", trusted=False):
+        return self.archiver.comparison(period=period, trusted=trusted)
 
-    def get_cycle_status(self):
-        return self.archiver.status()
+    def get_cycle_status(self, trusted=False):
+        return self.archiver.status(trusted=trusted)
 
     def _annotate_snapshot(self, img, dets, cam, cars, motos, trucks, total, level):
         """Draw bounding boxes, counters, and location banner on the image."""

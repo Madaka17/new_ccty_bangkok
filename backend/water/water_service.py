@@ -163,7 +163,7 @@ def _river_level(diff_text, storage_pct, diff_bank):
         return "overflow"
     if diff_bank is not None and diff_bank <= 0.5:
         return "high"
-    if storage_pct is not None and storage_pct >= 90:
+    if storage_pct is not None and storage_pct >= 80:   # the published "น้ำมาก" starts at 80 % of the bank
         return "high"
     if storage_pct is not None and storage_pct < 10:
         return "low"
@@ -372,6 +372,9 @@ def _load_twa_canals():
     return rows
 
 
+FLOOD_ROAD_MAX_AGE_S = 3600   # ThaiWater's road readings older than this are not shown
+
+
 def _load_flood_roads():
     # The map endpoint is very slow on ThaiWater's side and the list cannot be sorted;
     # page 1 carries the totals plus the worst sensor, which is what the page needs
@@ -393,14 +396,29 @@ def _load_flood_roads():
             "ts": _ts(p.get("measureAt")),
         }
 
-    items = [row(p) for p in (d.get("data") or [])]
-    if isinstance(summary.get("max"), dict):
-        worst = row(summary["max"])
+    rows = [row(p) for p in (d.get("data") or [])]
+    worst = row(summary["max"]) if isinstance(summary.get("max"), dict) else None
+    has_counts = any(k in summary for k in ("flooding", "slight_flooding", "normal"))
+    readings = rows + ([worst] if worst else [])
+    if not readings and not has_counts:
+        raise RuntimeError("ThaiWater road list: no data")   # an empty answer is no data, not a dry city
+    # each reading carries its own time: one older than an hour (or with no time) is not counted or shown
+    now = time.time()
+    fresh = lambda i: i["ts"] is not None and now - i["ts"] <= FLOOD_ROAD_MAX_AGE_S
+    if readings and not any(fresh(i) for i in readings):
+        raise RuntimeError("ThaiWater road list: no reading is recent")
+    items = [i for i in rows if fresh(i)]
+    if worst and fresh(worst):
         items = [worst] + [i for i in items if i["id"] != worst["id"]]
+    if has_counts:   # the summary is not aged; it stands once at least one reading is fresh
+        counts = {k: summary.get(src) or 0 for k, src in
+                  (("flooding", "flooding"), ("slight", "slight_flooding"), ("normal", "normal"))}
+    else:
+        counts = {"flooding": sum(i["level"] == "flooding" for i in items),
+                  "slight": sum(i["level"] == "slight" for i in items),
+                  "normal": sum(i["level"] == "normal" for i in items)}
     return {
-        "flooding": summary.get("flooding") or 0,
-        "slight": summary.get("slight_flooding") or 0,
-        "normal": summary.get("normal") or 0,
+        **counts,
         "worst": items[0] if items else None,
         "items": [i for i in items if i["level"] != "normal"],
     }
@@ -697,7 +715,7 @@ def _zone_watch(zones, river, canals, roads, rain_warnings, radius_km=9.0):
         near = lambda r: _km(z["lat"], z["lng"], r.get("lat"), r.get("lng")) <= radius_km
         z["stations_overflow"] = [r["name"] for r in river + canals if r["level"] == "overflow" and near(r)][:4]
         z["stations_high"] = [r["name"] for r in river + canals if r["level"] == "high" and near(r)][:4]
-        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in roads.get("items", []) if near(r)][:4]
+        z["flood_roads"] = [{"name": r["name"], "depth_cm": r["depth_cm"]} for r in (roads or {}).get("items", []) if near(r)][:4]
         if z["id"].startswith("bkk"):
             in_zone = lambda w: w.get("province") == "กรุงเทพมหานคร" and any(a in (w.get("district") or "") for a in z["areas"].split())
         else:
@@ -786,7 +804,7 @@ def _build_summary():
 
     river = _mark_stale_rivers(parts.get("river", []))
     canals = parts.get("canals", [])
-    roads = parts.get("flood_roads", {"flooding": 0, "slight": 0, "normal": 0, "items": []})
+    roads = parts.get("flood_roads")     # None when ThaiWater's road list failed: no data, not zero flooded roads
     weather = _zone_watch(parts.get("weather", []), river, canals, roads, parts.get("rain", []))
     return {
         "updated_at": int(time.time()),

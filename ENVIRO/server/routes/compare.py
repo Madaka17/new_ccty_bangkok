@@ -9,6 +9,7 @@ from .. import sources_emsc
 from .. import sources_geofon
 from .. import world_quakes
 from .. import auth
+from ..inputs import BadInput, num
 
 bp = Blueprint("compare", __name__, url_prefix="/api/compare")
 
@@ -168,14 +169,14 @@ def quake_history_backfill():
     a few seconds; the frontend shows this as an explicit loading state."""
     body = request.get_json(silent=True) or {}
     try:
-        year = int(body.get("year"))
-    except (TypeError, ValueError):
+        year = num(body.get("year"), int)
+    except BadInput:
         return jsonify({"error": "year_required"}), 400
     month = body.get("month")
     if month is not None:
         try:
-            month = int(month)
-        except (TypeError, ValueError):
+            month = num(month, int)
+        except BadInput:
             return jsonify({"error": "invalid_month"}), 400
 
     try:

@@ -61,15 +61,40 @@ def get_ai_accuracy(limit: int = Query(50, ge=1, le=500)):
     """Manual-vs-AI checks: per-row absolute error / accuracy plus MAE and mean accuracy."""
     return vehicle_log.accuracy_checks(limit=limit)
 
+def _int(value):
+    """An int from the page (JSON int or numeric string), else None. Refuses bool: an int in Python."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+def _count(value, hi=1_000_000):
+    """An int in 0..hi, else None. SQLite cannot take a bigger int."""
+    n = _int(value)
+    return n if n is not None and 0 <= n <= hi else None
+
+def _text_ok(value):
+    """None or a string SQLite can store: a lone surrogate from the JSON body would fail the write."""
+    if value is None:
+        return True
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
 @router.post("/api/ai/accuracy")
 def add_ai_accuracy(payload: dict = Body(...)):
     """Save one check. ai_count defaults to the live camera's passed_total since the last reset."""
-    try:
-        manual = int(payload.get("manual_count"))
-    except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={"error": "manual_count must be an integer"})
-    if manual < 0:
-        return JSONResponse(status_code=400, content={"error": "manual_count must be >= 0"})
+    manual = _count(payload.get("manual_count"))
+    if manual is None:
+        return JSONResponse(status_code=400, content={"error": "manual_count must be an integer 0..1000000"})
+    if not all(_text_ok(payload.get(k)) for k in ("camid", "title", "note")):
+        return JSONResponse(status_code=400, content={"error": "camid, title and note must be strings"})
     st = detector.get_stats()
     camid = payload.get("camid") or st.get("camid") or ""
     stream = live_streams.get(camid) if camid else None
@@ -80,16 +105,21 @@ def add_ai_accuracy(payload: dict = Body(...)):
         title = cam.get("short_title", cam.get("title")) if cam else camid
     ai = payload.get("ai_count")
     duration = payload.get("duration_s")
+    if duration is not None:
+        duration = _int(duration)   # the page's clock may be off: clamp, do not refuse
+        if duration is None:
+            return JSONResponse(status_code=400, content={"error": "duration_s must be an integer or null"})
+        duration = min(max(duration, 0), 86400 * 7)
     if ai is None:
         if camid != st.get("camid"):
             return JSONResponse(status_code=400, content={"error": "ai_count required when camera is not the live one"})
         ai = st.get("passed_total", 0)
         if duration is None and st.get("passed_since"):
             duration = int(time.time()) - int(st["passed_since"])
-    try:
-        ai = int(ai)
-    except (TypeError, ValueError):
-        return JSONResponse(status_code=400, content={"error": "ai_count must be an integer"})
+    else:
+        ai = _count(ai)
+        if ai is None:
+            return JSONResponse(status_code=400, content={"error": "ai_count must be an integer 0..1000000"})
     row = vehicle_log.add_accuracy_check(camid, title, manual, ai, duration_s=duration, note=(payload.get("note") or None))
     return row
 
@@ -197,14 +227,14 @@ async def video_feed(request: Request, camid: str = None):
     return StreamingResponse(generate_mjpeg_stream(camid), media_type=media)
 
 @router.get("/api/ai/violations")
-def ai_violations(hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):
+def ai_violations(request: Request, hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):
     """Logged violations from the live AI camera, newest first, with evidence image links."""
-    return violations.recent(hours=hours, camid=camid, kind=kind, limit=limit)
+    return access_guard.without_paths(request, violations.recent(hours=hours, camid=camid, kind=kind, limit=limit))
 
 @router.get("/api/ai/violations/status")
-def ai_violations_status(camid: str = Query(None)):
+def ai_violations_status(request: Request, camid: str = Query(None)):
     """How much of each camera's direction-of-travel map is learned, and whether helmet checks are on."""
-    return violations.status(camid=camid)
+    return access_guard.without_paths(request, violations.status(camid=camid))
 
 @router.get("/api/ai/violations/{vid}/image")
 def ai_violation_image(vid: str):
