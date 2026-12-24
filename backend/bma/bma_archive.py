@@ -89,6 +89,13 @@ def public_comparison(data):
     return {**data, "cycle": cycle, "drive_d": public_files(data["drive_d"])}
 
 
+def counted_cameras(latest, now_ts):
+    """The cameras whose counts make the live numbers: status online, or a count from the last 30 minutes
+    whatever the status, except frozen and offline cameras."""
+    return [c for c in latest if c.get('status') == 'online'
+            or (c.get('status') not in ('frozen', 'offline') and c.get('total', 0) > 0 and c.get('ts', 0) > now_ts - 1800)]
+
+
 class CycleArchiver:
     """Owns the cycle schedule and every CSV under DATA_DIR. Shares the scanner's SQLite file."""
 
@@ -357,7 +364,7 @@ class CycleArchiver:
                            c.get("status"), c.get("acc_scans", 0), c.get("acc_total", 0), c.get("latitude"), c.get("longitude")]
                           for c in cams])
         by_road = {}
-        for c in cams:
+        for c in counted_cameras(cams, time.time()):
             by_road.setdefault((c.get("road") or c.get("title") or "ถนนทั่วไป").strip(), []).append(c)
         rows = []
         for road, items in sorted(by_road.items(), key=lambda kv: -sum(i.get("total", 0) for i in kv[1])):
