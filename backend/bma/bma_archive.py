@@ -427,9 +427,9 @@ class CycleArchiver:
                 "road": r["road"], "current_volume": c_tot, "previous_volume": p_tot,
                 "diff": None if c_tot is None or p_tot is None else c_tot - p_tot,
                 "diff_pct": None if c_tot is None or not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
-                "cars": r["cur"]["cars"] if r["cur"] else 0, "motorcycles": r["cur"]["motorcycles"] if r["cur"] else 0,
-                "trucks": r["cur"]["trucks"] if r["cur"] else 0,
-                "avg_per_scan": round(c_tot / max(1, r["cur"]["scans"]), 2) if r["cur"] else 0,
+                "cars": r["cur"]["cars"] if r["cur"] else None, "motorcycles": r["cur"]["motorcycles"] if r["cur"] else None,
+                "trucks": r["cur"]["trucks"] if r["cur"] else None,
+                "avg_per_scan": round(c_tot / max(1, r["cur"]["scans"]), 2) if r["cur"] else None,
             })
         road_rows.sort(key=lambda x: -(x["current_volume"] or 0))
 
@@ -445,8 +445,8 @@ class CycleArchiver:
                 "current_total": c_tot, "previous_total": p_tot,
                 "diff": None if c_tot is None or p_tot is None else c_tot - p_tot,
                 "diff_pct": None if c_tot is None or not p_tot else round((c_tot - p_tot) * 100.0 / p_tot, 1),
-                "current_cars": cur_d["cars"] if cur_d else 0, "current_motos": cur_d["motorcycles"] if cur_d else 0,
-                "current_trucks": cur_d["trucks"] if cur_d else 0,
+                "current_cars": cur_d["cars"] if cur_d else None, "current_motos": cur_d["motorcycles"] if cur_d else None,
+                "current_trucks": cur_d["trucks"] if cur_d else None,
                 "prev_cars": prev_d["cars"] if prev_d else None, "prev_motos": prev_d["motorcycles"] if prev_d else None,
                 "prev_trucks": prev_d["trucks"] if prev_d else None,
                 "current_cycles": cur_d["cycles"] if cur_d else 0, "previous_cycles": prev_d["cycles"] if prev_d else 0,

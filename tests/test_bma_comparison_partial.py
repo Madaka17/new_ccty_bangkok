@@ -100,3 +100,24 @@ def test_road_missing_today_has_no_comparison(tmp_path, monkeypatch):
     assert rows["Road B"]["diff"] is None
     assert rows["Road B"]["diff_pct"] is None
     assert rows["Road A"]["diff"] == 80 - 100
+
+
+def test_no_current_cycle_has_no_vehicle_types(tmp_path, monkeypatch):
+    db, archiver = make(tmp_path)
+    freeze_now(monkeypatch, at(2026, 12, 24, 0, 10))
+    add_cycle(db, at(2026, 12, 23, 10, 0, 1), "Road A", 100)
+
+    m = archiver.comparison(period="day")["metrics"]
+
+    assert m["current_cars"] is None and m["current_motos"] is None and m["current_trucks"] is None
+
+
+def test_road_without_current_row_has_no_vehicle_types(tmp_path, monkeypatch):
+    db, archiver = make(tmp_path)
+    freeze_now(monkeypatch, at(2026, 12, 24, 12, 30))
+    add_cycle(db, at(2026, 12, 23, 10, 0, 1), "Road B", 50)
+    add_cycle(db, at(2026, 12, 24, 12, 0, 1), "Road A", 80)
+
+    row = {r["road"]: r for r in archiver.comparison(period="day")["road_comparisons"]}["Road B"]
+
+    assert row["cars"] is None and row["motorcycles"] is None and row["trucks"] is None and row["avg_per_scan"] is None
