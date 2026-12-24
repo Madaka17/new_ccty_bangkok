@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { StatTile } from './dashboard/primitives.jsx';
+import StreamImg from './StreamImg.jsx';
 import { aiStreamUrl, fetchAIStats, fetchCameraHealth, setAIConf, setAIFps, setAINightMode } from '../lib/api.js';
 import AccuracyPanel from './yolo/AccuracyPanel.jsx';
 import { PROVINCE_TONE } from '../lib/store.js';
@@ -201,8 +202,8 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
 
         <div className="mt-4 relative rounded-lg overflow-hidden bg-cream-100 aspect-video">
           {streamSrc && (
-            <img
-              ref={imgRef}
+            <StreamImg
+              imgRef={imgRef}
               src={streamSrc}
               alt="ภาพสดจากกล้อง พร้อมกรอบรถที่ AI เห็น"
               onError={() => setFeed('broken')}
