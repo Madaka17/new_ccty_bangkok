@@ -250,3 +250,12 @@ def test_public_ok_range_is_200_to_399(monkeypatch):
         row = by_key(mc.run_round(gateway_due=True))["service:public"]
         assert row["state"] == expected, code
         assert str(code) in row["detail"] or code == 200
+
+
+def test_disk_row_without_a_path_has_no_empty_brackets(monkeypatch):
+    # the public /api/health leaves the path out for callers that are not trusted
+    h = {**HEALTH, "data_disk": {"free_gb": 120.0, "total_gb": 900.0}}
+    patch(monkeypatch, up={8000}, stopped={8001, 5050})
+    monkeypatch.setattr(mc, "health", lambda port: h if port == 8000 else (_ for _ in ()).throw(urllib.error.URLError("x")))
+    row = by_key(mc.run_round(gateway_due=False))["service:disk"]
+    assert row["detail"] == "120.0 GB free of 900.0 GB"
