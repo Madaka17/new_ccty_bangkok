@@ -661,7 +661,8 @@ export default function MapPage({ isActive, cameras, active, incidents, onToggle
             {flood ? (
               <>
                 <p className="text-[11px] text-slate-500 mb-1.5">
-                  {floodCounts.flood + floodCounts.slight > 0
+                  {!flood.total ? 'ยังไม่มีข้อมูลเครื่องวัดบนถนน'
+                    : floodCounts.flood + floodCounts.slight > 0
                     ? `ท่วม ${floodCounts.flood} จุด · เล็กน้อย ${floodCounts.slight} จุด จาก ${flood.total} จุดวัด`
                     : `ตอนนี้ไม่มีถนนน้ำท่วม (วัด ${flood.total} จุด)`}
                   {floodCounts.offline > 0 ? ` · เครื่องวัดเสีย ${floodCounts.offline}` : ''}
