@@ -173,7 +173,10 @@ def _national_dams():
 
 
 @router.get("/api/water/map")
-def water_map():
+def water_map(request: Request):
+    return cached_json(request, ("water/map",), build_water_map)
+
+def build_water_map():
     """Map points of the water map, all of Thailand: river / canal gauges, rain gauges and the 35 large dams
     (metro ones from water_service, the rest from Thai Water's national snapshot read by province_flood every
     30 minutes), and flooded roads (BMA road sensors, Longdo flood reports and Department of Highways HDMS
