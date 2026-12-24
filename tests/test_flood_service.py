@@ -1,19 +1,25 @@
 """Road flooding: the depth -> vehicle rule table, the plain-Thai notices, and the check that the AI adds no numbers."""
+import time
+
 from backend.water import flood_service as fs
 
 
 def _item(level, **kw):
     return {"code": "X1", "name": "ถ.สุขุมวิท (ซ. 101/1)", "short_name": "ถ.สุขุมวิท (ซ. 101/1)", "road": "ถนนสุขุมวิท",
             "district": "พระโขนง", "lat": 13.68, "lng": 100.61, "level_cm": level,
-            "status": "flood" if level > fs.FLOOD_CM else "slight", "status_th": "", "ts": 1_790_000_400,
+            "status": "flood" if level > fs.FLOOD_CM else "slight", "status_th": "", "ts": int(time.time()) - 60,
             "ts_th": "", "started": None, "max_cm": None, "trend": "steady", "trend_th": "ทรงตัว", "delta_cm": 0,
             "kind": "road", **kw}
 
 
 def _roads(*items):
     r = fs.FloodRoads()   # reads the instance cache, then the test's stations replace it
-    r.items, r.feed_time = list(items), 1_790_000_400
+    r.items, r.feed_time = list(items), int(time.time()) - 60
     return r
+
+
+def _aged(level, age_s, **kw):
+    return _item(level, ts=int(time.time()) - age_s, **kw)
 
 
 def test_vehicle_rules_edges():
@@ -62,11 +68,13 @@ def test_notices_say_when_the_feed_is_down():
 
 def test_feed_since_october_2026_takes_the_position_from_floodtbl(monkeypatch, tmp_path):
     # dtTbl lost latitude / longitude / site_timestamp; floodTbl has the position per station code
+    now = fs.datetime.fromtimestamp(time.time(), fs.BKK_TZ)
+    stamp = f"{now.day:02d}/{now.month:02d}/{now.year + 543} {now.hour:02d}:{now.minute:02d}"
     feed = {
         "dtTbl": [{"flood_code": "FL.MBR.01", "flood_id": 7, "flood": 22.0, "status": 1, "chkStatustxt": "น้ำท่วม",
                    "flood_shortname": "ถ.สุวินทวงศ์ (ถ.หทัยราษฎร์)", "districtName": "มีนบุรี", "road_name": "ถนนสุวินทวงศ์",
-                   "typesite": 1, "site_timestatmpTH": "07/10/2569 21:40"},
-                  {"flood_code": "FL.XX.09", "flood": 3.0, "status": 1, "chkStatustxt": "ปกติ", "site_timestatmpTH": "07/10/2569 21:40"}],
+                   "typesite": 1, "site_timestatmpTH": stamp},
+                  {"flood_code": "FL.XX.09", "flood": 3.0, "status": 1, "chkStatustxt": "ปกติ", "site_timestatmpTH": stamp}],
         "floodTbl": [{"flood_code": "FL.MBR.01", "latitude": 13.81645, "longitude": 100.72226, "flood_max": 25.0}],
     }
     monkeypatch.setattr(fs, "CACHE_FILE", str(tmp_path / "flood_roads.json"))
@@ -75,7 +83,8 @@ def test_feed_since_october_2026_takes_the_position_from_floodtbl(monkeypatch, t
     assert r.refresh() == 1      # the station without a position anywhere is left out
     item = r.items[0]
     assert (item["lat"], item["lng"], item["status"], item["max_cm"]) == (13.81645, 100.72226, "flood", 25.0)
-    assert item["ts"] == fs._epoch("2026-10-07T21:40:00") and r.feed_time == item["ts"]
+    assert item["ts"] == fs._epoch(f"{now.year}-{now.month:02d}-{now.day:02d}T{now.hour:02d}:{now.minute:02d}:00") \
+        and r.feed_time == item["ts"]
 
 
 def test_no_stations_means_no_ai_call(monkeypatch):
@@ -85,3 +94,44 @@ def test_no_stations_means_no_ai_call(monkeypatch):
         raise AssertionError("the model must not be asked about an empty feed")
     monkeypatch.setattr(r, "_ask", ask)
     assert r._analyse(force=True)["source"] == "template"
+
+
+def test_reading_older_than_an_hour_is_offline_even_as_the_newest():
+    s = _roads(_aged(25, 3 * 3600)).status()     # the only station, last read 3 hours ago
+    assert (s["total"], s["stale"], s["wet"]) == (0, True, [])
+    assert s["counts"] == {"flood": 0, "slight": 0, "normal": 0, "offline": 0}   # no live station: nothing to count
+    assert s["districts"] == []
+
+
+def test_ten_minute_old_reading_is_still_live():
+    s = _roads(_aged(25, 600)).status()          # BMA reports every 5 minutes
+    assert (s["total"], s["stale"], s["counts"]["flood"]) == (1, False, 1)
+    assert _roads(_aged(25, 600)).notices()["sensors"] == 1
+
+
+def test_frozen_feed_from_days_ago_is_no_data_not_normal(monkeypatch, tmp_path):
+    old = fs.datetime.fromtimestamp(time.time() - 3 * 86400, fs.BKK_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    feed = {"dtTbl": [{"flood_code": "A", "flood": 0, "site_timestamp": old, "latitude": 13.7, "longitude": 100.5,
+                       "road_name": "r", "districtName": "d"}]}
+    monkeypatch.setattr(fs, "CACHE_FILE", str(tmp_path / "flood_roads.json"))
+    r = fs.FloodRoads()
+    monkeypatch.setattr(r, "_fetch", lambda: feed)
+    r.refresh()
+    s, n = r.status(), r.notices()
+    assert (s["total"], s["stale"], s["counts"]["normal"]) == (0, True, 0)
+    assert (n["sensors"], n["items"]) == (0, [])
+
+
+def test_failed_poll_keeps_old_items_but_they_read_offline(monkeypatch, tmp_path):
+    monkeypatch.setattr(fs, "CACHE_FILE", str(tmp_path / "flood_roads.json"))
+    r = _roads(_aged(25, 3 * 3600))
+    r.error = "URLError"
+    assert r.notices()["sensors"] == 0 and r.status()["total"] == 0
+
+
+def test_report_with_no_live_station_is_no_data_not_normal(monkeypatch):
+    r = _roads(_aged(25, 3 * 3600))
+    r.analysis = {"severity": "alert", "headline": "น้ำท่วม 25 ซม.", "source": "template"}   # the last report, now old
+    monkeypatch.setattr(r, "_ask", lambda prompt: ({}, None))
+    out = r.report()
+    assert out["severity"] is None and out["headline"] == "ยังไม่มีข้อมูลเครื่องวัดน้ำบนถนน"

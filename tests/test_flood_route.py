@@ -94,8 +94,9 @@ def _flood_roads_with(items):
 
 
 def _station(status, cm, lat=13.7002, lng=100.55):
+    import time
     return {"status": status, "level_cm": cm, "lat": lat, "lng": lng, "district": "คลองเตย", "short_name": "ถนนตรง",
-            "road": "ถนนพระราม 4", "name": "ถนนพระราม 4 หน้าตลาด"}
+            "road": "ถนนพระราม 4", "name": "ถนนพระราม 4 หน้าตลาด", "ts": int(time.time()) - 60}
 
 
 def test_sensor_spots_read_the_real_status():
