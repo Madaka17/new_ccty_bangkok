@@ -328,6 +328,10 @@ class ProvinceFlood(AiReporter):
             log.info(f"reports: {e}")
             reports = []
         snapshot = _ntw_get("/public/thailand")
+        if not _rows(snapshot, "waterlevel"):   # no answer: keep the last picture and its updated_at
+            with self.lock:
+                self.error = "no water levels in the answer"
+            raise RuntimeError("no water levels in the answer")
         provinces = build(snapshot, hdms_floods.national(), reports)
         anchors = _anchors(snapshot)
         all_gauges = parse_gauges(_rows(snapshot, "waterlevel"))
