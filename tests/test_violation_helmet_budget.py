@@ -97,3 +97,17 @@ def test_classifier_no_helmet_with_full_cap_logs_the_local_verdict(monkeypatch):
     assert _FakeThread.started == []
     assert m.logged == [("no_helmet", 0.95)]
     assert m.flagged["cam"][1] == "no_helmet"
+
+
+def test_a_late_verdict_does_not_flag_the_next_vehicle_with_the_same_id(monkeypatch):
+    m, now = _forced_monitor(monkeypatch)
+    m._tracks["cam"][1] = {"kind": None}
+    other = {"kind": None}
+
+    def slow_answer(jpeg, context):
+        m._tracks["cam"] = {1: other}     # the tracker restarted while the model was looking
+        return '{"riders": 1, "no_helmet": 1, "confidence": 0.99}'
+    m._ask = slow_answer
+    m._helmet_verdict("cam", "title", 1, b"", None)
+    assert m.logged == [("no_helmet", 0.99)]     # the finding itself is kept
+    assert other["kind"] is None and 1 not in m.flagged["cam"]
