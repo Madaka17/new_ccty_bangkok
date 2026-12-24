@@ -550,18 +550,6 @@ def get_points(camid=None, cameras=None, radius_m=None, lat=None, lon=None, limi
     return {"total": len(out), "radius_m": radius_m, "items": out}
 
 
-def get_points_geojson():
-    """Every cached Bangkok point as GeoJSON for a map layer (no PII)."""
-    with _risk_lock:
-        pts = _risk["points"]
-    feats = [{
-        "type": "Feature",
-        "geometry": {"type": "Point", "coordinates": [p["lon"], p["lat"]]},
-        "properties": {"d": p["date"], "i": p["injured"], "k": p["dead"], "p": p["place"][:80]},
-    } for p in pts if not p.get("coarse")]
-    return {"type": "FeatureCollection", "features": feats}
-
-
 def warm(cameras):
     """Load cached points and summary at startup without blocking; refresh in the background."""
     def _warm_summary():

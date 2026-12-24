@@ -213,10 +213,6 @@ def rsc_points(camid: str = Query(None), lat: float = Query(None), lon: float = 
     """Accident points near one camera (victim identity removed)."""
     return rsc_service.get_points(camid=camid, cameras=bma_scanner.cameras, radius_m=radius, lat=lat, lon=lon, limit=limit)
 
-@router.get("/api/rsc/points.geojson")
-def rsc_points_geojson():
-    return rsc_service.get_points_geojson()
-
 @router.post("/api/rsc/rebuild")
 def rsc_rebuild(force: bool = Query(False)):
     """Re-fetch accident points from Thai RSC and rescore every camera (background)."""

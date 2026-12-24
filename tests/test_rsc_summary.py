@@ -143,3 +143,8 @@ def test_callers_queued_behind_a_failed_fetch_do_not_repeat_it(cache, monkeypatc
     monkeypatch.setattr(rsc, "_failed_at", time.monotonic() - rsc.FETCH_RETRY_S - 1)   # later: asked again
     monkeypatch.setattr(rsc, "_fetch_aggregates", lambda: dict(NEW))
     assert rsc.get_summary()["source"] == "new"
+
+
+def test_points_geojson_is_gone():
+    """The 23 MB whole-country GeoJSON had no caller: its builder is removed with its route."""
+    assert not hasattr(rsc, "get_points_geojson")
