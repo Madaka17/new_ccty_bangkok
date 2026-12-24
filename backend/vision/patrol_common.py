@@ -256,11 +256,17 @@ class Patrol:
                 f"SELECT id FROM {self.table} WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
                 (int(time.time() - CACHE_KEEP_H * 3600),))]
             conn.close()
+        errors = []
         for rid in ids:
             if not self._budget_ok(time.time()):
                 break
             if os.path.exists(self.evidence_path(rid)):
-                self.reanalyse(rid, "auto")
+                try:
+                    self.reanalyse(rid, "auto")
+                except Exception as e:  # noqa: BLE001 - one bad row must not hold up the older ones
+                    errors.append(e)
+        if errors:
+            self.log.warning(f"{len(errors)} pending checks failed, first: {errors[0]}")
 
     def _resume_pending(self):
         time.sleep(20)   # let the cloud client / local model come up first

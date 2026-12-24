@@ -534,3 +534,30 @@ def test_worker_goes_on_when_marking_the_check_as_error_fails(tmp_path):
         _time.sleep(0.02)
     assert done == ["first", "second"]
     assert p._queue.unfinished_tasks == 0
+
+
+def test_resume_once_one_bad_row_does_not_hold_up_the_older_ones(tmp_path):
+    import time as _time
+    from types import SimpleNamespace as NS
+    p = _helmet(tmp_path)
+    p._init_db()
+    now = int(_time.time())
+    for rid, ts in (("newer", now), ("older", now - 60)):
+        p._insert((rid, ts, "c1", "Cam A", "Dusit", "[1,2,3,4]", "pending", None, None, None, None, None, None))
+        (tmp_path / f"{rid}.jpg").write_bytes(b"x")
+    p.log = _Log()
+    p.provider = lambda: "claude"
+    p.agent_error = None
+    p._budget = NS(allows=lambda t: True)
+    p._switched_off = False
+    p.evidence_path = lambda rid: str(tmp_path / f"{rid}.jpg")
+    asked = []
+
+    def reanalyse(rid, agent):
+        asked.append(rid)
+        if rid == "newer":
+            raise RuntimeError("bad crop")
+    p.reanalyse = reanalyse
+    p._resume_once()     # must not raise
+    assert asked == ["newer", "older"]
+    assert len(p.log.lines) == 1
