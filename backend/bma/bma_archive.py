@@ -82,11 +82,11 @@ def public_files(files):
             "folders": {name: {"count": f["count"]} for name, f in files["folders"].items()}}
 
 
-def public_comparison(data):
-    """The comparison without the server's folder or file names. The page only asks whether the last cycle failed."""
-    cycle = {k: v for k, v in data["cycle"].items() if k != "data_dir"}
-    cycle["last_error"] = True if cycle.get("last_error") else None
-    return {**data, "cycle": cycle, "drive_d": public_files(data["drive_d"])}
+def public_cycle(cycle):
+    """The cycle status without the data folder. The error text can name a path, so only a flag goes out."""
+    out = {k: v for k, v in cycle.items() if k != "data_dir"}
+    out["last_error"] = True if out.get("last_error") else None
+    return out
 
 
 def counted_cameras(latest, now_ts):
@@ -175,14 +175,14 @@ class CycleArchiver:
         local = int(since) + offset
         return (local // self.cycle_seconds + 1) * self.cycle_seconds - offset
 
-    def status(self):
+    def status(self, trusted=False):
         with self.db.lock:
             conn = self._conn()
             row = conn.execute("SELECT COALESCE(SUM(acc_total),0), COALESCE(SUM(acc_cars),0), COALESCE(SUM(acc_motorcycles),0), "
                                "COALESCE(SUM(acc_trucks),0), COALESCE(MAX(acc_scans),0), COUNT(*) FROM bma_latest").fetchone()
             cycles = conn.execute("SELECT COUNT(DISTINCT cycle_end) FROM bma_cycles").fetchone()[0]
             conn.close()
-        return {
+        out = {
             "data_dir": self.data_dir,
             "cycle_minutes": self.cycle_seconds // 60,
             "cycle_started": self.cycle_started(),
@@ -192,6 +192,7 @@ class CycleArchiver:
             "last_archive": self.last_archive,
             "last_error": self.last_error,
         }
+        return out if trusted else public_cycle(out)
 
     def run_forever(self):
         """Archive + reset on every clock-aligned boundary. Catches up if the server was down."""
@@ -376,7 +377,7 @@ class CycleArchiver:
                          ["Road", "Cameras_Count", "Total_Vehicles", "Cars", "Motorcycles", "Trucks", "Cycle_Total", "Congestion_Level", "Last_Export"], rows)
 
     # ------------------------------------------------------------ comparison (dashboard)
-    def comparison(self, period="day", roads=15):
+    def comparison(self, period="day", roads=15, trusted=False):
         """Current period vs previous period, per road and overall, from archived cycles only (no estimates)."""
         col = {"day": "date", "week": "week", "month": "month"}.get(period, "date")
         now = datetime.now()
@@ -453,11 +454,15 @@ class CycleArchiver:
             "chart_data": chart,
             "road_comparisons": road_rows[:roads],
             "archives": archives,
-            "cycle": self.status(),
-            "drive_d": self.files_status(),
+            "cycle": self.status(trusted=trusted),
+            "drive_d": self.files_status(trusted=trusted),
         }
 
-    def files_status(self):
+    def files_status(self, trusted=False):
+        out = self._listing()
+        return out if trusted else public_files(out)
+
+    def _listing(self):
         out = {"path": self.data_dir, "exists": os.path.isdir(self.data_dir), "folders": {}, "total_files": 0}
         if not out["exists"]:
             return out

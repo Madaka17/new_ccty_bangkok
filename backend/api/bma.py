@@ -13,7 +13,6 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend.bma import bma_best_time as best_time
-from backend.bma.bma_archive import public_files
 from backend.bma.bma_service import RAW_DIR as BMA_RAW_DIR
 from backend.core import access_guard, stale_stamp
 from backend.core.response_cache import cached_json
@@ -272,7 +271,8 @@ def export_bma_csv():
 @router.get("/api/bma/cycle")
 def get_bma_cycle(request: Request):
     """Automatic count cycle: running totals since the last reset and when the next reset happens."""
-    return cached_json(request, ("bma/cycle",), bma_scanner.get_cycle_status)
+    trusted = access_guard.is_trusted(request)
+    return cached_json(request, ("bma/cycle", trusted), lambda: bma_scanner.get_cycle_status(trusted=trusted))
 
 @router.get("/api/bma/comparison")
 def get_bma_comparison(request: Request, period: str = Query("day", pattern="^(day|week|month)$")):
@@ -284,5 +284,4 @@ def get_bma_comparison(request: Request, period: str = Query("day", pattern="^(d
 @router.get("/api/bma/drive_d_status")
 def get_bma_drive_d_status(request: Request):
     """Folder layout under the CSV export directory (D:\\Data by default)."""
-    files = bma_scanner.archiver.files_status()
-    return files if access_guard.is_trusted(request) else public_files(files)
+    return bma_scanner.archiver.files_status(trusted=access_guard.is_trusted(request))

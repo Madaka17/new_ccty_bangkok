@@ -1,5 +1,6 @@
-"""Server paths and file names reach only trusted callers (the operator's network or the admin token)."""
+"""Server paths, file names and error text reach only trusted callers (the operator's network or the admin token)."""
 import importlib
+import os
 import queue
 import sys
 import time
@@ -12,7 +13,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.bma.bma_archive import public_comparison
+from backend.bma.bma_archive import CycleArchiver
+from backend.bma.bma_db import BmaDatabase
+from backend.bma.bma_service import BmaScanner
 from backend.core import access_guard, response_cache
 
 TRUSTED = {"x-admin-token": "secret"}
@@ -32,23 +35,11 @@ def services_stub(monkeypatch):
 
 
 class _Scanner:
-    def __init__(self, status=None, comparison=None, files=None):
-        self._status, self._comparison, self._files = status or {}, comparison, files
+    def __init__(self):
+        self.last = datetime.fromtimestamp(time.time() - 60).strftime("%Y-%m-%d %H:%M:%S")
 
     def get_status(self):
-        return {"last_scan_time": datetime.fromtimestamp(time.time() - 60).strftime("%Y-%m-%d %H:%M:%S"),
-                "cycle_count": 3, "is_scanning": False, "source": "test"}
-
-    def get_comparison(self, period="day", trusted=True):
-        return self._comparison if trusted else public_comparison(self._comparison)
-
-    archiver = None
-
-
-FILES = {"path": "D:\\Data", "exists": True, "total_files": 2, "root_files": ["secret.csv"],
-         "folders": {"daily": {"count": 2, "latest": ["2026-12-23", "2026-12-24"]}}}
-CYCLE = {"data_dir": "D:\\Data", "cycle_minutes": 60, "cycle_started": 1, "next_reset": 2, "cycle": {"total": 5},
-         "last_error": "cannot write D:\\Data\\roads\\x.csv"}
+        return {"last_scan_time": self.last, "cycle_count": 3, "is_scanning": False, "source": "test"}
 
 
 @pytest.fixture
@@ -66,11 +57,19 @@ def system(services_stub, monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def bma(services_stub, monkeypatch):
+def bma(services_stub, monkeypatch, tmp_path):
+    """The api module with the real BmaScanner methods, run on a stand-in that holds a real archiver."""
     module = importlib.import_module("backend.api.bma")
     monkeypatch.setattr(response_cache, "_cache", response_cache.ResponseCache())
-    monkeypatch.setattr(module, "bma_scanner", _Scanner(comparison={"period": "day", "cycle": dict(CYCLE), "drive_d": dict(FILES),
-                                                                    "metrics": {"current_total": 5}}))
+    data_dir = tmp_path / "D"
+    (data_dir / "daily" / "2026-12-24").mkdir(parents=True)
+    (data_dir / "daily" / "2026-12-24" / "Road A.csv").write_text("x", encoding="utf-8")
+    (data_dir / "secret.csv").write_text("x", encoding="utf-8")
+    archiver = CycleArchiver(BmaDatabase(db_path=str(tmp_path / "bma.db")), data_dir=str(data_dir), cycle_minutes=60)
+    archiver.last_error = f"cannot write {data_dir}\\roads\\x.csv"
+    scanner = SimpleNamespace(archiver=archiver, get_comparison=lambda **kw: BmaScanner.get_comparison(scanner, **kw),
+                              get_cycle_status=lambda **kw: BmaScanner.get_cycle_status(scanner, **kw))
+    monkeypatch.setattr(module, "bma_scanner", scanner)
     return module
 
 
@@ -95,28 +94,44 @@ def test_health_shows_paths_to_trusted(system):
     assert body["instance"]["data_dir"]
 
 
+def test_cycle_hides_folder_and_error_text_from_untrusted(bma):
+    body = client(bma).get("/api/bma/cycle").json()
+
+    assert "data_dir" not in body
+    assert body["last_error"] is True
+    assert "cycle_minutes" in body and "cycle" in body
+
+
+def test_cycle_shows_everything_to_trusted_and_is_cached_apart(bma):
+    c = client(bma)
+    hidden = c.get("/api/bma/cycle").json()
+    shown = c.get("/api/bma/cycle", headers=TRUSTED).json()
+
+    assert "data_dir" not in hidden
+    assert shown["data_dir"] and "\\roads\\x.csv" in shown["last_error"]
+
+
 def test_comparison_hides_paths_from_untrusted(bma):
     body = client(bma).get("/api/bma/comparison?period=day").json()
 
     assert "data_dir" not in body["cycle"]
     assert body["cycle"]["last_error"] is True          # the page only checks that there was an error
     assert "path" not in body["drive_d"] and "root_files" not in body["drive_d"]
-    assert body["drive_d"]["folders"] == {"daily": {"count": 2}}
-    assert body["metrics"]["current_total"] == 5
+    assert body["drive_d"]["folders"]["daily"] == {"count": 1}
+    assert "latest" not in body["drive_d"]["folders"]["daily"]
 
 
 def test_comparison_shows_paths_to_trusted(bma):
     body = client(bma).get("/api/bma/comparison?period=day", headers=TRUSTED).json()
 
-    assert body["cycle"]["data_dir"] == "D:\\Data"
+    assert body["cycle"]["data_dir"]
     assert body["drive_d"]["root_files"] == ["secret.csv"]
 
 
-def test_drive_d_status_hides_names_from_untrusted(bma, monkeypatch):
-    monkeypatch.setattr(bma.bma_scanner, "archiver", SimpleNamespace(files_status=lambda: dict(FILES)), raising=False)
-
+def test_drive_d_status_hides_names_from_untrusted(bma):
     body = client(bma).get("/api/bma/drive_d_status").json()
 
     assert "path" not in body and "root_files" not in body
-    assert body["folders"] == {"daily": {"count": 2}}
-    assert body["total_files"] == 2
+    assert body["folders"]["daily"] == {"count": 1}
+    assert "latest" not in body["folders"]["daily"]
+    assert body["total_files"] == 1
