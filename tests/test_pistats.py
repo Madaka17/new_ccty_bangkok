@@ -50,15 +50,15 @@ def test_parse_meminfo():
 
 
 def test_estimate_watts_idle():
-    assert estimate_watts(0) == 3.7
+    assert estimate_watts(0) == 6.0
 
 
 def test_estimate_watts_full():
-    assert estimate_watts(100) == 7.4
+    assert estimate_watts(100) == 25.0
 
 
 def test_estimate_watts_clamps():
-    assert estimate_watts(250) == 7.4
+    assert estimate_watts(250) == 25.0
 
 
 def test_is_fresh_recent_sample():
@@ -387,13 +387,13 @@ def test_status_all_up_reads_units_containers_and_sites():
     def run(args, **kwargs):
         calls.append((args, kwargs))
         if args[0] == "systemctl":
-            return subprocess.CompletedProcess(args, 0, "active\n" * 9, "")
+            return subprocess.CompletedProcess(args, 0, "active\n" * 8, "")
         return subprocess.CompletedProcess(
             args, 0, "thai-ocr Up 2 hours\nopenplot-api Up 3 days\nopenplot-web Up 1 hour\n", ""
         )
 
     status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT)
-    assert status["ok"] is True and status["up"] == status["total"] == 16
+    assert status["ok"] is True and status["up"] == status["total"] == 15
     assert all(kwargs.get("timeout") == 10 for _, kwargs in calls)
     assert [args[0] for args, _ in calls].count("systemctl") == 1
     assert [args[0] for args, _ in calls].count("docker") == 1
@@ -405,7 +405,7 @@ def test_status_redirect_and_error_codes():
 
     def run(args, **kwargs):
         if args[0] == "systemctl":
-            return subprocess.CompletedProcess(args, 0, "active\n" * 9, "")
+            return subprocess.CompletedProcess(args, 0, "active\n" * 8, "")
         return subprocess.CompletedProcess(args, 0, "", "")
 
     status = check_status(run=run, get_code=get_code, now=lambda: AT)

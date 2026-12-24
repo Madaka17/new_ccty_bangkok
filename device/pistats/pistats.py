@@ -10,8 +10,8 @@ Pi stats and "hosts" (cpu/ram/vram of the hp and rpi LAN machines). Both POSTs s
 the token in X-Desk-Token. Background threads refresh the service status every 60 s
 and the hosts every 10 s.
 
-The Pi 4 has no power sensor: "watts" is an estimate from CPU load
-(idle about 2.7 W, about 6.4 W at full load, plus about 1.0 W for the USB SSD).
+The Acer it runs on has no power sensor: "watts" is an estimate from CPU load
+(about 6 W idle, about 25 W at full load).
 """
 import argparse
 import json

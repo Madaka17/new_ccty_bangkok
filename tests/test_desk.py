@@ -47,8 +47,8 @@ def test_site_ok_false(code):
 def test_build_status_all_ok():
     status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, ALL_UP_SITES, AT)
     assert status["ok"] is True
-    assert status["up"] == 16
-    assert status["total"] == 16
+    assert status["up"] == 15
+    assert status["total"] == 15
     assert status["items"][0] == {"name": "production", "ok": True}
     assert status["items"][-1]["name"] == "web-openplot"
     assert status["hm"] == "17:03"
@@ -57,7 +57,7 @@ def test_build_status_all_ok():
 def test_build_status_missing_is_down():
     status = build_status(ALL_UP_UNITS, ALL_UP_RUNNING, {}, AT)
     assert status["ok"] is False
-    assert status["up"] == 12
+    assert status["up"] == 11
 
 
 PC_OK = (
