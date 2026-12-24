@@ -38,8 +38,9 @@ HOTSPOT_LABEL_KM = 0.5  # the road named in a hotspot label is at most this far 
 NOT_A_ROAD = ("จุดกลับรถ",)   # U-turn points carry names on the base map: never a card or an alternative
 WARM_RPS = 3            # base tiles a second while warm() fills the disk cache
 
-_lock = threading.Lock()
+_lock = threading.Lock()  # guards _cache and _area_locks only, never a build
 _cache = {}             # (province code, district code) -> (time, answer)
+_area_locks = {}        # (province code, district code) -> lock held while that area is built
 
 
 def _tiles(geom, z):
@@ -121,11 +122,21 @@ def analyse(pcode, acode="", events=()):
         hit = _cache.get(key)
         if hit and time.time() - hit[0] < CACHE_SECONDS:
             return hit[1]
+        if len(_area_locks) > 200:   # drop the idle ones; a lock in use stays
+            for k in [k for k, l in _area_locks.items() if not l.locked()]:
+                del _area_locks[k]
+        area_lock = _area_locks.setdefault(key, threading.Lock())
+    with area_lock:
+        with _lock:   # another thread may have built this area while we waited
+            hit = _cache.get(key)
+            if hit and time.time() - hit[0] < CACHE_SECONDS:
+                return hit[1]
         answer = _build(pcode, acode, events)
         if answer is not None:
-            if len(_cache) > 200:
-                _cache.clear()
-            _cache[key] = (time.time(), answer)
+            with _lock:
+                if len(_cache) > 200:
+                    _cache.clear()
+                _cache[key] = (time.time(), answer)
         return answer
 
 
