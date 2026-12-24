@@ -38,6 +38,7 @@ from backend.core.log import get_logger
 log = get_logger("BkkDistricts")
 
 REFRESH_SECONDS = int(os.getenv("BKK_DISTRICTS_SECONDS", "1800"))
+FORECAST_MAX_AGE = 12 * 3600   # an older Open-Meteo forecast is not shown or scored
 RAIN_TTL = 3 * 3600          # Open-Meteo for 50 places: about 400 location-calls a day at this rate
 AI_MAX_AGE = int(os.getenv("BKK_DISTRICTS_AI_MAX_AGE", "10800"))
 REPORT_HOURS = 12
@@ -185,7 +186,7 @@ def score(d):
     if d["rain24"] >= 35:
         s += 15 if d["rain24"] >= 90 else 8
         why.append(f"ฝน 24 ชม. {d['rain24']:.0f} มม.")
-    if d["rain_next24"] >= 35:
+    if d["rain_next24"] is not None and d["rain_next24"] >= 35:
         s += 15 if d["rain_next24"] >= 70 else 8
         why.append(f"คาดฝน 24 ชม. ข้างหน้า {d['rain_next24']:.0f} มม.")
     if d["reports"] >= 3:
@@ -227,7 +228,8 @@ def build(water, roads, rain, reports, forecast, river_outlook):
                       "outlook_over": name in RIVERSIDE and over_bank_7d},
             "road_cm": wet[0]["level_cm"] if wet else 0,
             "roads": [{"name": x.get("short_name") or x.get("name"), "cm": x.get("level_cm")} for x in wet[:4]],
-            "rain24": max(rmm, default=0), "rain_next24": (forecast.get(name) or (0, 0))[0], "rain_3d": (forecast.get(name) or (0, 0))[1],
+            "rain24": max(rmm, default=0), "rain_next24": (forecast.get(name) or (None, None))[0],
+            "rain_3d": (forecast.get(name) or (None, None))[1],
             "reports": sum(1 for r in reports if r.get("district") == name and now - (r.get("ts") or 0) <= REPORT_HOURS * 3600),
         }
         d["score"], d["why"] = score(d)
@@ -275,13 +277,14 @@ class BkkDistricts(AiReporter):
                 log.info(f"rain forecast: {e}")
         water = (self._get("water", {}) or {}).get("water") or []
         roads = (self._get("roads", {}) or {}).get("wet") or []
-        rows = build(water, roads, self._get("rain", []), self._get("reports", []), self.forecast, self._get("river", []))
+        forecast = self.forecast if time.time() - self.forecast_at <= FORECAST_MAX_AGE else {}
+        rows = build(water, roads, self._get("rain", []), self._get("reports", []), forecast, self._get("river", []))
         data = {"updated_at": int(time.time()), "districts": rows,
                 "counts": {k: sum(d["level"] == k for d in rows) for k, _, _ in LEVELS},
                 "totals": {"canals": sum(d["canals"]["count"] for d in rows), "canal_overflow": sum(d["canals"]["overflow"] for d in rows),
                            "canal_high": sum(d["canals"]["high"] for d in rows), "roads_wet": sum(len(d["roads"]) for d in rows),
                            "rain24_max": max((d["rain24"] for d in rows), default=0),
-                           "rain_next24_max": max((d["rain_next24"] for d in rows), default=0)},
+                           "rain_next24_max": max((d["rain_next24"] for d in rows if d["rain_next24"] is not None), default=None)},
                 "zones": list(ZONE_DISTRICTS)}
         with self.lock:
             self.data, self.error = data, None
