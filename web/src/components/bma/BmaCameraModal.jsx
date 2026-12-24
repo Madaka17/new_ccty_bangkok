@@ -43,7 +43,7 @@ export default function BmaCameraModal({ cam, onClose }) {
   useEffect(() => {
     if (!open || !live) return undefined;
     return scheduleStreamFallback(() => setLive(false));
-  }, [open, live]);
+  }, [open, live, tick]);   // tick: a refresh opens a new stream with its own 30 minutes
 
   const cur = liveStats || cam;
   const lv = levelOf(cur?.level);

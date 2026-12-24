@@ -45,11 +45,13 @@ export function cameraMarker(map, c, on, floodcam, latest = () => c) {
   const popup = new maplibregl.Popup({ offset: 14, closeButton: true, maxWidth: '300px', anchor: 'bottom' }).setHTML(popupHtml(c, on));
 
   let hls = null;
+  let root = null;     // kept for close: maplibre has dropped the element by then
   popup.on('open', () => {
     const cam = latest();
     map.easeTo({ center: [cam.longitude, cam.latitude], offset: [0, 130], duration: 400 });
     popup.setHTML(popupHtml(cam, on));     // the newest text and fresh elements, so a reopened popup starts clean
-    const root = popup.getElement();
+    root = popup.getElement();
+    root?.querySelector('.maplibregl-popup-close-button')?.setAttribute('aria-label', 'ปิด');   // setHTML made a new, unnamed button
     const video = root?.querySelector(`video[data-live="${c.camid}"]`);
     const img = root?.querySelector(`img[data-img="${c.camid}"]`);
     const status = root?.querySelector(`span[data-status="${c.camid}"]`);
@@ -106,13 +108,17 @@ export function cameraMarker(map, c, on, floodcam, latest = () => c) {
       hls.destroy();
       hls = null;
     }
-    const root = popup.getElement();
     root?.querySelectorAll('video[data-live]').forEach((v) => {
+      v.onerror = null;     // emptying the player is not a failed stream
       v.pause();
       v.removeAttribute('src');
       v.load();
     });
-    root?.querySelectorAll('img[data-img]').forEach((img) => (img.src = ''));
+    root?.querySelectorAll('img[data-img]').forEach((img) => {
+      img.onerror = null;
+      img.removeAttribute('src');
+    });
+    root = null;
   });
 
   return new maplibregl.Marker({ element: el }).setLngLat([c.longitude, c.latitude]).setPopup(popup).addTo(map);
