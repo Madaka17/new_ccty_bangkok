@@ -5,6 +5,7 @@ import asyncio
 from fastapi import FastAPI
 
 from backend.api import bma
+from backend.core import access_guard
 
 
 def _app():
@@ -16,10 +17,10 @@ def _app():
 class _Conn:
     """Drives one request through the ASGI app. disconnect() plays the client leaving."""
 
-    def __init__(self, app, ip, camid="1"):
+    def __init__(self, app, ip, camid="1", headers=(), server=("testserver", 80)):
         self.app = app
         self.scope = {"type": "http", "method": "GET", "path": f"/api/bma/stream/{camid}", "query_string": b"",
-                      "headers": [], "client": (ip, 5000), "server": ("testserver", 80), "scheme": "http"}
+                      "headers": list(headers), "client": (ip, 5000), "server": server, "scheme": "http"}
         self.messages = []
         self.started = asyncio.Event()
         self.gone = asyncio.Event()
@@ -169,3 +170,37 @@ def test_stream_slots_release_is_idempotent():
     release()
     assert _free(slots, "198.51.100.2")
     assert _free(slots, "198.51.100.3")
+
+
+def test_per_ip_cap_reads_the_cloudflare_visitor_not_the_tunnel_peer(monkeypatch):
+    _with_slots(monkeypatch, 12, 1)
+    tunnel = access_guard.TUNNEL_ADDR
+
+    def via_tunnel(visitor):
+        return _Conn(_app(), tunnel, headers=[(b"cf-connecting-ip", visitor)], server=(tunnel, 8000))
+
+    async def scenario():
+        first = await via_tunnel(b"198.51.100.1").open()
+        second = await via_tunnel(b"198.51.100.2").open()   # another visitor behind the same tunnel peer
+        assert second.status == 200
+        same = via_tunnel(b"198.51.100.1")
+        await _run(same)
+        assert same.status == 503
+        await first.close()
+        await second.close()
+
+    asyncio.run(scenario())
+
+
+def test_stream_ends_by_itself_after_the_server_deadline_and_frees_the_slot(monkeypatch):
+    _with_slots(monkeypatch, 1, 1)
+    monkeypatch.setattr(bma, "STREAM_MAX_SECONDS", 0.2)
+
+    async def scenario():
+        viewer = await _Conn(_app(), "198.51.100.1").open()
+        await asyncio.wait_for(viewer.task, 5)   # no client disconnect: the deadline ends the stream
+        assert viewer.status == 200
+        assert viewer.messages[-1]["type"] == "http.response.body" and viewer.messages[-1]["more_body"] is False
+        assert _free(bma._slots, "198.51.100.9")
+
+    asyncio.run(scenario())

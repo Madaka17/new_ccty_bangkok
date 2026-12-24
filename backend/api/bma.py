@@ -28,6 +28,8 @@ _LIVE_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="bma-live")
 # Open MJPEG streams: in total, and per client IP (the visitor's own address behind Cloudflare, as the access guard reads it)
 STREAM_MAX = int(os.getenv("BMA_STREAM_MAX", "12"))
 STREAM_PER_IP = int(os.getenv("BMA_STREAM_PER_IP", "3"))
+# A forgotten tab must not hold its slot for good: the stream ends after this, and the page reopens it.
+STREAM_MAX_SECONDS = float(os.getenv("BMA_STREAM_MAX_SECONDS", "1800"))
 
 
 class StreamSlots:
@@ -181,7 +183,8 @@ async def stream_bma_camera(camid: str, request: Request, fps: float = 2.0):
 
         interval = 1.0 / max(0.5, min(5.0, fps))
         loop = asyncio.get_running_loop()
-        while True:
+        deadline = time.time() + STREAM_MAX_SECONDS
+        while time.time() < deadline:
             t0 = time.time()
             try:
                 # The scanner's shared live frame: viewers of one camera do not each fetch and run YOLO
