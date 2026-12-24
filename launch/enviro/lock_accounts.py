@@ -51,7 +51,7 @@ def main():
     with open(ACCOUNTS_FILE, "a", encoding="utf-8") as f:
         f.write(f"# {datetime.now():%Y-%m-%d %H:%M} demo secrets replaced by launch\\enviro\\lock_accounts.py\n")
         f.write("\n".join(lines) + "\n\n")
-    print(f"[*] Replaced {len(lines)} demo secrets. New logins: ENVIRO\\data\\accounts.txt (older database) or ENVIRO\\data\\initial_passwords.txt (fresh install)")
+    print(f"[*] Replaced {len(lines)} demo secrets; the new values are in ENVIRO\\data\\accounts.txt. A fresh install's logins are in ENVIRO\\data\\initial_passwords.txt.")
 
 
 if __name__ == "__main__":
