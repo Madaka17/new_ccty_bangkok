@@ -396,20 +396,29 @@ def _load_flood_roads():
             "ts": _ts(p.get("measureAt")),
         }
 
-    items = [row(p) for p in (d.get("data") or [])]
-    if not items and not any(k in summary for k in ("flooding", "slight_flooding", "normal")):
+    rows = [row(p) for p in (d.get("data") or [])]
+    worst = row(summary["max"]) if isinstance(summary.get("max"), dict) else None
+    has_counts = any(k in summary for k in ("flooding", "slight_flooding", "normal"))
+    readings = rows + ([worst] if worst else [])
+    if not readings and not has_counts:
         raise RuntimeError("ThaiWater road list: no data")   # an empty answer is no data, not a dry city
-    # each reading carries its own time: one older than an hour (or with no time) is not shown as now
+    # each reading carries its own time: one older than an hour (or with no time) is not counted or shown
     now = time.time()
-    items = [i for i in items if i["ts"] is not None and now - i["ts"] <= FLOOD_ROAD_MAX_AGE_S]
-    if isinstance(summary.get("max"), dict):
-        worst = row(summary["max"])
-        if worst["ts"] is not None and now - worst["ts"] <= FLOOD_ROAD_MAX_AGE_S:
-            items = [worst] + [i for i in items if i["id"] != worst["id"]]
+    fresh = lambda i: i["ts"] is not None and now - i["ts"] <= FLOOD_ROAD_MAX_AGE_S
+    if readings and not any(fresh(i) for i in readings):
+        raise RuntimeError("ThaiWater road list: no reading is recent")
+    items = [i for i in rows if fresh(i)]
+    if worst and fresh(worst):
+        items = [worst] + [i for i in items if i["id"] != worst["id"]]
+    if has_counts:   # the summary is not aged; it stands once at least one reading is fresh
+        counts = {k: summary.get(src) or 0 for k, src in
+                  (("flooding", "flooding"), ("slight", "slight_flooding"), ("normal", "normal"))}
+    else:
+        counts = {"flooding": sum(i["level"] == "flooding" for i in items),
+                  "slight": sum(i["level"] == "slight" for i in items),
+                  "normal": sum(i["level"] == "normal" for i in items)}
     return {
-        "flooding": summary.get("flooding") or 0,
-        "slight": summary.get("slight_flooding") or 0,
-        "normal": summary.get("normal") or 0,
+        **counts,
         "worst": items[0] if items else None,
         "items": [i for i in items if i["level"] != "normal"],
     }
