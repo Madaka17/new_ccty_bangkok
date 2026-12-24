@@ -372,6 +372,9 @@ def _load_twa_canals():
     return rows
 
 
+FLOOD_ROAD_MAX_AGE_S = 3600   # ThaiWater's road readings older than this are not shown
+
+
 def _load_flood_roads():
     # The map endpoint is very slow on ThaiWater's side and the list cannot be sorted;
     # page 1 carries the totals plus the worst sensor, which is what the page needs
@@ -394,9 +397,15 @@ def _load_flood_roads():
         }
 
     items = [row(p) for p in (d.get("data") or [])]
+    if not items and not any(k in summary for k in ("flooding", "slight_flooding", "normal")):
+        raise RuntimeError("ThaiWater road list: no data")   # an empty answer is no data, not a dry city
+    # each reading carries its own time: one older than an hour (or with no time) is not shown as now
+    now = time.time()
+    items = [i for i in items if i["ts"] is not None and now - i["ts"] <= FLOOD_ROAD_MAX_AGE_S]
     if isinstance(summary.get("max"), dict):
         worst = row(summary["max"])
-        items = [worst] + [i for i in items if i["id"] != worst["id"]]
+        if worst["ts"] is not None and now - worst["ts"] <= FLOOD_ROAD_MAX_AGE_S:
+            items = [worst] + [i for i in items if i["id"] != worst["id"]]
     return {
         "flooding": summary.get("flooding") or 0,
         "slight": summary.get("slight_flooding") or 0,
