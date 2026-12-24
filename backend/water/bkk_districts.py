@@ -212,7 +212,9 @@ def build(water, roads, rain, reports, forecast, river_outlook):
         canals = [w for w in gs if w["kind"] == "canal"]
         rivers = [w for w in gs if w["kind"] == "river"]
         full = max(canals, key=lambda w: w.get("storage_pct") or 0, default=None)
-        wet = sorted((x for x in roads if x.get("district") == name and (x.get("level_cm") or 0) > 0), key=lambda x: -(x.get("level_cm") or 0))
+        # roads None: no live road sensor, so no road figure (not 0 wet roads)
+        wet = None if roads is None else sorted((x for x in roads if x.get("district") == name and (x.get("level_cm") or 0) > 0),
+                                                key=lambda x: -(x.get("level_cm") or 0))
         rmm = [r.get("rain_24h") or 0 for r in rain if r.get("province") == "กรุงเทพมหานคร" and r.get("district") == name]
         closest = min((w for w in rivers if w.get("diff_bank") is not None), key=lambda w: w["diff_bank"], default=None)
         d = {
@@ -226,8 +228,8 @@ def build(water, roads, rain, reports, forecast, river_outlook):
             "river": {"gauges": [{"name": w["name"], "below_bank": w.get("diff_bank")} for w in rivers],
                       "below_bank": closest["diff_bank"] if closest else None, "closest": closest["name"] if closest else None,
                       "outlook_over": name in RIVERSIDE and over_bank_7d},
-            "road_cm": wet[0]["level_cm"] if wet else 0,
-            "roads": [{"name": x.get("short_name") or x.get("name"), "cm": x.get("level_cm")} for x in wet[:4]],
+            "road_cm": (wet[0]["level_cm"] if wet else 0) if wet is not None else None,
+            "roads": None if wet is None else [{"name": x.get("short_name") or x.get("name"), "cm": x.get("level_cm")} for x in wet[:4]],
             "rain24": max(rmm, default=0), "rain_next24": (forecast.get(name) or (None, None))[0],
             "rain_3d": (forecast.get(name) or (None, None))[1],
             "reports": sum(1 for r in reports if r.get("district") == name and now - (r.get("ts") or 0) <= REPORT_HOURS * 3600),
@@ -276,13 +278,14 @@ class BkkDistricts(AiReporter):
             except Exception as e:  # noqa: BLE001 - the observed rain still counts
                 log.info(f"rain forecast: {e}")
         water = (self._get("water", {}) or {}).get("water") or []
-        roads = (self._get("roads", {}) or {}).get("wet") or []
+        road_src = self._get("roads", {}) or {}
+        roads = None if not road_src or road_src.get("stale") else road_src.get("wet") or []
         forecast = self.forecast if time.time() - self.forecast_at <= FORECAST_MAX_AGE else {}
         rows = build(water, roads, self._get("rain", []), self._get("reports", []), forecast, self._get("river", []))
         data = {"updated_at": int(time.time()), "districts": rows,
                 "counts": {k: sum(d["level"] == k for d in rows) for k, _, _ in LEVELS},
                 "totals": {"canals": sum(d["canals"]["count"] for d in rows), "canal_overflow": sum(d["canals"]["overflow"] for d in rows),
-                           "canal_high": sum(d["canals"]["high"] for d in rows), "roads_wet": sum(len(d["roads"]) for d in rows),
+                           "canal_high": sum(d["canals"]["high"] for d in rows), "roads_wet": None if roads is None else sum(len(d["roads"]) for d in rows),
                            "rain24_max": max((d["rain24"] for d in rows), default=0),
                            "rain_next24_max": max((d["rain_next24"] for d in rows if d["rain_next24"] is not None), default=None)},
                 "zones": list(ZONE_DISTRICTS)}
