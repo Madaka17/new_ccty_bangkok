@@ -1,10 +1,11 @@
 """Road flood classes must follow the published thresholds exactly (road_service.py docstring)."""
-import threading
+import time
 import types
 
 import pytest
 
 from backend.traffic.road_service import GAUGE_BANDS, RAIN_BANDS, ROAD_WATER_BANDS, RoadRisk, _classify, _norm
+from backend.water.flood_service import FloodRoads
 
 
 @pytest.mark.parametrize("cm, cls", [
@@ -52,8 +53,10 @@ def test_norm_strips_prefixes_and_spaces(a, b):
 # ---------------------------------------------------------------- build(): characterization of the joined rows
 class _Flood:
     def __init__(self, items):
-        self.lock = threading.Lock()
         self.items = items
+
+    def stations(self, limit=400):
+        return {"items": self.items[:limit]}
 
 
 EXPECTED_ORDER = ['ถนนสุขุมวิท', 'ถนนบางนา', 'ถนนเลียบ', 'ถนนไกล']
@@ -280,3 +283,14 @@ def test_road_skips_stale_and_offline_gauges():
     assert [g["name"] for g in gauges] == ["เจ้าพระยา-สด"]
 
 
+
+def test_old_normal_flood_reading_is_not_a_measurement():
+    # a reading from hours ago, still marked normal, is offline by the clock: it measures nothing
+    old = {"code": "a", "road": "สุขุมวิท", "lat": 13.70, "lng": 100.60, "level_cm": 0, "status": "normal", "trend": "steady",
+           "started": None, "district": "วัฒนา", "short_name": "ก", "ts": time.time() - 7200}
+    flood = FloodRoads()
+    flood.items = [old]
+    roads = [{"name": "ถนนสุขุมวิท", "lat": 13.70, "lng": 100.60, "length_km": 5.0, "flow": 80, "level": "free"}]
+    rows = RoadRisk(traffic=types.SimpleNamespace(get_roads=lambda limit: roads), flood=flood).build()
+
+    assert rows[0]["measured"] is False

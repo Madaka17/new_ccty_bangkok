@@ -174,8 +174,7 @@ class RoadRisk:
 
     def _flood_points(self):
         try:
-            with self.flood.lock:
-                items = list(self.flood.items)
+            items = self.flood.stations(limit=100000)["items"]   # offline here: an old reading, not a measurement
         except Exception:  # noqa: BLE001
             return []
         return [i for i in items if i.get("lat") and i.get("lng") and i.get("status") != "offline"]
