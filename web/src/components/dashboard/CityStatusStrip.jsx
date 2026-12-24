@@ -19,6 +19,12 @@ import Reveal from '../fx/Reveal.jsx';
 
 const TONE_LABEL = { green: 'ปกติ', yellow: 'ระวัง', red: 'ระวังมาก', neutral: 'รอข้อมูล' };   // same words as the answer
 
+// The weather tile's text: a failed request says there is no data, never the last reading.
+export function weatherText(weather, failed) {
+  if (!weather) return failed ? 'ยังไม่มีข้อมูล' : 'กำลังโหลด';
+  return `${Math.round(weather.temp)}°C ${weather.text}`;
+}
+
 export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents, flood, avoid, onNavigate, onIncidents, onAskText, isActive, emergency }) {
   const [water, setWater] = useState(null);
   const [air, setAir] = useState(null);
@@ -106,7 +112,7 @@ export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents
   const showLocate = !!weather && !weather.mine;   // the viewer's own spot is not in use yet
   const askLocation = () => setLocateTries((n) => n + 1);
   const locateHint = <LocateHint onAsk={askLocation} denied={geoDenied} />;
-  const weatherStatus = !weather ? (weatherFailed ? 'ยังไม่มีข้อมูล' : 'กำลังโหลด') : `${Math.round(weather.temp)}°C ${weather.text}`;
+  const weatherStatus = weatherText(weather, weatherFailed);
 
   // Traffic: Bangkok's score from every road with a colour on the map (traffic/areas, ~3,300 km), the same figure
   // as Bangkok on the traffic panel; the main-roads summary (68 roads) only stands in until it has loaded
