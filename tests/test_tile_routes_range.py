@@ -1,4 +1,5 @@
 """Tile routes answer 204 without a fetch for tiles no map asks for."""
+import gzip
 import importlib
 import sys
 import types
@@ -19,7 +20,7 @@ def traffic_api(monkeypatch):
     monkeypatch.setitem(sys.modules, "backend.services", stub)
     module = importlib.import_module("backend.api.traffic")
     calls = []
-    monkeypatch.setattr(module, "get_traffic_tile", lambda z, x, y, **kw: (calls.append(("traffic", z, x, y)) or (b"\x1f\x8b", False)))
+    monkeypatch.setattr(module, "get_traffic_tile", lambda z, x, y, **kw: (calls.append(("traffic", z, x, y)) or (gzip.compress(b"tile"), False)))
     monkeypatch.setattr(module, "get_osm_tile", lambda z, x, y: (calls.append(("base", z, x, y)) or b"png"))
     app = FastAPI()
     app.include_router(module.router)
