@@ -116,6 +116,7 @@ class VehicleTracker:
         # Track ids of motorcycles/bicycles that had a person box merged in this frame (a rider on board)
         self.riders = set()
         self.last_stats = None
+        self._now = None
 
     def _track_point(self, track_id, now, cx, cy, box):
         """Update one track with this frame's box centre.
@@ -164,6 +165,13 @@ class VehicleTracker:
           stats: cars/motorcycles/trucks/total/moving_pct/level/traffic_level
           new_vehicles: {'cars', 'motorcycles', 'trucks'} confirmed as passing in this frame
         """
+        # The stream was reopened and its video clock restarted: start over (a step back under 1 s is jitter)
+        if self._now is not None and frame_t < self._now - 1.0:
+            self._tracks = {}
+            self._flow = None
+            self._passes = deque()
+            self._t_first = None
+            self.tracker.reset()
         det = result.boxes.cpu().numpy()
         tracks = self.tracker.update(det, frame) if len(det) else np.empty((0, 8))
         # tracks rows: x1, y1, x2, y2, track_id, conf, cls, det_idx
