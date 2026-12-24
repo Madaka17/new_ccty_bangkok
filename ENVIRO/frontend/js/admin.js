@@ -39,7 +39,7 @@ async function renderAdmin(){
         <div style="font-weight:500;font-size:17px;">${s.name}</div>
         <div style="font-size:14px;color:var(--ink-muted);">${s.note?s.note+' · ':''}ตรวจล่าสุด ${s.checked_at} · ทำงานต่อเนื่อง ${s.process_uptime}</div>
       </div>
-          </div>`;
+    </div>`;
   }).join('');
 
   const roleRows = staff ? roles.map(r=>`<tr><td class="strong">${r.role}</td><td class="tabular">${r.users_count}</td><td style="white-space:normal;">${r.permissions}</td></tr>`).join('') : STAFF_ONLY_ROW;
