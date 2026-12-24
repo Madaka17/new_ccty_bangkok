@@ -1,5 +1,5 @@
 [Unit]
-Description=Pi stats JSON for the SmallTV desk display (:9101/stats)
+Description=Pi stats and desk panel JSON (:9101/stats, /desk, POST /usage)
 After=network-online.target
 Wants=network-online.target
 # The script lives on the SSD: wait for the mount instead of failing after a power cut.
@@ -7,6 +7,8 @@ RequiresMountsFor=/mnt/ssd
 
 [Service]
 User=test
+# DESK_TOKEN=... (the shared token for POST /usage). Optional: without it /usage always answers 403.
+EnvironmentFile=-/mnt/ssd/device/pistats/desk.env
 ExecStart=/usr/bin/python3 /mnt/ssd/device/pistats/pistats.py
 Restart=always
 RestartSec=5
