@@ -373,7 +373,14 @@ def _fmt_q(q):
     return f"{q:,.0f}"
 
 
+def _hours_to(ts, now):
+    """Whole hours from now; 0 when a routed time is already past (it counts from the last reading, up to STALE_H old)."""
+    return max(0, int((ts - now) // HOUR))
+
+
 def _in_text(hours):
+    if hours < 1:
+        return "ไม่ถึง 1 ชม."
     return f"~{hours} ชม." if hours < 36 else f"~{hours / 24:.1f} วัน".replace(".0 ", " ")
 
 
@@ -562,9 +569,9 @@ def _alerts(stations, now, bangkok=None):
         if s["status"] == "overflow":
             tone, text = "red", f"{where} ล้นตลิ่งแล้ว{now_q}{then}"
         elif pk.get("overflow_at"):
-            tone, text = "red", f"{where} คาดว่าจะเกินความจุลำน้ำในอีก {_in_text((pk['overflow_at'] - now) // HOUR)}{then}"
+            tone, text = "red", f"{where} คาดว่าจะเกินความจุลำน้ำในอีก {_in_text(_hours_to(pk['overflow_at'], now))}{then}"
         elif pk.get("high_at"):
-            tone, text = "yellow", f"{where} คาดว่าน้ำมากในอีก {_in_text((pk['high_at'] - now) // HOUR)}{then}"
+            tone, text = "yellow", f"{where} คาดว่าน้ำมากในอีก {_in_text(_hours_to(pk['high_at'], now))}{then}"
         elif s["status"] == "high":
             tone, text = "yellow", f"{where} น้ำมาก{now_q}{then}"
         elif rise:
@@ -638,6 +645,7 @@ def _read_now(d):
     headline are rebuilt from the result."""
     now = time.time()
     stations = [_read_station(s, now) for s in d["stations"]]
+    stations = [{**s, "peak": {**s["peak"], "in_h": _hours_to(s["peak"]["t"], now)}} if s.get("peak") else s for s in stations]
     alerts = _alerts(stations, now, d.get("bangkok"))
     return {**d, "stations": stations, "alerts": alerts, "headline": _headline(stations, alerts)}
 

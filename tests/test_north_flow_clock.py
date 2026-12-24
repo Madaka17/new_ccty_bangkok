@@ -77,3 +77,12 @@ def test_live_discharge_without_qmax_or_a_live_level_keeps_q(monkeypatch):
     s = out["stations"][0]
     assert s["q"] == 500
     assert s["msl"] is None and s["below_bank"] is None and s["level_pct"] is None
+
+
+def test_a_routed_time_already_past_is_never_a_negative_hour(monkeypatch):
+    read = time.time() - 4 * N.HOUR
+    peak = {"t": read + 2 * N.HOUR, "q": 2900, "in_h": 2, "pct": 96.0, "status": "high", "high_at": read + N.HOUR}
+    out = _cached(monkeypatch, {**_gauge("C.2", read), "peak": peak})
+    assert out["stations"][0]["peak"]["in_h"] == 0
+    text = out["alerts"][0]["text"]
+    assert "น้ำมากในอีก ไม่ถึง 1 ชม." in text and "-" not in text

@@ -137,6 +137,13 @@ def test_report_with_no_live_station_is_no_data_not_normal(monkeypatch):
     assert out["severity"] is None and out["headline"] == "ยังไม่มีข้อมูลเครื่องวัดน้ำบนถนน"
 
 
+def test_a_no_data_report_is_written_again_once_a_sensor_is_back(monkeypatch):
+    r = _roads(_aged(25, 60))
+    r.analysis = {"severity": None, "headline": "ยังไม่มีข้อมูลเครื่องวัดน้ำบนถนน", "source": "template", "facts": {"sensors_total": 0}}
+    monkeypatch.setattr(r, "_ask", lambda prompt: ({}, None))
+    assert r.report()["severity"] not in (None, "normal")
+
+
 def test_reading_more_than_an_hour_in_the_future_is_not_live():
     s = _roads(_aged(25, -(3600 + 60))).status()     # a clock or feed error: the time is not trusted
     assert (s["total"], s["stale"]) == (0, True)

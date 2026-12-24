@@ -478,7 +478,7 @@ class FloodRoads:
     def report(self):
         with self.lock:
             a = self.analysis
-        if a and not self._current()[1]:
+        if a and not self._current()[1] and (a.get("facts") or {}).get("sensors_total") != 0:   # a no-data report is written again once a sensor is back
             return {**a, "feed_time": self.feed_time}
         try:
             return {**self._analyse(force=True), "feed_time": self.feed_time}
