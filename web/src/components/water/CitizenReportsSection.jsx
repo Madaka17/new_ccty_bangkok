@@ -93,6 +93,23 @@ function mergeReports(traffy, longdo, hdms, js100, web) {
   return rows.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
+// Filter the rows and group them by province / district, sorted by the chosen order (exported for tests)
+export function groupReports(rows, { query, province, district, state, sort }) {
+  const q = query.trim();
+  const by = {};
+  for (const r of rows) {
+    if (province && r.province !== province) continue;
+    if (district && r.district !== district) continue;
+    if (state && r.state !== state) continue;
+    if (q && !`${r.title || ''} ${r.text || ''}`.includes(q)) continue;
+    (by[r.district === NO_DISTRICT ? r.province : `${r.province} · ${r.district}`] ||= []).push(r);
+  }
+  const out = Object.entries(by).map(([name, list]) => ({ name, list }));
+  return sort === 'latest'
+    ? out.sort((a, b) => (b.list[0].ts || 0) - (a.list[0].ts || 0))
+    : out.sort((a, b) => b.list.length - a.list.length || b.list[0].ts - a.list[0].ts);
+}
+
 function ReportList({ rows, loading, updatedAt, traffyDown, traffyOldAt, leftOut }) {
   const [query, setQuery] = useState('');
   const [province, setProvince] = useState('');
@@ -112,21 +129,10 @@ function ReportList({ rows, loading, updatedAt, traffyDown, traffyOldAt, leftOut
   );
   const states = useMemo(() => [...new Set(rows.map((r) => r.state).filter(Boolean))], [rows]);
 
-  const groups = useMemo(() => {
-    const q = query.trim();
-    const by = {};
-    for (const r of rows) {
-      if (province && r.province !== province) continue;
-      if (district && r.district !== district) continue;
-      if (state && r.state !== state) continue;
-      if (q && !`${r.title || ''} ${r.text || ''}`.includes(q)) continue;
-      (by[r.district === NO_DISTRICT ? r.province : `${r.province} · ${r.district}`] ||= []).push(r);
-    }
-    const out = Object.entries(by).map(([name, list]) => ({ name, list }));
-    return sort === 'latest'
-      ? out.sort((a, b) => (b.list[0].ts || 0) - (a.list[0].ts || 0))
-      : out.sort((a, b) => b.list.length - a.list.length || b.list[0].ts - a.list[0].ts);
-  }, [rows, query, district, state, sort]);
+  const groups = useMemo(
+    () => groupReports(rows, { query, province, district, state, sort }),
+    [rows, query, province, district, state, sort],
+  );
   const shown = groups.reduce((n, g) => n + g.list.length, 0);
   const filtered = query || province || district || state;
 
