@@ -90,6 +90,7 @@ class CountManager:
         started = time.time()
         frozen = FrozenCheck()     # kept across reopens: a camera that serves the same old video again is stuck
         check_next = False         # the next frame read is the first after an open
+        dead_opens = 0             # opens in a row that gave no frame: the retry waits longer each time
 
         while not stop.is_set():
             try:
@@ -121,11 +122,17 @@ class CountManager:
                         except Exception:
                             pass
                         cap = None
-                    stop.wait(2.0)
+                    if check_next:
+                        # Opened but no frame yet: back off as _read_stream does (5 s, 1.5x per try, up to 30 s)
+                        dead_opens += 1
+                        stop.wait(min(30.0, 5.0 * 1.5 ** min(dead_opens, 4)))
+                    else:
+                        stop.wait(2.0)
                     continue
                 if check_next:
                     # Checked before inference, so a stuck feed never adds its old vehicles to the log again
                     check_next = False
+                    dead_opens = 0
                     if frozen.stuck(frame):
                         status.update(active=False, error='ภาพกล้องค้าง')
                         try:
