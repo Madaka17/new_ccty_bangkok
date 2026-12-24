@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import StreamImg from '../StreamImg.jsx';
 import { getBmaSnapshotUrl, getBmaStreamUrl, fetchBmaLiveAnalysis } from '../../lib/api.js';
 import { Badge, Button, FOCUS } from '../dashboard/ui.jsx';
 import { Modal } from '../dashboard/primitives.jsx';
@@ -100,7 +101,7 @@ export default function BmaCameraModal({ cam, onClose }) {
           {/* Background cached image: renders in 0ms so user never sees a black screen */}
           <img src={getBmaSnapshotUrl(cam.camid, false)} alt="" className="absolute inset-0 w-full h-full object-contain opacity-70" />
           {/* Live stream or fresh snapshot */}
-          <img
+          <StreamImg
             key={`${cam.camid}-${live}-${tick}`}
             src={live ? getBmaStreamUrl(cam.camid, tick) : getBmaSnapshotUrl(cam.camid, true, tick)}
             alt={cam.title}

@@ -1,3 +1,4 @@
+import StreamImg from './StreamImg.jsx';
 import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { motion } from 'framer-motion';
@@ -198,7 +199,7 @@ export default function VideoSlot({ cam, status: aiStatus, incident, onClose, on
       <div className="relative flex-1 min-h-[180px] bg-cream-100 rounded-lg mx-2 mb-2 overflow-hidden">
         <video ref={videoRef} muted playsInline autoPlay className={`w-full h-full object-cover ${status === 'live' ? '' : 'opacity-0'}`} />
         {status === 'mjpeg' && (
-          <img src={`${cam.vdourl}${cam.vdourl.includes('?') ? '&' : '?'}t=${attempt}`} alt="" onError={() => setStatus('offline')} className="absolute inset-0 w-full h-full object-cover" />
+          <StreamImg src={`${cam.vdourl}${cam.vdourl.includes('?') ? '&' : '?'}t=${attempt}`} alt="" onError={() => setStatus('offline')} className="absolute inset-0 w-full h-full object-cover" />
         )}
         {status === 'frames' && <Frames cam={cam} everyMs={cam.source === 'bma' ? BMA_REFRESH_MS : STILL_REFRESH_MS} onOffline={() => setStatus('offline')} />}
         {status === 'embed' && (
