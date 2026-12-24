@@ -19,6 +19,7 @@ import re
 import threading
 import time
 
+from backend.bma.bma_service import counted_cameras
 from backend.core import local_llm
 from backend.core.gemini import gemini_client
 from backend.core.geo import flat_km
@@ -174,7 +175,7 @@ class GuidanceService:
     def _gemini(self):
         return gemini_client()
 
-    def _camera_near(self, lat, lon, bma_cams, itic_cams, max_km=0.6):
+    def _camera_near(self, lat, lon, bma_cams, itic_cams, max_km=0.6, counted=frozenset()):
         best, best_d = None, max_km
         for c in bma_cams:
             try:
@@ -182,9 +183,11 @@ class GuidanceService:
             except (KeyError, TypeError, ValueError):
                 continue
             if d < best_d:
+                # only a camera whose count is live says how many vehicles it sees
+                live = id(c) in counted
                 best, best_d = {"title": c.get("title") or c.get("road") or c.get("camid"), "camid": c.get("camid"),
-                                "source": "bma", "total": c.get("total"), "level": c.get("level"),
-                                "district": c.get("district")}, d
+                                "source": "bma", "total": c.get("total") if live else None,
+                                "level": c.get("level") if live else None, "district": c.get("district")}, d
         if best:
             return best
         for c in itic_cams:
@@ -205,6 +208,7 @@ class GuidanceService:
         except Exception:
             bma_cams = []
         itic_cams = self.cameras() or []
+        counted = {id(c) for c in counted_cameras(bma_cams, time.time())}
         inc = self.incidents.status() if self.incidents else {"camera": [], "longdo": []}
         incident_list = list(inc.get("camera", [])) + list(inc.get("longdo", []))
 
@@ -219,11 +223,11 @@ class GuidanceService:
             spots = []
             for r in main:
                 for sp in r.get("hotspots", []):
-                    cam = self._camera_near(sp["lat"], sp["lon"], bma_cams, itic_cams)
+                    cam = self._camera_near(sp["lat"], sp["lon"], bma_cams, itic_cams, counted=counted)
                     if cam:
                         label = plain_cam_title(cam["title"])
                     else:
-                        far = self._camera_near(sp["lat"], sp["lon"], bma_cams, itic_cams, max_km=1.5)
+                        far = self._camera_near(sp["lat"], sp["lon"], bma_cams, itic_cams, max_km=1.5, counted=counted)
                         label = f"ใกล้ {plain_cam_title(far['title'])}" if far else r["name"]
                     spots.append({"road": r["name"], "km": sp["km"], "lat": sp["lat"], "lon": sp["lon"],
                                   "label": label, "camera": cam})

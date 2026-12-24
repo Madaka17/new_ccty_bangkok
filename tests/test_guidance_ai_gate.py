@@ -58,3 +58,28 @@ def test_ai_tip_expires_after_two_intervals(monkeypatch):
 
     assert svc.items[0]["ai"] is False
     assert svc.status()["ai_mode"] == "template"
+
+
+def test_only_counted_bma_cameras_give_vehicle_totals(monkeypatch):
+    from backend.traffic.guidance_service import CORRIDORS
+    now = guidance_service.time.time()
+    road = {"name": "ถนนสุขุมวิท 1", "flow": 30, "red_km": 2, "length_km": 3, "level": "congested",
+            "hotspots": [{"lat": 13.7300, "lon": 100.5600, "km": 1}]}
+    cams = [
+        {"camid": "gone", "title": "Stale cam", "latitude": 13.7300, "longitude": 100.5600, "status": "offline",
+         "total": 50, "level": "heavy", "ts": 0},
+        {"camid": "live", "title": "Live cam", "latitude": 13.7310, "longitude": 100.5600, "status": "online",
+         "total": 40, "level": "heavy", "ts": now},
+    ]
+    svc = service(monkeypatch, [], [now])
+    svc.traffic = SimpleNamespace(summary={}, get_roads=lambda limit: [road])
+    svc.bma = SimpleNamespace(db=SimpleNamespace(get_all_latest=lambda: cams))
+    svc.cameras = lambda: []
+    svc.incidents = None
+    monkeypatch.setattr(guidance_service, "CORRIDORS", [dict(CORRIDORS[0], match=["ถนนสุขุมวิท"])])
+
+    spot = svc.build()[0]["hotspots"][0]
+
+    assert spot["camera"]["title"] == "Stale cam"   # still named after the nearest camera
+    assert spot["camera"]["total"] is None
+    assert spot["camera"]["level"] is None
