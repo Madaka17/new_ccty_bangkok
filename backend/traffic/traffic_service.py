@@ -58,6 +58,7 @@ MAX_HISTORY = 864  # 864 x 1 min = 14.4 h
 JAM_JOIN_M = 40          # red pieces whose ends are this close (same direction) form one stretch
 JAM_MIN_RUN_KM = 0.5     # a red stretch shorter than this is a light / stop, not a jam
 CAM_NEAR_KM = 0.6        # a BMA camera this close to a red stretch can confirm or clear it
+CAM_ROAD_KM = 0.06       # and it must stand this close to that road, or it counts another road
 CAM_FRESH_S = 45 * 60    # BMA camera counts older than this are ignored (scan cycle is up to ~25 min)
 
 for d in (TRAFFIC_TILE_DIR, BASE_TILE_DIR, OSM_TILE_DIR):
@@ -167,8 +168,8 @@ def red_runs(pieces, join_m=JAM_JOIN_M):
     return runs
 
 
-def camera_verdict(jam_spots, cams, now, near_km=CAM_NEAR_KM, fresh_s=CAM_FRESH_S):
-    """Fresh online BMA cameras within near_km of any jam spot.
+def camera_verdict(jam_spots, cams, now, on_road, near_km=CAM_NEAR_KM, fresh_s=CAM_FRESH_S):
+    """Fresh online BMA cameras within near_km of any jam spot and on the jammed road (on_road(lon, lat) is true).
     Returns {"state": "clear"|"partial"|"confirmed"|"none", "cameras": [{"camid","title","total","level"}...]} :
     "none" when no such camera; "confirmed" when any such camera is not free; "partial" when the cameras
     are all free but some jam spot has no camera near it (that jam still counts); "clear" when every jam
@@ -183,16 +184,12 @@ def camera_verdict(jam_spots, cams, now, near_km=CAM_NEAR_KM, fresh_s=CAM_FRESH_
             continue
         if c.get("status") != "online" or ts < now - fresh_s:
             continue
-        best = None
-        for k, s in enumerate(jam_spots or []):
-            d = flat_km(s["lat"], s["lon"], lat, lon)
-            if d <= near_km:
-                covered.add(k)
-            if best is None or d < best:
-                best = d
-        if best is None or best > near_km:
+        dists = [flat_km(s["lat"], s["lon"], lat, lon) for s in jam_spots or []]
+        close = {k for k, d in enumerate(dists) if d <= near_km}
+        if not close or not on_road(lon, lat):   # a free side street says nothing about this road
             continue
-        near.append((best, c))
+        covered |= close
+        near.append((min(dists), c))
     if not near:
         return {"state": "none", "cameras": []}
     near.sort(key=lambda x: x[0])
@@ -468,7 +465,10 @@ class TrafficService:
             jam_spots = all_spots[:3]
             jam_km = round(sum(run["km"] for run in jam_runs), 1)
             # every jam stretch is checked, not only the three kept for the page
-            camera = camera_verdict(all_spots, cams, now) if jam_km > 0 else {"state": "none", "cameras": []}
+            camera = camera_verdict(
+                all_spots, cams, now,
+                lambda lon, lat, name=r["name"]: self.road_index.distance_to_road(name, lon, lat, CAM_ROAD_KM) is not None,
+            ) if jam_km > 0 else {"state": "none", "cameras": []}
             road_list.append({
                 "jam_km": jam_km,
                 "longest_red_km": round(runs[0]["km"], 1) if runs else 0,

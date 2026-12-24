@@ -2,12 +2,16 @@
 import time
 
 from backend.traffic.traffic_service import (
-    JAM_MIN_RUN_KM, red_runs, camera_verdict,
+    CAM_ROAD_KM, JAM_MIN_RUN_KM, RoadIndex, red_runs, camera_verdict,
 )
 
 LON, LAT = 100.49, 13.72
 DEG_LON_KM = 108.0  # 1 deg lon at Bangkok latitude, ~km
 NOW = 1_800_000_000
+
+
+def ON_ROAD(lon, lat):
+    return True
 
 
 def piece(lon0, lon1, lat=LAT):
@@ -77,44 +81,56 @@ SPOT = [{"lat": LAT, "lon": LON, "km": 1.2}]
 
 
 def test_no_cameras_is_none():
-    assert camera_verdict(SPOT, [], NOW)["state"] == "none"
+    assert camera_verdict(SPOT, [], NOW, ON_ROAD)["state"] == "none"
 
 
 def test_one_fresh_free_camera_nearby_clears_the_road():
-    v = camera_verdict(SPOT, [cam(lat=LAT + 0.0027)], NOW)  # ~0.3 km north
+    v = camera_verdict(SPOT, [cam(lat=LAT + 0.0027)], NOW, ON_ROAD)  # ~0.3 km north
     assert v["state"] == "clear"
     assert v["cameras"][0]["camid"] == "C1"
 
 
 def test_free_camera_plus_heavy_camera_confirms_jam():
-    v = camera_verdict(SPOT, [cam(camid="C1"), cam(camid="C2", level="heavy", lat=LAT - 0.001)], NOW)
+    v = camera_verdict(SPOT, [cam(camid="C1"), cam(camid="C2", level="heavy", lat=LAT - 0.001)], NOW, ON_ROAD)
     assert v["state"] == "confirmed"
     assert len(v["cameras"]) == 2
 
 
 def test_stale_free_camera_is_ignored():
-    v = camera_verdict(SPOT, [cam(ts=NOW - 2 * 3600)], NOW)
+    v = camera_verdict(SPOT, [cam(ts=NOW - 2 * 3600)], NOW, ON_ROAD)
     assert v["state"] == "none"
 
 
 def test_offline_camera_is_ignored():
-    v = camera_verdict(SPOT, [cam(status="offline")], NOW)
+    v = camera_verdict(SPOT, [cam(status="offline")], NOW, ON_ROAD)
     assert v["state"] == "none"
 
 
 def test_free_camera_at_one_jam_does_not_clear_a_jam_without_camera():
     # Two jam stretches 3 km apart; the only camera sees the first one free -> the second still counts
     spots = SPOT + [{"lat": LAT + 0.027, "lon": LON, "km": 0.8}]
-    v = camera_verdict(spots, [cam()], NOW)
+    v = camera_verdict(spots, [cam()], NOW, ON_ROAD)
     assert v["state"] == "partial"
 
 
 def test_free_cameras_at_every_jam_clear_the_road():
     spots = SPOT + [{"lat": LAT + 0.027, "lon": LON, "km": 0.8}]
-    v = camera_verdict(spots, [cam(camid="C1"), cam(camid="C2", lat=LAT + 0.0275)], NOW)
+    v = camera_verdict(spots, [cam(camid="C1"), cam(camid="C2", lat=LAT + 0.0275)], NOW, ON_ROAD)
     assert v["state"] == "clear"
 
 
 def test_camera_two_km_away_is_ignored():
-    v = camera_verdict(SPOT, [cam(lat=LAT + 0.018)], NOW)  # ~2 km north
+    v = camera_verdict(SPOT, [cam(lat=LAT + 0.018)], NOW, ON_ROAD)  # ~2 km north
     assert v["state"] == "none"
+
+
+def test_free_camera_on_another_road_does_not_clear_the_jam():
+    index = RoadIndex()
+    index.add("Main", piece(LON - 0.005, LON + 0.005))
+    index.add("Soi", piece(LON - 0.005, LON + 0.005, lat=LAT + 0.0027))   # ~0.3 km north
+
+    def on_main(lon, lat):
+        return index.distance_to_road("Main", lon, lat, CAM_ROAD_KM) is not None
+
+    assert camera_verdict(SPOT, [cam(lat=LAT + 0.0027)], NOW, on_main)["state"] == "none"
+    assert camera_verdict(SPOT, [cam(lat=LAT + 0.0002)], NOW, on_main)["state"] == "clear"
