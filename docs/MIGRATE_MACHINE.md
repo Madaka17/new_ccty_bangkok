@@ -266,7 +266,7 @@ schtasks /create /tn "BKK StreetSmart backup" /tr "\"E:\new_ccty_bangkok\local\p
 
 | เครื่อง | รันอะไร |
 |---|---|
-| Acer (`192.168.1.129`, user `test` และโค้ดที่ `/mnt/ssd/new_ccty_bangkok` ตาม unit ใน `launch/pi/`) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
+| Acer (`192.168.1.129`, SSH user `user2`, โค้ดที่ `/mnt/ssd/new_ccty_bangkok`; unit ใน `launch/pi/` ยังเขียน `User=test` จากตอนอยู่บน Pi) | production :8000, ENVIRO :5050, cloudflared, ดึงภาพ BMA, DB, สำรอง DB |
 | คอม (RTX 3080) | AI worker :8100 (YOLO ทุกโมเดลให้ Acer), Bionic :1235, test :8001, build เว็บ |
 
 ถ้าคอมปิด Acer ยังเปิดเว็บได้ แต่ไม่มี AI ตรวจภาพ
@@ -427,7 +427,7 @@ test :8001, Bionic และการ build เว็บ ถ้าคอมป�
 - ไฟล์ `.env` ไม่ถูกคัดลอกลงคอม (มีความลับ และ Acer เก็บสำเนาของตัวเองอยู่แล้ว)
 - ดูผลล่าสุดได้ที่ `D:\BKK-Backup\pi\pull.log` และ `last_ok.txt`
 
-สคริปต์ดึงจาก `test@192.168.1.129` (Acer) เป็นค่าเริ่มต้น เปลี่ยนได้ด้วย env `PI_HOST` ชื่องาน ชื่อสคริปต์ และโฟลเดอร์ยังมีคำว่า pi จากตอนที่เว็บอยู่บน Pi
+ต้องตั้ง env `PI_HOST=user2@192.168.1.129` (Acer) เพราะค่าเริ่มต้นในสคริปต์ยังเป็น `test@192.168.1.129` ซึ่งไม่มี user นี้บน Acer ชื่องาน ชื่อสคริปต์ และโฟลเดอร์ยังมีคำว่า pi จากตอนที่เว็บอยู่บน Pi
 ก่อนใช้ครั้งแรกต้อง `ssh` จากคอมไป Acer ด้วยมือหนึ่งครั้งเพื่อตรวจและยอมรับ host key เพราะสคริปต์ใช้ `BatchMode` จึงตอบคำถามเองไม่ได้
 
 ติดตั้งงาน (ไม่ต้องใช้สิทธิ์ admin, รันซ้ำได้):
