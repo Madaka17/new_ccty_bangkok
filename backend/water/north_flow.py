@@ -598,6 +598,8 @@ def _province(by, alert):
 
 
 def _headline(stations, alerts):
+    if all(s["status"] == "offline" for s in stations):
+        return {"tone": "neutral", "label": "ยังไม่มีข้อมูล", "text": "ยังไม่มีข้อมูลสถานีน้ำเหนือที่ส่งค่าอยู่ตอนนี้"}
     by = {s["code"]: s for s in stations}
     c2 = by.get("C.2") or {}
     parts = []
@@ -623,7 +625,22 @@ def _headline(stations, alerts):
 
 def get_outlook():
     data, stale = ws._cache.get("north_flow", FLOW_TTL, _build)
-    return {**data, "stale": stale}
+    return {**_read_now(data), "stale": stale}
+
+
+def _read_now(d):
+    """The cached picture read against the clock: a gauge whose last reading is over STALE_H old is offline,
+    however long ago the cache was filled, and its alerts and headline go with it."""
+    now = time.time()
+    stations = [s if s["status"] == "offline" or _live(s, now) else
+                {**s, "status": "offline", "q": None, "pct": None, "change_24h": None, "peak": None, "forecast": None}
+                for s in d["stations"]]
+    alerts = _alerts(stations, now, d.get("bangkok"))
+    return {**d, "stations": stations, "alerts": alerts, "headline": _headline(stations, alerts)}
+
+
+def _live(s, now):
+    return s.get("ts") is not None and now - s["ts"] <= STALE_H * HOUR
 
 
 def brief():
