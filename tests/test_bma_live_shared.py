@@ -9,6 +9,12 @@ from backend.bma import bma_service
 from backend.bma.bma_service import BmaScanner, LIVE_MAX_AGE, LIVE_TTL, count_vehicles, traffic_level
 
 
+def _stream_request():
+    from starlette.requests import Request
+    return Request({"type": "http", "method": "GET", "path": "/api/bma/stream/1", "query_string": b"",
+                    "headers": [], "client": ("198.51.100.1", 5000)})
+
+
 class _Session:
     """Counts the fetches. `reply` is what a fetch returns; `gate` holds a fetch until it is set."""
 
@@ -239,7 +245,7 @@ def test_stream_repeats_cached_frame_when_live_fetch_is_busy(tmp_path, monkeypat
         monkeypatch.setattr(bma.asyncio, "sleep", fast_sleep)
 
         async def take():
-            response = await bma.stream_bma_camera("1", fps=2.0)
+            response = await bma.stream_bma_camera("1", _stream_request(), fps=2.0)
             body = response.body_iterator
             chunks = [await body.__anext__() for _ in range(3)]
             await body.aclose()
@@ -274,7 +280,7 @@ def test_stream_of_unknown_camera_is_404_before_the_stream(monkeypatch):
     sys.modules.pop("backend.api.bma", None)
     try:
         bma = importlib.import_module("backend.api.bma")
-        response = asyncio.run(bma.stream_bma_camera("no-such-cam", fps=2.0))
+        response = asyncio.run(bma.stream_bma_camera("no-such-cam", _stream_request(), fps=2.0))
     finally:
         sys.modules.pop("backend.api.bma", None)
 
