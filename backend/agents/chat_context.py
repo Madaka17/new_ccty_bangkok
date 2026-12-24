@@ -260,7 +260,8 @@ def road_flood_context(road_risk, flood_report, question):
             lines.append("  - ไม่มีถนนสายใดเข้าเกณฑ์เฝ้าระวังตอนนี้")
     fr = flood_report or {}
     if fr.get("headline"):
-        lines.append(f"บทวิเคราะห์น้ำท่วมขังจากเซ็นเซอร์ถนน ({fr.get('severity')}): {fr['headline']} {fr.get('detail', '')}")
+        sev = f" ({fr['severity']})" if fr.get("severity") else ""   # no severity: no data, nothing to grade
+        lines.append(f"บทวิเคราะห์น้ำท่วมขังจากเซ็นเซอร์ถนน{sev}: {fr['headline']} {fr.get('detail', '')}")
         for h in fr.get("hotspots") or []:
             lines.append(f"  - จับตา {h['where']}: {h.get('note', '')}")
         if fr.get("outlook"):
