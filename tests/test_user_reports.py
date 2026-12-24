@@ -1,5 +1,6 @@
 """Own flood reports: validation, persistence, photos and compatibility with existing reports."""
 import base64
+import os
 import json
 import io
 import sqlite3
@@ -286,3 +287,12 @@ def test_rejected_photo_is_kept_when_the_report_was_no_longer_pending(reports, m
     assert reports._check(rid) == "published"
     assert _status(reports, rid) == "published"
     assert reports.published_photo(rid) == reports.photo_path(rid)
+
+
+def test_photo_file_gone_during_the_check_answers_deleted(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", True)
+    rid = reports.create(photo_payload())["id"]           # model off: pending with a photo
+    os.remove(reports.photo_path(rid))                     # the photo goes while the check starts
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: pytest.fail("model must not be asked"))
+    assert reports._check(rid) == "deleted"

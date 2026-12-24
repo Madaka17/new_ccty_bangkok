@@ -200,7 +200,6 @@ def _accuracy_post(module, detector, payload):
     {"manual_count": True, "ai_count": 1},
     {"manual_count": 1, "ai_count": False},
     {"manual_count": 1, "ai_count": 1, "duration_s": {"a": 1}},
-    {"manual_count": 1, "ai_count": 1, "duration_s": 86400 * 7 + 1},
     {"manual_count": 1, "ai_count": 1, "camid": 5},
     {"manual_count": 1, "ai_count": 1, "title": ["x"]},
     {"manual_count": 1, "ai_count": 1, "note": {"n": 1}},
@@ -218,3 +217,19 @@ def test_accuracy_post_accepts_what_the_page_sends(live):
                                                   "title": "Cam 1", "duration_s": 120, "note": "rain"})
     add.assert_called_once_with("cam-1", "Cam 1", 10, 3, duration_s=120, note="rain")
     assert resp == {"id": 1}
+
+
+@pytest.mark.parametrize("duration,saved", [(-37, 0), (604800 + 999, 604800), (120, 120)])
+def test_accuracy_post_clamps_an_integer_duration(live, duration, saved):
+    module, detector, _ = live
+    resp, add = _accuracy_post(module, detector, {"manual_count": 1, "ai_count": 1, "duration_s": duration})
+    assert add.call_args.kwargs["duration_s"] == saved
+    assert resp == {"id": 1}
+
+
+@pytest.mark.parametrize("field", ["camid", "title", "note"])
+def test_accuracy_post_rejects_a_lone_surrogate(live, field):
+    module, detector, _ = live
+    resp, add = _accuracy_post(module, detector, {"manual_count": 1, "ai_count": 1, field: "\ud800"})
+    assert getattr(resp, "status_code", 200) == 400
+    add.assert_not_called()

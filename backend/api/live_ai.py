@@ -61,15 +61,31 @@ def get_ai_accuracy(limit: int = Query(50, ge=1, le=500)):
     """Manual-vs-AI checks: per-row absolute error / accuracy plus MAE and mean accuracy."""
     return vehicle_log.accuracy_checks(limit=limit)
 
-def _count(value, hi=1_000_000):
-    """An int from the page (JSON int or numeric string) in 0..hi, else None. Refuses bool: an int in Python, and SQLite rejects big ints."""
+def _int(value):
+    """An int from the page (JSON int or numeric string), else None. Refuses bool: an int in Python."""
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         return None
     try:
-        n = int(value)
+        return int(value)
     except ValueError:
         return None
-    return n if 0 <= n <= hi else None
+
+def _count(value, hi=1_000_000):
+    """An int in 0..hi, else None. SQLite cannot take a bigger int."""
+    n = _int(value)
+    return n if n is not None and 0 <= n <= hi else None
+
+def _text_ok(value):
+    """None or a string SQLite can store: a lone surrogate from the JSON body would fail the write."""
+    if value is None:
+        return True
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 @router.post("/api/ai/accuracy")
 def add_ai_accuracy(payload: dict = Body(...)):
@@ -77,7 +93,7 @@ def add_ai_accuracy(payload: dict = Body(...)):
     manual = _count(payload.get("manual_count"))
     if manual is None:
         return JSONResponse(status_code=400, content={"error": "manual_count must be an integer 0..1000000"})
-    if any(payload.get(k) is not None and not isinstance(payload.get(k), str) for k in ("camid", "title", "note")):
+    if not all(_text_ok(payload.get(k)) for k in ("camid", "title", "note")):
         return JSONResponse(status_code=400, content={"error": "camid, title and note must be strings"})
     st = detector.get_stats()
     camid = payload.get("camid") or st.get("camid") or ""
@@ -90,9 +106,10 @@ def add_ai_accuracy(payload: dict = Body(...)):
     ai = payload.get("ai_count")
     duration = payload.get("duration_s")
     if duration is not None:
-        duration = _count(duration, hi=86400 * 7)
+        duration = _int(duration)   # the page's clock may be off: clamp, do not refuse
         if duration is None:
-            return JSONResponse(status_code=400, content={"error": "duration_s must be an integer 0..604800 or null"})
+            return JSONResponse(status_code=400, content={"error": "duration_s must be an integer or null"})
+        duration = min(max(duration, 0), 86400 * 7)
     if ai is None:
         if camid != st.get("camid"):
             return JSONResponse(status_code=400, content={"error": "ai_count required when camera is not the live one"})

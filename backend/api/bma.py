@@ -103,13 +103,11 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
 @router.get("/api/bma/stream/{camid}")
 async def stream_bma_camera(camid: str, fps: float = 2.0):
     """Live MJPEG video stream with real-time YOLO detection overlay for any BMA camera."""
-    if not any(str(c.get('camid')) == str(camid) for c in bma_scanner.cameras):
+    cam = next((c for c in bma_scanner.cameras if str(c.get('camid')) == str(camid)), None)
+    if not cam:
         return JSONResponse(status_code=404, content={"error": "unknown camera"})
 
     async def _stream():
-        cam = next((c for c in bma_scanner.cameras if str(c.get('camid')) == str(camid)), None)
-        if not cam:
-            return
         
         # 1. Immediately yield cached snapshot so client never experiences a black screen!
         cache_file = os.path.join(DATA_DIR, "cache", "bma_snapshots", f"{camid}.jpg")

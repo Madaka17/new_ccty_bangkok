@@ -220,8 +220,11 @@ class UserReports:
             return "pending"
         content = []
         if row["has_photo"]:
-            with open(self.photo_path(rid), "rb") as f:
-                image = "data:image/jpeg;base64," + base64.standard_b64encode(f.read()).decode("ascii")
+            try:
+                with open(self.photo_path(rid), "rb") as f:
+                    image = "data:image/jpeg;base64," + base64.standard_b64encode(f.read()).decode("ascii")
+            except FileNotFoundError:
+                return "deleted"   # the operator deleted the report, and with it the photo, after the read above
             content.append({"type": "image_url", "image_url": {"url": image}})
         content.append({"type": "text", "text": f"Photo: {'attached' if row['has_photo'] else 'none'}. Note: {json.dumps(row['note'] or '', ensure_ascii=False)}"})
         messages = [{"role": "system", "content": CHECK_PROMPT}, {"role": "user", "content": content}]
