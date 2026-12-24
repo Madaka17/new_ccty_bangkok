@@ -70,3 +70,28 @@ def test_try_spend_is_atomic_across_threads():
         t.join()
     assert results.count(True) == 5
     assert results.count(False) == 15
+
+
+def test_try_spend_gives_exactly_limit_true_to_40_threads():
+    b = HourlyBudget(5)
+    results = []
+    lock = threading.Lock()
+    barrier = threading.Barrier(40)
+
+    def attempt():
+        barrier.wait()
+        ok = b.try_spend(now=100.0)
+        with lock:
+            results.append(ok)
+
+    threads = [threading.Thread(target=attempt) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 5
+    assert results.count(False) == 35
+
+
+def test_limit_zero_means_no_call():
+    assert HourlyBudget(0).try_spend(now=0) is False
