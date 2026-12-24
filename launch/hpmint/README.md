@@ -4,7 +4,7 @@
 
 The HP Mint laptop (Linux Mint 22.3, 192.168.1.127) runs jobs that support the
 BKK StreetSmart site. It hosts a test copy of the site, watches the live
-Raspberry Pi server, keeps backups, and stands by to take over if the Pi fails.
+server (the Acer, 192.168.1.129), keeps backups, and holds a standby copy of the site.
 Push alerts go to the phone through ntfy.
 
 ## Test server
@@ -72,7 +72,9 @@ _To be written in a later task._
 
 ## Failover
 
-_To be written in a later task._
+Not built yet: there is no `failover-up` command. `standby-sync` keeps the copy and
+`install.sh` installs the `bkk-standby` units, but nothing moves the public tunnel.
+Never start the standby units while the Acer serves the site.
 
 ## Monitor
 

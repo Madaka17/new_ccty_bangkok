@@ -1,6 +1,6 @@
 # BKK StreetSmart STANDBY server on HP Mint (:8000). A cold copy of the Pi's production site in
 # /srv/bkk/standby, refreshed nightly by standby-sync.timer. It runs only when a person fails over
-# (Task 5). Installed, not enabled and not started: never start it while the Pi serves the site.
+# (no failover script exists yet). Installed, not enabled and not started: never start it while the Acer serves the site.
 [Unit]
 Description=BKK StreetSmart standby server (:8000, failover only)
 After=network-online.target

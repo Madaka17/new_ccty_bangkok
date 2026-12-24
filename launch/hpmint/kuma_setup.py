@@ -20,11 +20,12 @@ NTFY_TOPIC_FILE = "/srv/bkk/secrets/ntfy-topic"
 PUSH_ENV_HP = "/srv/bkk/secrets/kuma-push.env"
 PUSH_ENV_PC_NAME = "kuma-push.env"
 
+# Production runs on the Acer (192.168.1.129). The "Pi ..." names stay: monitors are matched by name.
 # Keys: name, type, url or host, interval, notify, plus optional extras.
 MONITORS = [
-    {"name": "Pi production", "type": "http", "url": "http://192.168.1.109:8000/healthz",
+    {"name": "Pi production", "type": "http", "url": "http://192.168.1.129:8000/healthz",
      "interval": 60, "notify": True},
-    {"name": "Pi ENVIRO", "type": "http", "url": "http://192.168.1.109:5050/",
+    {"name": "Pi ENVIRO", "type": "http", "url": "http://192.168.1.129:5050/",
      "interval": 60, "notify": True},
     {"name": "PC AI worker", "type": "http", "url": "http://192.168.1.105:8100/",
      "interval": 60, "notify": True, "accepted_statuscodes": ["200-499"]},
@@ -136,6 +137,8 @@ def main(argv=None):
                       if k not in ("name", "type", "notify")}
             kwargs["type"] = type_map[spec["type"]]
             kwargs["id"] = mon["id"]
+            if spec["notify"]:
+                kwargs["notificationIDList"] = {**(mon.get("notificationIDList") or {}), notif_id: True}
             api.edit_monitor(**kwargs)
             updated += 1
         print(f"{created} created, {updated} updated")
