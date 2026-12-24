@@ -817,3 +817,99 @@ def test_a_read_that_fails_after_good_frames_reconnects_without_offline(make_det
     assert wait_for(reconnected_and_live, timeout=8)
     assert "offline" not in seen
     d.stop_event.set()
+
+
+class CarModel(PicModel):
+    """One car, standing still, in every frame: ByteTrack gives it a track id from 1 after each new tracker."""
+
+    def __call__(self, source, **kw):
+        return [Results(source, path="", names=NAMES, boxes=torch.tensor([[10.0, 10.0, 50.0, 50.0, 0.9, 2.0]]))]
+
+
+class _Done:
+    def __init__(self, value):
+        self.value = value
+
+    def result(self):
+        return self.value
+
+
+@pytest.fixture
+def violations(tmp_path, monkeypatch):
+    from backend.vision import violation_service as vs
+    monkeypatch.setattr(vs, "FLOW_DIR", str(tmp_path / "flow"))
+    monkeypatch.setattr(vs, "EVIDENCE_DIR", str(tmp_path / "evidence"))
+    monkeypatch.setattr(vs, "ARCHIVE_DIR", str(tmp_path / "archive"))
+    return vs.ViolationMonitor(str(tmp_path / "v.db"), load_models=False)
+
+
+CAM = {"camid": "cam", "short_title": "Cam"}
+
+
+def _seed_wrong_way(monitor):
+    """Track 1 was a wrong-way car before the restart: its state and flag are still in the monitor."""
+    monitor._tracks["cam"][1] = {"cls": 2, "prev": (600.0, 30.0, 30.0), "against_s": 9.0, "against_d": 9.0,
+                                 "against_n": 9, "frames": 9, "helmet_done": True, "kind": "wrong_way", "t": 600.0}
+    monitor.flagged["cam"] = {1: "wrong_way"}
+
+
+def _publish(d, tracker, t, stop, out, pipe, done=None):
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    if done is None:
+        done = d._detect_one(frame, stop)
+    return d._publish_in_order(_Done(done), t, tracker, CAM, stop, out, pipe)
+
+
+def _assert_new_car_not_flagged(monitor):
+    assert dict(monitor.flagged.get("cam", {})) == {}
+    assert monitor._tracks["cam"].get(1, {}).get("kind") is None
+
+
+def test_a_video_clock_restart_forgets_the_violation_state_of_the_old_tracks(make_detector, violations):
+    d = make_detector(CarModel())
+    d.violations = violations
+    stop, out, pipe = threading.Event(), queue.Queue(), Pipe()
+    tracker = VehicleTracker()
+    tracker = _publish(d, tracker, 600.0, stop, out, pipe)
+    assert set(tracker._tracks) == {1}
+    _seed_wrong_way(violations)
+    # the stream was reopened: its video clock starts again at 1 s
+    tracker = _publish(d, tracker, 1.0, stop, out, pipe)
+    tracker = _publish(d, tracker, 1.25, stop, out, pipe)
+    _assert_new_car_not_flagged(violations)
+
+
+def test_an_idle_gap_forgets_the_violation_state_of_the_old_tracks(make_detector, violations):
+    d = make_detector(CarModel())
+    d.violations = violations
+    d.last_viewer = 0.0                       # nobody watches yet: the frames are held, not detected
+    stop, out, pipe = threading.Event(), queue.Queue(), Pipe()
+    raw = queue.Queue()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    raw.put((frame, 600.0))
+    raw.put((frame, 600.25))
+    _seed_wrong_way(violations)
+    worker = threading.Thread(target=d._detect_in_order, args=(raw, out, CAM, stop, pipe), daemon=True)
+    worker.start()
+    assert wait_for(lambda: raw.empty())
+    time.sleep(0.2)                           # the last held frame is taken
+    d.mark_viewer()                           # a viewer comes back: the detector starts again with a new tracker
+    raw.put((frame, 1.0))
+    raw.put((frame, 1.25))
+    assert wait_for(lambda: out.qsize() == 2, timeout=8)
+    stop.set()
+    worker.join(5)
+    _assert_new_car_not_flagged(violations)
+
+
+def test_a_yolo_off_pause_forgets_the_violation_state_of_the_old_tracks(make_detector, violations):
+    d = make_detector(CarModel())
+    d.violations = violations
+    stop, out, pipe = threading.Event(), queue.Queue(), Pipe()
+    tracker = VehicleTracker()
+    tracker = _publish(d, tracker, 600.0, stop, out, pipe)
+    _seed_wrong_way(violations)
+    tracker = _publish(d, tracker, 600.25, stop, out, pipe, done=None)   # YOLO off: a new tracker comes back
+    tracker = _publish(d, tracker, 1.0, stop, out, pipe)
+    tracker = _publish(d, tracker, 1.25, stop, out, pipe)
+    _assert_new_car_not_flagged(violations)

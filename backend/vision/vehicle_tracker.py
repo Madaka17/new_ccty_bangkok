@@ -117,6 +117,8 @@ class VehicleTracker:
         self.riders = set()
         self.last_stats = None
         self._now = None
+        # Track ids are new since this tracker started or restarted: the owner forgets what it keyed by them, then clears this
+        self.restarted = True
 
     def _track_point(self, track_id, now, cx, cy, box):
         """Update one track with this frame's box centre.
@@ -172,6 +174,7 @@ class VehicleTracker:
             self._passes = deque()
             self._t_first = None
             self.tracker.reset()
+            self.restarted = True
         det = result.boxes.cpu().numpy()
         tracks = self.tracker.update(det, frame) if len(det) else np.empty((0, 8))
         # tracks rows: x1, y1, x2, y2, track_id, conf, cls, det_idx

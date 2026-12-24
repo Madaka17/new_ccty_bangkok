@@ -833,6 +833,11 @@ class VehicleDetectorYOLO11x:
         pipe.detect_s = 0.0 if pipe.answered_remote else latency_ms / 1000.0
         try:
             dets, stats, new_vehicles = tracker.update(result, frame, video_t)
+            if tracker.restarted:
+                # New track ids (a reopened stream, an idle gap, YOLO back on): the old ids mean other vehicles now
+                tracker.restarted = False
+                if self.violations:
+                    self.violations.forget(cam_info.get('camid', ''))
             stats['latency_ms'] = round(latency_ms, 1)
             stats['model'] = getattr(result, 'model_name', self.model_name)
             flagged = {}

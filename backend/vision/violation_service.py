@@ -406,7 +406,7 @@ class ViolationMonitor:
         for tid in [t for t, s in states.items() if now - s["t"] > 10.0]:
             del states[tid]
         with self.lock:
-            self.flagged[camid] = dict(flagged, **{t: k for t, k in self.flagged.get(camid, {}).items() if t in seen and t not in flagged})
+            self.flagged[camid] = {**flagged, **{t: k for t, k in self.flagged.get(camid, {}).items() if t in seen and t not in flagged}}
         flow.save()
         return flagged
 
