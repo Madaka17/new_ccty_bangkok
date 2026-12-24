@@ -27,12 +27,44 @@ CONTAINERS = (
     ("thai-ocr", "ocr"),
     ("openplot-api", "op-api"),
     ("openplot-web", "op-web"),
+    ("mosquitto", "mqtt"),
+    ("adguardhome-replica", "adguard-acer"),
 )
 SITES = (
     ("https://bkksmartstreet.com", "web"),
     ("https://bkksmartstreet.com/enviro", "web-enviro"),
     ("https://ocr.bkksmartstreet.com", "web-ocr"),
     ("https://openplot.bkksmartstreet.com", "web-openplot"),
+    ("http://192.168.1.109:9105/", "power-web"),
+    ("http://192.168.1.109:5060/line/health", "line-bot"),
+    ("http://192.168.1.129:8080/", "adguard-hp"),
+    ("http://192.168.1.129:3002/", "homepage"),
+    ("http://192.168.1.129:3001/", "uptime-kuma"),
+)
+TCP_CHECKS = (
+    ("192.168.1.129", 9443, "portainer"),
+)
+PROJECTS = (
+    (
+        "BKK Street",
+        (),   # runs on the PC (192.168.1.105) since 2026-12-18: judged by the public site
+        (),
+        ("https://bkksmartstreet.com",),
+        (),
+    ),
+    ("ENVIRO", (), (), ("https://bkksmartstreet.com/enviro",), ()),
+    ("Thai-OCR", (), (),   # container on the PC since 2026-12-18
+     ("https://ocr.bkksmartstreet.com",), ()),
+    ("OpenPlot", (), (),   # containers on the PC since 2026-12-18
+     ("https://openplot.bkksmartstreet.com",), ()),
+    ("Tunnel", (), (), ("https://bkksmartstreet.com",), ()),   # cloudflared is on the PC
+    ("MQTT", (), ("mosquitto",), (), ()),
+    ("Power Web", (), (), ("http://192.168.1.109:9105/",), ()),
+    ("LINE Bot", (), (), ("http://192.168.1.109:5060/line/health",), ()),
+    ("AdGuard", (), ("adguardhome-replica",), ("http://192.168.1.129:8080/",), ()),
+    ("Homepage", (), (), ("http://192.168.1.129:3002/",), ()),
+    ("Uptime Kuma", (), (), ("http://192.168.1.129:3001/",), ()),
+    ("Portainer", (), (), (), ("portainer",)),
 )
 
 PET_STAGES = ("egg", "baby", "teen", "adult")
@@ -74,10 +106,18 @@ def build_status(
     running: set[str],
     sites: dict[str, bool],
     at: datetime,
+    tcp: dict[str, bool] | None = None,
 ) -> dict:
-    items = [{"name": label, "ok": units.get(unit, False)} for unit, label in UNITS]
-    items += [{"name": label, "ok": name in running} for name, label in CONTAINERS]
-    items += [{"name": label, "ok": sites.get(url, False)} for url, label in SITES]
+    tcp_map = tcp or {}
+    items = []
+    for label, req_units, req_containers, req_sites, req_tcp in PROJECTS:
+        ok = (
+            all(units.get(u, False) for u in req_units)
+            and all(c in running for c in req_containers)
+            and all(sites.get(s, False) for s in req_sites)
+            and all(tcp_map.get(t, False) for t in req_tcp)
+        )
+        items.append({"name": label, "ok": ok})
     up = sum(1 for item in items if item["ok"])
     return {
         "ok": up == len(items),
@@ -189,7 +229,6 @@ def format_usage(posted: dict, age_s: int, now: datetime) -> dict:
 
 
 HOSTS = (
-    ("hp", "http://192.168.1.127:9101/stats"),
     ("rpi", "http://192.168.1.109:9101/stats"),
 )
 HOST_KEYS = ("cpu", "ram", "vram")

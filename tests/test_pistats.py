@@ -3,6 +3,7 @@ import http.client
 import importlib.util
 import json
 import subprocess
+from unittest.mock import patch
 import sys
 import threading
 import time
@@ -376,8 +377,8 @@ def test_status_command_failure_marks_down():
             raise subprocess.TimeoutExpired(args, 10)
         raise FileNotFoundError(args[0])
 
-    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT)
-    assert status["up"] == 4
+    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT, check_tcp=lambda *a: True)
+    assert [i["name"] for i in status["items"] if not i["ok"]] == ["MQTT", "AdGuard"]   # the two that need docker
     assert status["ok"] is False
 
 
@@ -389,11 +390,12 @@ def test_status_all_up_reads_units_containers_and_sites():
         if args[0] == "systemctl":
             return subprocess.CompletedProcess(args, 0, "active\n" * 8, "")
         return subprocess.CompletedProcess(
-            args, 0, "thai-ocr Up 2 hours\nopenplot-api Up 3 days\nopenplot-web Up 1 hour\n", ""
+            args, 0, "thai-ocr Up 2 hours\nopenplot-api Up 3 days\nopenplot-web Up 1 hour\n"
+            "mosquitto Up 1 hour\nadguardhome-replica Up 1 hour\n", ""
         )
 
-    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT)
-    assert status["ok"] is True and status["up"] == status["total"] == 15
+    status = check_status(run=run, get_code=lambda url: 200, now=lambda: AT, check_tcp=lambda *a: True)
+    assert status["ok"] is True and status["up"] == status["total"] == 12
     assert all(kwargs.get("timeout") == 10 for _, kwargs in calls)
     assert [args[0] for args, _ in calls].count("systemctl") == 1
     assert [args[0] for args, _ in calls].count("docker") == 1
@@ -408,10 +410,11 @@ def test_status_redirect_and_error_codes():
             return subprocess.CompletedProcess(args, 0, "active\n" * 8, "")
         return subprocess.CompletedProcess(args, 0, "", "")
 
-    status = check_status(run=run, get_code=get_code, now=lambda: AT)
+    status = check_status(run=run, get_code=get_code, now=lambda: AT, check_tcp=lambda *a: False)
     by_name = {item["name"]: item["ok"] for item in status["items"]}
-    assert by_name["web-enviro"] is True
-    assert by_name["web"] is False
+    assert by_name["ENVIRO"] is True
+    assert by_name["BKK Street"] is False
+    assert by_name["Portainer"] is False
 
 
 def test_run_once_failure_keeps_last():
@@ -466,8 +469,10 @@ def test_http_code_network_error_is_none():
 # ---- other LAN machines: fetch_hosts and GET /desk "hosts" ----
 
 fetch_hosts = pistats.fetch_hosts
+TWO_HOSTS = (("hp", "http://192.168.1.127:9101/stats"), ("rpi", "http://192.168.1.109:9101/stats"))
 
 
+@patch.object(pistats, "HOSTS", TWO_HOSTS)
 def test_fetch_hosts_one_fails_other_kept():
     def get_json(url):
         if "192.168.1.127" in url:
@@ -478,6 +483,7 @@ def test_fetch_hosts_one_fails_other_kept():
 
 
 @pytest.mark.parametrize("exc", [ValueError("bad json"), OSError("timeout")])
+@patch.object(pistats, "HOSTS", TWO_HOSTS)
 def test_fetch_hosts_error_maps_to_none(exc):
     def get_json(url):
         raise exc
@@ -485,6 +491,7 @@ def test_fetch_hosts_error_maps_to_none(exc):
     assert fetch_hosts(get_json=get_json) == {"hp": None, "rpi": None}
 
 
+@patch.object(pistats, "HOSTS", TWO_HOSTS)
 def test_fetch_hosts_non_dict_is_none():
     assert fetch_hosts(get_json=lambda url: [1, 2]) == {"hp": None, "rpi": None}
 
@@ -531,6 +538,7 @@ def test_desk_hosts_key_over_http():
         server.shutdown()
 
 
+@patch.object(pistats, "HOSTS", TWO_HOSTS)
 def test_fetch_hosts_http_exception_and_empty_host_are_none():
     import http.client
 
