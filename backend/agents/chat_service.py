@@ -228,7 +228,11 @@ def chat(traffic, messages, camera_stats=None, water=None, extra=None, router=No
     room = llm.token_budget(SYSTEM_PROMPT, note, *(m["content"] for m in history), reply_tokens=REPLY_TOKENS + 300)
     max_chars = max(0, int(room * local_llm.CHARS_PER_TOKEN))
     for share in (1.0, 0.5, 0.0):        # the character estimate can be off; shrink the data and retry
-        context = build_context(traffic, asked, camera_stats, water, extra, max_chars=int(max_chars * share))
+        try:
+            context = build_context(traffic, asked, camera_stats, water, extra, max_chars=int(max_chars * share))
+        except Exception as e:  # noqa: BLE001 - a broken source must not fail the chat: answer from the rules
+            log.warning(f"chat context failed: {str(e)[:200]}")
+            return offline()
         turn = {"role": "user", "content": f"ข้อมูลสดที่เกี่ยวข้อง:\n{context}\n\nคำถาม: {asked}{note}"}
         try:
             prompt = [{"role": "system", "content": SYSTEM_PROMPT}] + history[:-1] + [turn]

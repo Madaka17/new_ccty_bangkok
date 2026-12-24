@@ -60,7 +60,8 @@ def water_context(w):
     ntw = w.get("ntw") or {}
     if ntw.get("dams"):
         lines.append("เขื่อนต้นน้ำ (คลังข้อมูลน้ำแห่งชาติ): " + ", ".join(
-            f"{d['name']} {d['storage_pct']:.0f}% เข้า {d['inflow'] or 0:.1f} ระบาย {d['released'] or 0:.1f} ล้าน ลบ.ม./วัน" for d in ntw["dams"]))
+            f"{d['name']} " + (f"{d['storage_pct']:.0f}% " if d.get("storage_pct") is not None else "")
+            + f"เข้า {d['inflow'] or 0:.1f} ระบาย {d['released'] or 0:.1f} ล้าน ลบ.ม./วัน" for d in ntw["dams"]))
     if ntw.get("rain"):
         top = [r for r in ntw["rain"] if (r.get("rain_24h") or 0) >= 35][:6]
         if top:
