@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend.bma import bma_best_time as best_time
+from backend.bma.bma_archive import public_files
 from backend.bma.bma_service import RAW_DIR as BMA_RAW_DIR
 from backend.core import access_guard, stale_stamp
 from backend.core.response_cache import cached_json
@@ -273,28 +274,15 @@ def get_bma_cycle(request: Request):
     """Automatic count cycle: running totals since the last reset and when the next reset happens."""
     return cached_json(request, ("bma/cycle",), bma_scanner.get_cycle_status)
 
-def _folder_counts(files):
-    """The folder layout without server paths or file names, for callers that are not trusted."""
-    return {"exists": files["exists"], "total_files": files["total_files"],
-            "folders": {name: {"count": f["count"]} for name, f in files["folders"].items()}}
-
-
 @router.get("/api/bma/comparison")
 def get_bma_comparison(request: Request, period: str = Query("day", pattern="^(day|week|month)$")):
     """Returns comparative data analysis across Day, Week, and Month periods."""
     trusted = access_guard.is_trusted(request)
-
-    def build():
-        data = bma_scanner.get_comparison(period=period)
-        if trusted:
-            return data
-        cycle = {k: v for k, v in data["cycle"].items() if k != "data_dir"}
-        cycle["last_error"] = True if cycle.get("last_error") else None   # the page only asks whether it failed
-        return {**data, "cycle": cycle, "drive_d": _folder_counts(data["drive_d"])}
-    return cached_json(request, ("bma/comparison", period, trusted), build)
+    return cached_json(request, ("bma/comparison", period, trusted),
+                       lambda: bma_scanner.get_comparison(period=period, trusted=trusted))
 
 @router.get("/api/bma/drive_d_status")
 def get_bma_drive_d_status(request: Request):
     """Folder layout under the CSV export directory (D:\\Data by default)."""
     files = bma_scanner.archiver.files_status()
-    return files if access_guard.is_trusted(request) else _folder_counts(files)
+    return files if access_guard.is_trusted(request) else public_files(files)

@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.bma.bma_archive import public_comparison
 from backend.core import access_guard, response_cache
 
 TRUSTED = {"x-admin-token": "secret"}
@@ -38,8 +39,8 @@ class _Scanner:
         return {"last_scan_time": datetime.fromtimestamp(time.time() - 60).strftime("%Y-%m-%d %H:%M:%S"),
                 "cycle_count": 3, "is_scanning": False, "source": "test"}
 
-    def get_comparison(self, period="day"):
-        return self._comparison
+    def get_comparison(self, period="day", trusted=True):
+        return self._comparison if trusted else public_comparison(self._comparison)
 
     archiver = None
 

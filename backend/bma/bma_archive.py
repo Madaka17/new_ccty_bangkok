@@ -76,6 +76,19 @@ def _period_dt(start, end, cycle_seconds):
     return datetime.fromtimestamp((begin + end) / 2)
 
 
+def public_files(files):
+    """The folder layout without server paths or file names, for callers that are not trusted."""
+    return {"exists": files["exists"], "total_files": files["total_files"],
+            "folders": {name: {"count": f["count"]} for name, f in files["folders"].items()}}
+
+
+def public_comparison(data):
+    """The comparison without the server's folder or file names. The page only asks whether the last cycle failed."""
+    cycle = {k: v for k, v in data["cycle"].items() if k != "data_dir"}
+    cycle["last_error"] = True if cycle.get("last_error") else None
+    return {**data, "cycle": cycle, "drive_d": public_files(data["drive_d"])}
+
+
 class CycleArchiver:
     """Owns the cycle schedule and every CSV under DATA_DIR. Shares the scanner's SQLite file."""
 

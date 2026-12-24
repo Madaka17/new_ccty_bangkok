@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from backend.bma import bma_site
 from backend.bma.bma_camera_list import REFRESH_SECONDS, RETRY_SECONDS, merge_cameras, parse_locations
-from backend.bma.bma_archive import CycleArchiver
+from backend.bma.bma_archive import CycleArchiver, public_comparison
 from backend.bma.bma_db import BmaDatabase
 from backend.bma.bma_session import BmaSession
 from backend.core.env_flags import flag_on
@@ -496,8 +496,9 @@ class BmaScanner:
             with self.lock:
                 self.current_index += 1
 
-    def get_comparison(self, period="day"):
-        return self.archiver.comparison(period=period)
+    def get_comparison(self, period="day", trusted=True):
+        data = self.archiver.comparison(period=period)
+        return data if trusted else public_comparison(data)
 
     def get_cycle_status(self):
         return self.archiver.status()
