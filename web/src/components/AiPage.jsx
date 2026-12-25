@@ -161,7 +161,8 @@ export default function AiPage({ active, pendingQuestion, onQuestionConsumed }) 
           )}
         </div>
 
-        <div className="px-5 pb-5 pt-2 space-y-2">
+        {/* The wide right padding keeps the send button clear of the fixed emergency button */}
+        <div className="pl-5 pr-14 lg:pr-20 pb-5 pt-2 space-y-2">
           <button
             type="button"
             onClick={useMyLocation}
