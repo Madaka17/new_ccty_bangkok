@@ -2,10 +2,9 @@ import { useEffect, useState } from 'react';
 import { fetchNews } from '../../lib/api.js';
 import { agoText, fmtTime } from './format.js';
 
-// Flood and road-accident news from the whole country (news_feed.py), beside the roads to avoid: the outlet's
+// Flood and road-accident news from the whole country (news_feed.py), first in the home page's details: the outlet's
 // cover picture, the type, how long ago, the headline, the outlet and the province it names. Each is a link to the
-// outlet's own page; only headlines and covers are shown, never the story. On wide screens the card takes the
-// height of the roads card next to it (DashboardPage) and the list scrolls inside it.
+// outlet's own page; only headlines and covers are shown, never the story.
 const POLL_MS = 300000;   // the server reads the feeds every 5 minutes too
 const SHORT = 5;
 const STALE_S = 20 * 60;  // four missed server reads
@@ -40,7 +39,7 @@ function Cover({ src, kind }) {
         decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
-        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+        className="w-full h-full object-cover"
       />
     </span>
   );
@@ -82,7 +81,7 @@ export default function NewsCard({ isActive }) {
   const state = !news ? (failed ? 'failed' : 'loading') : !read ? (news.error ? 'failed' : 'loading') : 'read';
 
   return (
-    <section aria-labelledby="news-h" className="min-w-0 flex flex-col rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 sm:p-6 lg:absolute lg:inset-0">
+    <section aria-labelledby="news-h" className="min-w-0 flex flex-col rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] p-5 sm:p-6">
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="news-h" className="text-lg font-bold">ข่าวน้ำท่วม อุบัติเหตุ</h2>
         <span className="text-sm text-[var(--c-muted)]">ทั่วประเทศ</span>
@@ -118,7 +117,7 @@ export default function NewsCard({ isActive }) {
       )}
 
       {shown.length > 0 && (
-        <ul className="mt-2 -mr-2 pr-2 lg:flex-1 lg:min-h-0 lg:overflow-y-auto scroll-soft">
+        <ul className="mt-2">
           {shown.map((i) => (
             <li key={i.id} className="border-t border-[var(--c-border)] first:border-t-0">
               <a href={i.link} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 py-2.5">
