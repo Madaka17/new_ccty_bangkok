@@ -61,6 +61,18 @@ def test_offline_route_question_gets_traffic_not_flood():
     assert "น้ำท่วมถนน" not in reply and "ถนนพระราม 4" in reply and "flow" not in reply
 
 
+def test_offline_reply_says_a_jam_may_be_one_way_when_a_camera_sees_a_free_road():
+    road = {"name": "ถนนพระราม 4", "flow": 30, "jam_km": 3, "camera": {"state": "clear"}}
+    traffic = _Traffic()
+    traffic.get_summary = lambda top=8: {"ready": True, "flow_index": 55, "red_pct": 20, "congested": [road]}
+    ask = lambda: offline.rule_based_reply(traffic, "รถติดไหม", WATER, {})
+    assert "อาจติดฝั่งเดียว" in ask()                          # the list of roads to avoid
+    traffic.find_roads_in_text = lambda q: [road]
+    assert "อาจติดฝั่งเดียว" in ask()                          # a road named in the question
+    road["camera"] = {"state": "confirmed"}
+    assert "อาจติดฝั่งเดียว" not in ask()
+
+
 def test_pick_topics():
     assert cs.pick_topics("น้ำท่วมตรงไหนบ้าง", {})[0] == "flood"
     assert cs.pick_topics("ฝุ่น PM2.5 วันนี้", {})[0] == "air"

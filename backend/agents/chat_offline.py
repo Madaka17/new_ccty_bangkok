@@ -3,7 +3,7 @@ The assistant's answers without the model (offline mode): a short summary from t
 main topic, or the planned route. Moved out of chat_service.py (Oct 2026).
 """
 from backend.agents.chat_context import (WATCH_TH, accident_stats_context, air_context, flow_th, incident_context,
-                                         weather_context)
+                                         one_side_note, weather_context)
 from backend.agents.chat_topics import question_topics
 
 
@@ -90,11 +90,11 @@ def rule_based_reply(traffic, question, water=None, extra=None):
     if mentioned:
         for r in mentioned:
             jam = f" ติดยาว {r.get('jam_km', r.get('red_km'))} กม." if r.get("jam_km", r.get("red_km")) else ""
-            out.append(f"• {r['name']}: {flow_th(r['flow'])}{jam}")
+            out.append(f"• {r['name']}: {flow_th(r['flow'])}{jam}{one_side_note(r) if jam else ''}")
     else:
         out.append(f"ภาพรวมตอนนี้: {flow_th(s['flow_index'])} (ถนนที่ติดขัด {s['red_pct']}% ของระยะที่มีข้อมูล)")
         out.append("ถนนที่ควรเลี่ยง (ติดมากสุด):")
-        out += [f"• {r['name']} ติดยาว {r.get('jam_km', r.get('red_km'))} กม." for r in s["congested"][:4]]
+        out += [f"• {r['name']} ติดยาว {r.get('jam_km', r.get('red_km'))} กม.{one_side_note(r)}" for r in s["congested"][:4]]
     worst = min(mentioned or s["congested"][:1] or [None], key=lambda r: r["flow"] if r else 0)
     if worst and worst["flow"] < 45:
         out.append(f"แนะนำ: เลี่ยง {worst['name']} ไปก่อนนะ")

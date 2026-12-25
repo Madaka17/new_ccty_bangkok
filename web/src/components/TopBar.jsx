@@ -20,7 +20,7 @@ function SkylineMark() {
   );
 }
 
-// Desktop top bar: the full menu, the name, the main pages, page search (very wide screens), weather, bell, theme and
+// Desktop top bar: the full menu, the name, the main pages, page search (1280 px and up), weather, bell, theme and
 // the "my district" chip
 export default function TopBar({ page, onNavigate, onMenu, liveCount = 0, weatherScene, alertCount = 0, district = null }) {
   const [query, setQuery] = useState('');
@@ -79,7 +79,7 @@ export default function TopBar({ page, onNavigate, onMenu, liveCount = 0, weathe
           </button>
         ))}
       </nav>
-      <div className="relative hidden 2xl:block max-w-xs flex-1">
+      <div className="relative hidden xl:block min-w-0 max-w-xs flex-1">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--c-muted)] pointer-events-none" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-3.5-3.5" />
@@ -102,7 +102,7 @@ export default function TopBar({ page, onNavigate, onMenu, liveCount = 0, weathe
           className="w-full min-h-11 pl-10 pr-3 rounded-lg bg-[var(--c-surface)] border border-[var(--c-border)] text-[var(--c-ink)] placeholder:text-[var(--c-muted)] text-sm"
         />
         {showList && (
-          <ul id="page-search-list" role="listbox" aria-label="หน้าที่พบ" className="absolute left-0 right-0 top-full mt-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] shadow-lg overflow-hidden">
+          <ul id="page-search-list" role="listbox" aria-label="หน้าที่พบ" className="absolute left-0 min-w-full w-72 top-full mt-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] shadow-lg overflow-hidden">
             {results.length === 0 ? (
               <li role="presentation" className="px-3 py-3 text-sm text-[var(--c-muted)]">ไม่พบหน้านี้</li>
             ) : results.map((p, i) => (
@@ -125,7 +125,7 @@ export default function TopBar({ page, onNavigate, onMenu, liveCount = 0, weathe
       </div>
       <div className="flex items-center gap-2 shrink-0 ml-auto">
         {liveCount > 0 && (
-          <button type="button" onClick={() => onNavigate('cameras')} className="hidden xl:block cursor-pointer min-h-11 px-2 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)]">
+          <button type="button" onClick={() => onNavigate('cameras')} className="hidden 2xl:block cursor-pointer min-h-11 px-2 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)]">
             ดูสด {liveCount} กล้อง
           </button>
         )}
