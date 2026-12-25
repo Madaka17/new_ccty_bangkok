@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { fetchBestTime } from '../../lib/api.js';
 import { hourRange, todayDayType } from '../../lib/bestTime.js';
 
+const RETRY_MS = 30000;
 const ROWS = [['morning', 'เช้า'], ['evening', 'เย็น']];
 
 // ออกกี่โมงดี on the home page: the quietest and the busiest commute hour for all Bangkok. The details hold the full
@@ -12,10 +13,12 @@ export default function LeaveTime({ isActive }) {
   useEffect(() => {
     if (!isActive) return undefined;
     let alive = true;
-    fetchBestTime('', todayDayType())
+    let retry = null;
+    const load = () => fetchBestTime('', todayDayType())
       .then((d) => { if (alive) { setCommute(d.commute || {}); setFailed(false); } })
-      .catch(() => alive && setFailed(true));
-    return () => { alive = false; };
+      .catch(() => { if (alive) { setFailed(true); retry = setTimeout(load, RETRY_MS); } });
+    load();
+    return () => { alive = false; clearTimeout(retry); };
   }, [isActive]);
   const rows = ROWS.filter(([k]) => commute?.[k]?.best);
 

@@ -83,10 +83,14 @@ def flow_th(flow):
     return "คล่องตัว" if flow >= 75 else ("ชะลอตัว" if flow >= 45 else "ติดขัด")
 
 
+def one_side_note(r):
+    """A jam whose cameras count few cars: they may face the free side of the road."""
+    return ", กล้องบางจุดเห็นรถโล่ง อาจติดฝั่งเดียว" if r.get("camera", {}).get("state") in ("clear", "partial") else ""
+
+
 def _fmt_road(r):
     jam = f", ติดยาว {r.get('jam_km', r.get('red_km'))} กม." if r.get("jam_km", r.get("red_km")) else ""
-    one_side = ", กล้องบางจุดเห็นรถโล่ง อาจติดฝั่งเดียว" if jam and r.get("camera", {}).get("state") in ("clear", "partial") else ""
-    return f"- {r['name']}: {flow_th(r.get('flow'))}{jam}{one_side} (ช่วงที่มีข้อมูล {r['length_km']} กม.)"
+    return f"- {r['name']}: {flow_th(r.get('flow'))}{jam}{one_side_note(r) if jam else ''} (ช่วงที่มีข้อมูล {r['length_km']} กม.)"
 
 
 def _trend_th(hist):

@@ -81,6 +81,9 @@ def test_parse_proc_stat_ignores_guest_time():
     assert parse_proc_stat(stat) == (800, 1000)
 
 
+PI_TEMP = "/sys/class/thermal/thermal_zone0/temp"
+
+
 class FakeProc:
     def __init__(self, temp="48200\n"):
         self.stat = "cpu  100 0 100 700 100 0 0 0 0 0\n"
@@ -100,7 +103,8 @@ class FakeProc:
         raise AssertionError(path)
 
 
-def test_sampler_sample_builds_stats():
+def test_sampler_sample_builds_stats(monkeypatch):
+    monkeypatch.setattr(pistats, "TEMP_PATH", PI_TEMP)   # a PC has its CPU sensor in another zone
     proc = FakeProc()
     sampler = pistats.Sampler(read=proc, clock=lambda: 50.0)
     proc.stat = "cpu  150 0 150 750 100 0 0 0 0 0\n"   # +100 busy, +50 idle
@@ -114,7 +118,8 @@ def test_sampler_sample_builds_stats():
     assert stats["watts"] == estimate_watts(66.7)
 
 
-def test_sampler_temp_unreadable_is_null_not_zero():
+def test_sampler_temp_unreadable_is_null_not_zero(monkeypatch):
+    monkeypatch.setattr(pistats, "TEMP_PATH", PI_TEMP)
     sampler = pistats.Sampler(read=FakeProc(temp=None), clock=lambda: 1.0)
     sampler.sample()
     assert sampler.latest()[0]["temp_c"] is None
