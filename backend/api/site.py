@@ -1,11 +1,9 @@
 """
 Visitor telemetry and the operator team's Web Push alerts.
 """
-import json
-
 from fastapi import APIRouter, Body, Query, Request
 
-from backend.api.system import health
+from backend.api.system import health_body
 from backend.api.traffic import road_events
 from backend.bma.bma_events import bma_feed
 from backend.core.alert_service import AlertService
@@ -45,7 +43,7 @@ alerts = AlertService(DATA_DIR, {
     "flood": flood_roads.status, "water": water_service.get_summary, "incidents": incidents.status,
     "bma_events": lambda: bma_feed.get(hours=2, limit=60), "air": air.status, "air_forecast": air_forecast.status,
     "traffy": traffy_reports.water_status, "tmd": tmd_warnings.status,
-    "health": lambda: json.loads(health().body),
+    "health": health_body,   # without server paths: /api/alerts/recent is public
     "road_events": road_events, "provinces": province_flood.status,
 })
 
