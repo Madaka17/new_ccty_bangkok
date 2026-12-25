@@ -233,3 +233,37 @@ def test_accuracy_post_rejects_a_lone_surrogate(live, field):
     resp, add = _accuracy_post(module, detector, {"manual_count": 1, "ai_count": 1, field: "\ud800"})
     assert getattr(resp, "status_code", 200) == 400
     add.assert_not_called()
+
+
+def test_streams_are_capped_per_visitor_and_a_closed_one_frees_its_place(live, monkeypatch):
+    module, _, streams = live
+    monkeypatch.setattr(module, "_slots", module.StreamSlots(12, 1))
+    first = asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    assert first.status_code == 200
+    assert asyncio.run(module.video_feed(_req("A"), camid="cam-2")).status_code == 503
+    assert asyncio.run(module.video_feed(_req("A"))).status_code == 503      # the main stream counts too
+    first._release()
+    assert asyncio.run(module.video_feed(_req("A"), camid="cam-2")).status_code == 200
+
+
+def test_a_camera_that_does_not_open_keeps_no_slot(live, monkeypatch):
+    module, _, streams = live
+    monkeypatch.setattr(module, "_slots", module.StreamSlots(1, 1))
+    streams.open.side_effect = None
+    streams.open.return_value = None
+    assert asyncio.run(module.video_feed(_req("A"), camid="cam-2")).status_code == 503
+    streams.open.side_effect = RuntimeError("boom")
+    with pytest.raises(RuntimeError):
+        asyncio.run(module.video_feed(_req("A"), camid="cam-2"))
+    assert module._slots.acquire("someone") is not None
+
+
+def test_a_stream_ends_at_the_deadline(live, monkeypatch):
+    module, detector, _ = live
+    monkeypatch.setattr(module, "STREAM_MAX_SECONDS", 0.1)
+    detector.get_latest_frame = lambda: b"A"
+
+    async def run():
+        return [chunk async for chunk in module.generate_mjpeg_stream()]
+
+    assert len(asyncio.run(asyncio.wait_for(run(), 5))) == 1

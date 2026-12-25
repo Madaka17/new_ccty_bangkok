@@ -1,6 +1,8 @@
 """
 The traffic assistant (/api/chat): every live source it may cite, and the flood-aware router.
 """
+import threading
+
 from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
@@ -20,6 +22,11 @@ from backend.water.flood_service import flood_roads
 
 router = APIRouter()
 
+# Chats answered at once. Each one holds a thread of the pool every sync route shares (40), for minutes when the
+# model is slow: without a cap a handful of visitors would stop the whole site.
+MAX_CHATS = 8
+_chats = threading.BoundedSemaphore(MAX_CHATS)
+
 
 def _user_location(v):
     """{lat, lng} the browser shared, if it is a real point in Thailand; None otherwise."""
@@ -36,6 +43,15 @@ def chat_endpoint(payload: dict = Body(...)):
                 and isinstance(m.get("content"), str)]
     if not messages:
         return JSONResponse(status_code=400, content={"error": "messages required"})
+    if not _chats.acquire(blocking=False):
+        return JSONResponse(status_code=503, content={"error": "busy"}, headers={"Retry-After": "30"})
+    try:
+        return _answer(messages, payload.get("location"))
+    finally:
+        _chats.release()
+
+
+def _answer(messages, location):
     extra = gather((("water", water_service.get_summary),
                     ("incidents", incidents.status), ("bma_events", lambda: bma_feed.get(hours=12, limit=20)),
                     ("bma_analytics", bma_scanner.get_analytics), ("rsc", rsc_service.get_summary),
@@ -53,4 +69,4 @@ def chat_endpoint(payload: dict = Body(...)):
     water = extra.pop("water", None)
     extra["weather_at"] = weather_now.outlook   # forecast of a province the question names
     return chat_service.chat(traffic, messages, detector.get_stats(), water, extra, router=flood_router,
-                             location=_user_location(payload.get("location")))
+                             location=_user_location(location))

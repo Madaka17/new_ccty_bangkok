@@ -10,6 +10,7 @@ KIND_TH = {
     "bad_path": "path อันตราย",
     "docs_probe": "แอบดูหน้าเอกสาร API",
     "control_denied": "สั่งปุ่มควบคุมจากนอกบ้าน",
+    "cross_site": "เว็บอื่นแอบสั่งผ่านเบราว์เซอร์",
     "not_browser": "สคริปต์ดึง API",
     "no_session": "เรียก API ไม่ผ่านหน้าเว็บ",
     "rate_limited": "ยิงถี่เกิน",

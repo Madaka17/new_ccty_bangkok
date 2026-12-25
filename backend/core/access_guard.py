@@ -3,6 +3,9 @@
 - Control endpoints (POST/PUT/DELETE that change AI or scanner state) are only
   allowed from trusted networks (localhost, LAN) or with a valid
   ``X-Admin-Token`` header matching ``ADMIN_TOKEN`` in .env.
+- A write sent by another website's page (``Origin`` is not this host, nor in ``ALLOWED_ORIGINS``) is refused for
+  everyone: the operator's browser is on a trusted network, so any page it opens could otherwise use the controls.
+- Rate limits count an IPv6 visitor by /64: one customer owns the whole block and could change address at will.
 - ``/api/chat`` (uses paid Gemini/Claude keys) is rate limited per client IP and
   the request body is size-capped, so a stranger with the link cannot drain the
   key. Set ``CHAT_RATE_PER_MIN`` / ``CHAT_RATE_PER_DAY`` in .env to tune.
@@ -42,6 +45,7 @@ import ipaddress
 import re
 import threading
 from collections import deque
+from urllib.parse import urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -51,6 +55,7 @@ from backend.core import security_log
 from backend.core.instance import DATA_DIR
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
+ALLOWED_ORIGINS = {o.strip().lower() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()}   # as in server.py (CORS)
 CHAT_RATE_PER_MIN = int(os.getenv("CHAT_RATE_PER_MIN", "6"))
 CHAT_RATE_PER_DAY = int(os.getenv("CHAT_RATE_PER_DAY", "60"))
 CHAT_MAX_BODY = int(os.getenv("CHAT_MAX_BODY", "8000"))       # bytes
@@ -224,6 +229,30 @@ def client_ip(request: Request) -> str:
             # The proxy appends the real peer; earlier entries come from the client and can be forged
             return fwd.split(",")[-1].strip()
     return peer
+
+
+def rate_key(ip: str) -> str:
+    """What the per-visitor limits count: the IPv4 address, or the /64 of an IPv6 one."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if addr.version == 4:
+        return str(addr)
+    if addr.ipv4_mapped:
+        return str(addr.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(addr), 64), strict=False).network_address)
+
+
+def _foreign_origin(request: Request) -> bool:
+    """True when a browser sent this from another website's page. Scripts and curl send no Origin."""
+    origin = request.headers.get("origin", "").strip().lower()
+    if not origin or origin in ALLOWED_ORIGINS:
+        return False
+    try:
+        return urlsplit(origin).netloc != request.headers.get("host", "").strip().lower()   # "null" has no host: foreign
+    except ValueError:
+        return True
 
 
 def is_trusted(request: Request) -> bool:
@@ -408,6 +437,10 @@ async def guard(request: Request, call_next):
         return _secure(response, path)
 
     ip = client_ip(request)
+    key = rate_key(ip)
+
+    if request.method not in ("GET", "HEAD", "OPTIONS") and _foreign_origin(request):
+        return _block(request, ip, "cross_site", 403, "writes are accepted from this site's own pages only")
 
     user_report = path == USER_REPORT_PATH and request.method == "POST"
     parking_full = request.method == "POST" and PARKING_FULL_PATH.fullmatch(path) is not None
@@ -415,19 +448,19 @@ async def guard(request: Request, call_next):
         if not trusted:
             return _block(request, ip, "control_denied", 403, "control endpoints are limited to the operator")
 
-    if parking_full and not trusted and not parking_hour.allow(ip):
+    if parking_full and not trusted and not parking_hour.allow(key):
         return _block(request, ip, "report_limited", 429, "too many reports, try again later")
 
     if user_report and not trusted:
         if await _body_over(request, USER_REPORT_MAX_BODY):
             return _block(request, ip, "too_large", 413, "photo too large")
-        if not report_hour.allow(ip) or not report_day.allow(ip):
+        if not report_hour.allow(key) or not report_day.allow(key):
             return _block(request, ip, "report_limited", 429, "too many reports, try again later")
 
     if path == "/api/chat" and request.method == "POST" and not trusted:
         if await _body_over(request, CHAT_MAX_BODY):
             return _block(request, ip, "too_large", 413, "message too long")
-        if not chat_min.allow(ip) or not chat_day.allow(ip):
+        if not chat_min.allow(key) or not chat_day.allow(key):
             return _block(request, ip, "chat_limited", 429, "too many chat requests, try again later")
 
     if path.startswith("/api/telemetry/") and request.method == "POST" and not trusted:
@@ -443,7 +476,7 @@ async def guard(request: Request, call_next):
         if session is None:
             return _block(request, ip, "no_session", 403, "the API answers this site's own pages only (reload the page)")
 
-    if not trusted and (not general_min.allow(ip) or not general_day.allow(ip)):
+    if not trusted and (not general_min.allow(key) or not general_day.allow(key)):
         return _block(request, ip, "rate_limited", 429, "too many requests")
 
     response = await call_next(request)

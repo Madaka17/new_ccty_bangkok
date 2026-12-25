@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 
 from backend.core.instance import DATA_DIR
 
-KINDS = ("bad_path", "docs_probe", "control_denied", "not_browser", "no_session",
+KINDS = ("bad_path", "docs_probe", "control_denied", "cross_site", "not_browser", "no_session",
          "rate_limited", "chat_limited", "report_limited", "too_large", "probe", "self_check")
 RECENT_KEEP = 500
 HOURLY_KEEP_DAYS = 30

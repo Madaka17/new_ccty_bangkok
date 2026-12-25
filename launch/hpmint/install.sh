@@ -113,7 +113,14 @@ else
     as_owner "$VENV/bin/pip" install --upgrade pip
     as_owner "$VENV/bin/pip" install torch torchvision \
         --index-url https://download.pytorch.org/whl/cpu
-    as_owner "$VENV/bin/pip" install -r "$REQ_FILE"
+    # The pinned versions lie next to the requirements; a mirror from before they existed installs without them
+    CONSTRAINTS="$(dirname "$REQ_FILE")/constraints.txt"
+    if [ -f "$CONSTRAINTS" ]; then
+        as_owner "$VENV/bin/pip" install -r "$REQ_FILE" -c "$CONSTRAINTS"
+    else
+        log "no $CONSTRAINTS: installing the newest versions"
+        as_owner "$VENV/bin/pip" install -r "$REQ_FILE"
+    fi
     log "venv ready"
 fi
 

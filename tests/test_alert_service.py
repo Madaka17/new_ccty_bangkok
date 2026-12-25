@@ -483,3 +483,23 @@ def test_status_answers_while_a_source_is_blocked(tmp_path, monkeypatch):
     finally:
         release.set()
         checker.join(5)
+
+
+def _full_disk(*a, **k):
+    raise OSError(28, "No space left on device")
+
+
+def test_a_full_disk_does_not_hold_back_the_alert(tmp_path, monkeypatch):
+    svc, pushed = _svc(tmp_path, monkeypatch, flood=_wet(30))
+    monkeypatch.setattr(alert_service, "write_json_atomic", _full_disk)
+    assert len(svc.check(now=1000)) == 1
+    assert len(pushed) == 1
+
+
+def test_a_full_disk_does_not_end_the_alert_thread_at_start(tmp_path, monkeypatch):
+    svc, _ = _svc(tmp_path, monkeypatch)
+    sent = []
+    monkeypatch.setattr(svc, "push", lambda *a, **k: sent.append(a))
+    monkeypatch.setattr(alert_service, "write_json_atomic", _full_disk)
+    svc.announce_start()
+    assert len(sent) == 1

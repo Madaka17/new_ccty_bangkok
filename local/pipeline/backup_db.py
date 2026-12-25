@@ -117,9 +117,10 @@ def main():
     args = ap.parse_args()
     if not os.path.exists(DB):
         sys.exit(f'[backup] {DB} not found')
+    # The copy first: VACUUM fails on a full disk or a locked database, and must not cost the night's backup
+    backup(args.keep_backups)
     if not args.no_prune:
         prune(args.keep_days)
-    backup(args.keep_backups)
 
 
 if __name__ == '__main__':

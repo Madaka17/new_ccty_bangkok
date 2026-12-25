@@ -117,7 +117,7 @@ def flood_parking_list():
 def flood_parking_full(spot_id: str, request: Request):
     """A "เต็มแล้ว" press from the public (rate limited in access_guard). Shows for PARKING_FULL_MINUTES."""
     try:
-        return {"id": spot_id, "user_full": flood_parking.report_full(spot_id, access_guard.client_ip(request))}
+        return {"id": spot_id, "user_full": flood_parking.report_full(spot_id, access_guard.rate_key(access_guard.client_ip(request)))}
     except KeyError:
         raise HTTPException(404, "no such spot") from None
 

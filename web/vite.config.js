@@ -15,7 +15,8 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       allowedHosts: true,
       port: 5173,
-      proxy: { '/api': server, '/cameras_bkk.json': server },
+      // changeOrigin off (the string form turns it on): the server refuses a write whose Origin is not its Host
+      proxy: Object.fromEntries(['/api', '/cameras_bkk.json'].map((p) => [p, { target: server, changeOrigin: false }])),
     },
     build: { outDir: 'dist', emptyOutDir: true },
   };

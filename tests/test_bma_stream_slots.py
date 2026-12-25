@@ -152,7 +152,7 @@ def test_slot_released_once_when_the_body_ends_normally():
     async def send(message):
         pass
 
-    response = bma._SlotStreamingResponse(lambda: calls.append(1), body(), media_type="text/plain")
+    response = bma.SlotStreamingResponse(lambda: calls.append(1), body(), media_type="text/plain")
     asyncio.run(response({"type": "http", "method": "GET", "path": "/", "headers": []}, receive, send))
     assert calls == [1]
 
@@ -171,7 +171,7 @@ def test_slot_released_once_when_the_response_is_cancelled():
         pass
 
     async def scenario():
-        response = bma._SlotStreamingResponse(lambda: calls.append(1), body(), media_type="text/plain")
+        response = bma.SlotStreamingResponse(lambda: calls.append(1), body(), media_type="text/plain")
         task = asyncio.ensure_future(response({"type": "http", "method": "GET", "path": "/", "headers": []},
                                               receive, send))
         await asyncio.sleep(0.01)

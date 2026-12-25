@@ -210,7 +210,8 @@ def test_valid_backfill_reaches_the_fetch(client, admin, fake_backfill):
 # --- body that nests too deep to parse (item 8) ---
 
 def test_deeply_nested_json_body_answers_400(client):
-    resp = _raw(client, "POST", "/api/admin/test-alert", "[" * 100000)
+    # Deep enough for any stack: Python 3.14 stops at the real stack size, and a CI runner has 16 MB, not 8
+    resp = _raw(client, "POST", "/api/admin/test-alert", "[" * 1_000_000)
 
     assert resp.status_code == 400
     assert resp.get_json()["error"] == "invalid_body"

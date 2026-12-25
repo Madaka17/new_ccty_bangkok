@@ -15,7 +15,7 @@ command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/0.13.6/install.sh | 
 
 echo "[3/4] Server venv (.venv, Python 3.14, CPU torch)"
 [ -x .venv/bin/python ] || uv venv -q --python 3.14 .venv
-uv pip install -q -p .venv -r requirements.txt --torch-backend cpu
+uv pip install -q -p .venv -r requirements.txt -c constraints.txt --torch-backend cpu
 
 echo "[4/4] ENVIRO venv (ENVIRO/.venv)"
 [ -x ENVIRO/.venv/bin/python ] || uv venv -q --python 3.14 ENVIRO/.venv

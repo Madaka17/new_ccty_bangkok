@@ -90,7 +90,7 @@ git clone https://github.com/Madaka17/new_ccty_bangkok.git
 cd new_ccty_bangkok
 
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt -c constraints.txt
 
 # With an NVIDIA GPU: install the GPU build of PyTorch
 .venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130

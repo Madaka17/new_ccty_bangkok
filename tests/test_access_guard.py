@@ -415,3 +415,40 @@ def test_publish_user_report_is_operator_only():
     r = TestClient(app).post("/api/flood/user-reports/abc/publish")
     assert r.status_code == 403
     assert "ok" not in r.text
+
+
+@pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://192.168.1.109.evil.example:8000"])
+def test_a_write_from_another_website_is_refused_even_on_the_lan(monkeypatch, origin):
+    c, fake = _guard_client(monkeypatch, "192.168.1.50")
+    r = c.post("/api/ping", headers={"Host": "192.168.1.109:8000", "Origin": origin})
+    assert r.status_code == 403
+    assert fake.calls[0][0] == "cross_site"
+
+
+def test_own_page_scripts_and_allowed_origins_may_write_from_the_lan(monkeypatch):
+    c, _ = _guard_client(monkeypatch, "192.168.1.50")
+    host = {"Host": "192.168.1.109:8000"}
+    assert c.post("/api/ping", headers={**host, "Origin": "http://192.168.1.109:8000"}).status_code == 200
+    assert c.post("/api/ping", headers=host).status_code == 200      # curl and scripts send no Origin
+    monkeypatch.setattr(access_guard, "ALLOWED_ORIGINS", {"https://panel.example"})
+    assert c.post("/api/ping", headers={**host, "Origin": "https://panel.example"}).status_code == 200
+
+
+def test_rate_key_groups_ipv6_by_64():
+    key = access_guard.rate_key
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:ffff::9")
+    assert key("2001:db8:1:2::1") != key("2001:db8:1:3::1")
+    assert key("203.0.113.5") != key("203.0.113.6")
+    assert key("::ffff:203.0.113.5") == "203.0.113.5"
+    assert key("cloudflare") == "cloudflare"
+
+
+def test_one_ipv6_block_shares_the_chat_limit(monkeypatch, tmp_path):
+    c = _visitor(monkeypatch, tmp_path)
+    monkeypatch.setattr(access_guard, "chat_min", _Window(1, 60))
+    ips = iter(["2001:db8::1", "2001:db8::2", "2001:db8:0:1::1"])
+    monkeypatch.setattr(access_guard, "client_ip", lambda request: ip)
+    codes = []
+    for ip in ips:
+        codes.append(c.post("/api/chat", json={}, headers=SAME_ORIGIN).status_code)
+    assert codes == [200, 429, 200]

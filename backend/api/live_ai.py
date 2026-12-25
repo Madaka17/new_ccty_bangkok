@@ -7,15 +7,20 @@ import os
 import time
 
 from fastapi import APIRouter, Body, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from backend.core import access_guard
+from backend.core.stream_slots import SlotStreamingResponse, StreamSlots
 from backend.services import cameras_data, detector, incidents, live_streams, remember_live_camera, vehicle_log, violations, yolo
 
 router = APIRouter()
 
 # Pictures per second sent to one viewer: ~41 KB each at 25 fps would be ~8 Mbit/s over the home uplink.
 STREAM_FPS = max(1.0, float(os.getenv("AI_STREAM_FPS", "10")))   # 0 or less would divide by zero
+# Open MJPEG streams, as /api/bma/stream caps its own: in total, per visitor, and how long one may last (the page
+# asks for a new one before that)
+STREAM_MAX_SECONDS = float(os.getenv("AI_STREAM_MAX_SECONDS", "1800"))
+_slots = StreamSlots(int(os.getenv("AI_STREAM_MAX", "12")), int(os.getenv("AI_STREAM_PER_IP", "3")))
 
 
 @router.get("/api/ai/yolo")
@@ -192,8 +197,9 @@ async def generate_mjpeg_stream(camid=None):
     re-sent every second so the connection stays alive while the camera is quiet."""
     sent = None
     last_sent = 0.0
+    deadline = time.monotonic() + STREAM_MAX_SECONDS
     try:
-        while True:
+        while time.monotonic() < deadline:
             live = live_streams.get(camid) if camid else detector     # each pass: the main detector may take the camera over
             if live is None:
                 return
@@ -214,17 +220,23 @@ async def generate_mjpeg_stream(camid=None):
 @router.get("/api/ai/stream")
 async def video_feed(request: Request, camid: str = None):
     media = "multipart/x-mixed-replace; boundary=frame"
-    if not camid:
-        detector.mark_viewer()          # detection starts as soon as someone opens the page
-        return StreamingResponse(generate_mjpeg_stream(), media_type=media)
     # Each camera a visitor picks has its own stream (live_streams); the shared main detector is never switched
-    cam = next((c for c in cameras_data if c["camid"] == camid), None)
-    if cam is None:
+    cam = next((c for c in cameras_data if c["camid"] == camid), None) if camid else None
+    if camid and cam is None:
         return JSONResponse(status_code=404, content={"error": f"Camera {camid} not found"})
-    stream = await asyncio.to_thread(live_streams.open, cam)
-    if stream is None:
-        return JSONResponse(status_code=503, content={"error": "no free AI stream, or the camera has no stream URL"})
-    return StreamingResponse(generate_mjpeg_stream(camid), media_type=media)
+    release = _slots.acquire(access_guard.rate_key(access_guard.client_ip(request)))
+    if release is None:
+        return JSONResponse(status_code=503, content={"error": "too many viewers"})
+    try:
+        if cam is None:
+            detector.mark_viewer()          # detection starts as soon as someone opens the page
+        elif await asyncio.to_thread(live_streams.open, cam) is None:
+            release()
+            return JSONResponse(status_code=503, content={"error": "no free AI stream, or the camera has no stream URL"})
+    except BaseException:
+        release()
+        raise
+    return SlotStreamingResponse(release, generate_mjpeg_stream(camid), media_type=media)
 
 @router.get("/api/ai/violations")
 def ai_violations(request: Request, hours: int = Query(24, ge=1, le=168), camid: str = Query(None), kind: str = Query(None, pattern="^(wrong_way|no_helmet)$"), limit: int = Query(100, ge=1, le=500)):
