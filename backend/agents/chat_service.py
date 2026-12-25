@@ -193,6 +193,20 @@ def garbled(text):
     return len(_NO_TONE.findall(text or ""))
 
 
+def _still_loading(traffic, question, water, extra):
+    """The reply while the data a Bangkok traffic or flood question needs is not in yet (just after a start), else
+    None. The model must not get such a question: it made up jammed roads from the few camera counts it had."""
+    topic = (question_topics(question) or [None])[0]
+    if any(w in question for w in NATION_WORDS) or any(
+            prov != thai_regions.BANGKOK for prov, _ in named_places(question, extra.get("areas"))):
+        return None
+    if topic == "traffic" and not traffic.get_summary(top=1).get("ready"):
+        return "ผู้ช่วยกำลังโหลดข้อมูลจราจรอยู่ รอสักครู่แล้วถามใหม่นะ"
+    if topic == "flood" and not water and not (extra.get("flood_report") or {}).get("severity"):   # None: no reading
+        return "ผู้ช่วยกำลังโหลดข้อมูลน้ำท่วมอยู่ รอสักครู่แล้วถามใหม่นะ"
+    return None
+
+
 def chat(traffic, messages, camera_stats=None, water=None, extra=None, router=None, location=None):
     """messages: list of {role: user|assistant, content: str}. Returns {reply, mode[, model, route]}.
     `water` is water_service.get_summary() or None when it is unavailable.
@@ -233,6 +247,9 @@ def chat(traffic, messages, camera_stats=None, water=None, extra=None, router=No
         except Exception as e:  # noqa: BLE001 - a broken source must not fail the chat: answer from the rules
             log.warning(f"chat context failed: {str(e)[:200]}")
             return offline()
+        loading = None if route else _still_loading(traffic, asked, water, extra)
+        if loading:
+            return {"reply": loading, "mode": "local", "model": llm.model}
         turn = {"role": "user", "content": f"ข้อมูลสดที่เกี่ยวข้อง:\n{context}\n\nคำถาม: {asked}{note}"}
         try:
             prompt = [{"role": "system", "content": SYSTEM_PROMPT}] + history[:-1] + [turn]

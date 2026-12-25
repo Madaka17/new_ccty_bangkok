@@ -257,12 +257,14 @@ def road_flood_context(road_risk, flood_report, question):
         top = [i for i in items if i.get("class", 0) > 0 and i not in picked][:8]
         for i in picked + top:
             why = " · ".join(x for x in [
-                f"น้ำบนถนน {i['flood_cm']} ซม." if i.get("flood_cm") else None,
+                f"น้ำบนถนน {i['flood_cm']} ซม." if i.get("flood_cm") else "ยังไม่พบน้ำบนถนน" if i.get("class") == 1 else None,
                 f"ฝน 24 ชม. {i['rain_24h']} มม." if i.get("rain_24h") else None,
                 f"{i['gauge_at']} {i['gauge_pct']}% ของตลิ่ง" if i.get("gauge_pct") else None] if x)
             lines.append(f"  - {i['road']} ({i.get('district')} {i.get('province')}): {i.get('level_th')}" + (f" ({why})" if why else ""))
         if not picked and not top:
             lines.append("  - ไม่มีถนนสายใดเข้าเกณฑ์เฝ้าระวังตอนนี้")
+        if not any(i.get("class", 0) > 1 or i.get("flood_cm") for i in items):
+            lines.append("  - ตอนนี้ไม่พบน้ำท่วมบนถนนสายใด (เฝ้าระวัง = แม่น้ำ คลอง หรือฝนใกล้ถนนสูง แต่ยังไม่ท่วม)")
     fr = flood_report or {}
     if fr.get("headline"):
         sev = f" ({fr['severity']})" if fr.get("severity") else ""   # no severity: no data, nothing to grade
