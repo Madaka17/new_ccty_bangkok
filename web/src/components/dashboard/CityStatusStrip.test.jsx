@@ -2,58 +2,52 @@ import { describe, it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import CityStatusStrip from './CityStatusStrip.jsx';
 
-// The state marks are plain colour dots: a filled dot for green/yellow/red, a hollow ring for no data yet
 const render = (props = {}) =>
-  renderToStaticMarkup(<CityStatusStrip isActive={false} onNavigate={() => {}} onIncidents={() => {}} onAskText={() => {}} {...props} />);
+  renderToStaticMarkup(<CityStatusStrip isActive={false} onNavigate={() => {}} onIncidents={() => {}} {...props} />);
+const now = Math.floor(Date.now() / 1000);
+const incidents = (n) => ({ camera: [], longdo: Array.from({ length: n }, (_, i) => ({ title: `ชน ${i}`, kind: 'accident' })), longdo_updated: now });
 
-describe('CityStatusStrip state marks', () => {
-  it('draws no tick, triangle or dashed ring', () => {
+describe('CityStatusStrip answer', () => {
+  it('is the only h1, on the sign, and shows at once without a reveal', () => {
     const html = render();
-    expect(html).not.toContain('stroke-dasharray');
-    expect(html).not.toContain('M6.5 10.2');
-    expect(html).not.toContain('M8.6 2.9');
+    expect(html.match(/<h1[\s>]/g)).toHaveLength(1);
+    expect(html).toMatch(/<section aria-labelledby="city-verdict" class="road-sign tone-/);
+    expect(html).not.toContain('class="rv');
   });
 
-  it('draws a hollow ring when there is no data yet', () => {
+  it('is grey while the data is not in, never an all-clear', () => {
     const html = render();
-    expect(html).toContain('<circle cx="10" cy="10" r="4.5" stroke="currentColor" stroke-width="1.5"');
+    expect(html).toContain('road-sign tone-neutral');
+    expect(html).not.toContain('tone-green');
+  });
+
+  it('turns red when the traffic is jammed', () => {
+    expect(render({ bkkFlow: 20, trafficAt: now })).toContain('road-sign tone-red');
   });
 });
 
-describe('CityStatusStrip phone header', () => {
-  it('lets the colour key wrap under the heading on a 360 px phone', () => {
-    expect(render()).toMatch(/class="[^"]*flex-wrap[^"]*items-baseline/);
-  });
-});
-
-describe('CityStatusStrip colour key', () => {
-  it('names the four states with the same words as the answer', () => {
+describe('CityStatusStrip checks', () => {
+  it('keeps every check in the list, with no warning sign, while nothing is known', () => {
     const html = render();
-    expect(html).toContain('ระวังมาก');
-    expect(html).toContain('รอข้อมูล');
-    expect(html).not.toContain('เฝ้าดู');
-    expect(html).not.toContain('ควรระวัง');
-  });
-});
-
-describe('CityStatusStrip scroll reveal', () => {
-  const html = render();
-
-  it('shows the verdict panel at once, without a reveal animation', () => {
-    expect(html).toMatch(/<section[^>]*aria-labelledby="city-verdict"/);
-    expect(html).not.toMatch(/class="rv [^"]*"[^>]*aria-labelledby="city-verdict"/);
-    expect(html).not.toMatch(/--i:0[^>]*aria-labelledby="city-verdict"/);
+    expect(html).not.toContain('warn-sign');
+    expect(html.match(/<li /g)).toHaveLength(6);
   });
 
-  it('gives each check item its position index in the wide pipeline and the phone list', () => {
-    for (let n = 0; n < 6; n++) {
-      const items = html.match(new RegExp(`<li class="rv [^"]*"[^>]*--i:${n}`, 'g')) || [];
-      expect(items.length, `index ${n}`).toBe(2);
-    }
+  it('moves a check that needs care from the list to a warning sign and names its state in words', () => {
+    const html = render({ bkkFlow: 90, trafficAt: now, incidents: incidents(2) });
+    expect(html.match(/class="warn-sign"/g)).toHaveLength(1);
+    expect(html).toContain('<span class="sr-only">ระวัง: </span>');
+    expect(html).toContain('อุบัติเหตุ 2');
+    expect(html.match(/<li /g)).toHaveLength(6);
   });
 
-  it('keeps the list items as children of their list', () => {
-    expect(html).toMatch(/<ol[^>]*>(<li class="rv)/);
-    expect(html).toMatch(/<ul[^>]*>(<li class="rv)/);
+  it('calls a serious one ระวังมาก', () => {
+    const html = render({ bkkFlow: 90, trafficAt: now, incidents: incidents(9) });
+    expect(html).toContain('<li class="tone-red">');
+    expect(html).toContain('<span class="sr-only">ระวังมาก: </span>');
+  });
+
+  it('says when a check is old', () => {
+    expect(render({ bkkFlow: 90, trafficAt: now - 7200 })).toContain('ข้อมูลเก่า');
   });
 });

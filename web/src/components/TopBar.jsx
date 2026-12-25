@@ -3,8 +3,11 @@ import ThemeToggle from './ThemeToggle.jsx';
 import NavIcon from './NavIcons.jsx';
 import { WeatherBadge } from './fx/WeatherFx.jsx';
 import { ALL_PAGES, searchPages } from '../lib/pageSearch.js';
+import { PAGE_TITLES } from '../lib/navPages.js';
 
-// Skyline mark, the same as the sidebar logo
+const LINKS = ['dashboard', 'map', 'water', 'cameras', 'ai'];
+
+// Skyline mark, the same as the logo in the menu
 function SkylineMark() {
   return (
     <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
@@ -17,8 +20,9 @@ function SkylineMark() {
   );
 }
 
-// Desktop top bar: page search, live cameras link, weather, bell, theme and the "my district" chip
-export default function TopBar({ onNavigate, liveCount = 0, weatherScene, alertCount = 0, district = null }) {
+// Desktop top bar: the full menu, the name, the main pages, page search (very wide screens), weather, bell, theme and
+// the "my district" chip
+export default function TopBar({ page, onNavigate, onMenu, liveCount = 0, weatherScene, alertCount = 0, district = null }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -57,8 +61,25 @@ export default function TopBar({ onNavigate, liveCount = 0, weatherScene, alertC
   };
 
   return (
-    <div className="hidden lg:flex sticky top-0 z-30 h-16 items-center gap-4 px-6 bg-[var(--c-ground)] dark:border-b dark:border-[var(--c-border)]">
-      <div className="relative max-w-md flex-1">
+    <div className="hidden lg:flex sticky top-0 z-30 h-16 items-center gap-4 px-6 bg-[var(--c-ground)] border-b border-[var(--c-border)]">
+      <button type="button" onClick={onMenu} aria-label="เปิดเมนู" aria-haspopup="dialog" className="cursor-pointer shrink-0 w-11 h-11 -ml-2 rounded-lg grid place-items-center hover:bg-[var(--c-raised)]">
+        <NavIcon name="menu" className="w-6 h-6" />
+      </button>
+      <p className="shrink-0 text-xl font-bold whitespace-nowrap">BKK StreetSmart</p>
+      <nav aria-label="หน้าหลัก" className="flex items-center gap-1 ml-4">
+        {LINKS.map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onNavigate(id)}
+            aria-current={page === id ? 'page' : undefined}
+            className={`cursor-pointer min-h-11 px-3 whitespace-nowrap text-base border-b-[3px] ${page === id ? 'border-[var(--c-primary)] font-semibold text-[var(--c-primary)]' : 'border-transparent font-medium hover:text-[var(--c-primary)]'}`}
+          >
+            {PAGE_TITLES[id]}
+          </button>
+        ))}
+      </nav>
+      <div className="relative hidden 2xl:block max-w-xs flex-1">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--c-muted)] pointer-events-none" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-3.5-3.5" />
@@ -78,7 +99,7 @@ export default function TopBar({ onNavigate, liveCount = 0, weatherScene, alertC
           onFocus={() => setOpen(true)}
           onBlur={() => { clearTimeout(blurTimer.current); blurTimer.current = setTimeout(() => setOpen(false), 120); }}
           onKeyDown={onKeyDown}
-          className="w-full min-h-11 pl-10 pr-3 rounded-xl bg-[var(--c-raised)] border border-transparent text-[var(--c-ink)] placeholder:text-[var(--c-muted)] text-sm"
+          className="w-full min-h-11 pl-10 pr-3 rounded-lg bg-[var(--c-surface)] border border-[var(--c-border)] text-[var(--c-ink)] placeholder:text-[var(--c-muted)] text-sm"
         />
         {showList && (
           <ul id="page-search-list" role="listbox" aria-label="หน้าที่พบ" className="absolute left-0 right-0 top-full mt-1 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] shadow-lg overflow-hidden">
@@ -104,7 +125,7 @@ export default function TopBar({ onNavigate, liveCount = 0, weatherScene, alertC
       </div>
       <div className="flex items-center gap-2 shrink-0 ml-auto">
         {liveCount > 0 && (
-          <button type="button" onClick={() => onNavigate('cameras')} className="cursor-pointer min-h-11 px-2 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)]">
+          <button type="button" onClick={() => onNavigate('cameras')} className="hidden xl:block cursor-pointer min-h-11 px-2 text-sm text-[var(--c-muted)] hover:text-[var(--c-ink)]">
             ดูสด {liveCount} กล้อง
           </button>
         )}
@@ -125,12 +146,13 @@ export default function TopBar({ onNavigate, liveCount = 0, weatherScene, alertC
         <button
           type="button"
           onClick={() => onNavigate('district')}
+          aria-label={district ? `เขตของฉัน: ${district}` : 'เลือกเขตของฉัน'}
           className="cursor-pointer shrink-0 min-h-11 pl-1.5 pr-3 rounded-xl hover:bg-[var(--c-raised)] flex items-center gap-2.5"
         >
           <span aria-hidden="true" className="w-9 h-9 rounded-full grid place-items-center shrink-0 bg-[var(--c-primary-tint)] text-[var(--c-primary)] text-sm font-bold">
             {district ? district.charAt(0) : <SkylineMark />}
           </span>
-          <span className="min-w-0 text-left">
+          <span className="hidden xl:block min-w-0 text-left">
             <span className="block text-sm font-semibold text-[var(--c-ink)] truncate max-w-[10rem]">{district || 'เลือกเขต'}</span>
             <span className="block text-xs text-[var(--c-muted)]">เขตของฉัน</span>
           </span>

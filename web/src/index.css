@@ -4,11 +4,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  /* Console look (Oct 2026): one compact looped Thai face for all text (heads keep it readable for everyone),
-     a monospaced face for figures and times only */
-  --font-sans: "Noto Sans Thai Looped", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Fraunces", "Noto Serif Thai", ui-serif, Georgia, serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+  /* Road sign look (Dec 2026): Bai Jamjuree, a squarish sign face, for everything; figures use its tabular digits */
+  --font-sans: "Bai Jamjuree", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", monospace;
 
   /* Readability: Thai glyphs run small, so every size step is one notch larger than
      Tailwind's default (xs 12->13px, sm 14->15px, base 16->17px) with roomier line-height. */
@@ -19,17 +17,17 @@
   --text-base: 1.0625rem;
   --text-base--line-height: 1.6rem;
 
-  /* Legacy token names kept for older pages: cream = white surface (#ffffff; only cream-100 and up are the earthy cream ground),
-     ink = forest-black text, sage = emerald, lavender = blue (accent), apricot = red, gold = amber.
+  /* Legacy token names kept for older pages: cream = white surface (cream-100 and up are the grey of the ground),
+     ink = text, sage = emerald, lavender = blue (accent), apricot = red, gold = amber.
      Keeps older pages on one palette. */
   --color-cream: #ffffff;
-  --color-cream-100: #f3efe3;
-  --color-cream-200: #e6e0cf;
-  --color-cream-300: #d3ccb8;
+  --color-cream-100: #f1f4f6;
+  --color-cream-200: #d5dce2;
+  --color-cream-300: #b9c4cd;
 
-  --color-ink-900: #052812;
-  --color-ink-600: #4f6657;
-  --color-ink-400: #a3ab9f;
+  --color-ink-900: #14212e;
+  --color-ink-600: #42505c;
+  --color-ink-400: #6b7a87;
 
   --color-sage-50: #ecfdf5;
   --color-sage-100: #d1fae5;
@@ -63,84 +61,79 @@
   --shadow-lift: 0 0 0 1px var(--c-border), 0 8px 20px -12px rgba(0, 0, 0, 0.35);
 }
 
-/* ---------------------------------------------------------------- console look (light and dark)
-   Dark first: a deep forest-black ground, panels split by 1px seams and one step of elevation, no glass.
-   Colour carries state only: --c-primary = action and "running" (forest green in light, sage in dark), ok / watch / act = fine / keep an eye on it /
-   take care, none = no data yet, --c-yours = what belongs to the viewer (my district, my route).
-   --c-here marks the page you are on. Light keeps the same grammar on a cream / white ground. */
+/* ---------------------------------------------------------------- road sign look (light and dark)
+   A concrete-grey ground, lists split by 1px seams, no glass. --c-sign is the blue of a Thai expressway sign: the
+   answer panel, buttons and the page you are on. Yellow diamonds warn. ok / watch / act = fine / keep an eye on it /
+   take care, none = no data yet, --c-yours = what belongs to the viewer (my district, my route). */
 :root {
-  --c-backdrop: #fffaf0;
-  --c-ground: #fffaf0;
+  --c-sign: #0b4da2;
+  --c-sign-warn: #ffc400;
+  --c-sign-ink: #14212e;
+  --c-ground: #e9edf0;
   --c-surface: #ffffff;
-  --c-raised: #f6f1e4;
-  --c-border: #e8e1cf;
-  --c-border-strong: #b4bfb8;
-  --c-ink: #052812;
-  --c-muted: #5d7365;
-  --c-line: #052812;
-  --c-here: #24582a;
-  --c-here-tint: #e6eae7;
-  --c-here-text: #24582a;
-  --c-primary: #24582a;
-  --c-primary-fill: #24582a;
-  --c-primary-hover: #1c4521;
-  --c-primary-tint: #e6eae7;
+  --c-raised: #dde3e8;
+  --c-border: #c6ced5;
+  --c-border-strong: #8c9aa6;
+  --c-ink: #14212e;
+  --c-muted: #4d5c69;
+  --c-line: #14212e;
+  --c-here: #0b4da2;
+  --c-here-tint: #d9e5f4;
+  --c-here-text: #0b4da2;
+  --c-primary: #0b4da2;
+  --c-primary-fill: #0b4da2;
+  --c-primary-hover: #083b7d;
+  --c-primary-tint: #d9e5f4;
   --c-on-primary: #ffffff;
   --c-sel-bg: var(--c-primary-fill);
   --c-sel-text: var(--c-on-primary);
-  --c-wave: #d3ccb8;
+  --c-wave: #b9c4cd;
   --c-yours: #8250df;
   --c-yours-tint: #fbefff;
-  --c-glow: 0 8px 18px -10px rgba(36, 88, 42, 0.45);
-  --c-shadow: 0 1px 0 rgba(5, 40, 18, 0.04);
-  --c-card-shadow: 0 1px 2px rgba(5, 40, 18, 0.04), 0 8px 24px -14px rgba(5, 40, 18, 0.16);
+  --c-shadow: 0 1px 0 rgba(20, 33, 46, 0.04);
   --c-series-a: #8b5cf6;
   --c-series-b: #ec4899;
   --c-chip-up-bg: #dcfce7;
   --c-chip-up-text: #15803d;
-  --c-radius-card: 14px;
+  --c-radius-card: 12px;
 
-  --ok-ring: #1a7f37;   --ok-fill: var(--c-surface);   --ok-text: #1a7f37;   --ok-tint: #dafbe1;
+  --ok-ring: #1a7f37;   --ok-fill: var(--c-surface);   --ok-text: #17683a;   --ok-tint: #d3efdc;
   --watch-ring: #ca8a04; --watch-fill: #fef9c3;        --watch-text: #854d0e; --watch-tint: #fef9c3;
   --act-ring: #cf222e;  --act-fill: #cf222e;           --act-text: #b3141f;  --act-tint: #ffebe9;
   --none-ring: #a1a1aa; --none-fill: var(--c-surface); --none-text: #52525b; --none-tint: #f4f4f5;
 }
 .dark {
-  --c-backdrop: var(--c-ground);
-  --c-card-shadow: none;
   --c-series-a: #a78bfa;
   --c-series-b: #f472b6;
   --c-chip-up-bg: rgba(86, 211, 100, 0.12);
   --c-chip-up-text: #56d364;
-  --c-radius-card: 14px;
-  --c-ground: #0b1a10;
-  --c-surface: #11241a;
-  --c-raised: #183022;
-  --c-border: #22392b;
-  --c-border-strong: #33503e;
-  --c-ink: #f6f1e4;
-  --c-muted: #b4bfb8;
-  --c-line: #f6f1e4;
-  --c-here: #9fd3a6;
-  --c-here-tint: rgba(125, 190, 135, 0.16);
-  --c-here-text: #9fd3a6;
-  --c-primary: #9fd3a6;
-  --c-primary-fill: #7dbe87;
-  --c-primary-hover: #93cc9b;
-  --c-primary-tint: rgba(125, 190, 135, 0.16);
-  --c-on-primary: #052812;
+  --c-ground: #0f1820;
+  --c-surface: #17232e;
+  --c-raised: #21303d;
+  --c-border: #2d3d4b;
+  --c-border-strong: #4a5d6f;
+  --c-ink: #f2f5f7;
+  --c-muted: #aab7c2;
+  --c-line: #f2f5f7;
+  --c-here: #8dbbf2;
+  --c-here-tint: rgba(94, 155, 226, 0.18);
+  --c-here-text: #8dbbf2;
+  --c-primary: #8dbbf2;
+  --c-primary-fill: #1d62bd;
+  --c-primary-hover: #17529f;
+  --c-primary-tint: rgba(94, 155, 226, 0.18);
+  --c-on-primary: #ffffff;
   --c-sel-bg: var(--c-primary-fill);
   --c-sel-text: var(--c-on-primary);
-  --c-wave: #33503e;
+  --c-wave: #4a5d6f;
   --c-yours: #c678dd;
   --c-yours-tint: rgba(198, 120, 221, 0.14);
-  --c-glow: 0 8px 22px -10px rgba(125, 190, 135, 0.5);
   --c-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
 
   --ok-ring: #56d364;   --ok-text: #56d364;   --ok-tint: rgba(86, 211, 100, 0.12);
   --watch-ring: #facc15; --watch-fill: rgba(250, 204, 21, 0.25); --watch-text: #facc15; --watch-tint: rgba(250, 204, 21, 0.12);
   --act-ring: #f85149;  --act-fill: #f85149;  --act-text: #ff7b72;  --act-tint: rgba(248, 81, 73, 0.12);
-  --none-ring: #6e7681; --none-text: #8b949e; --none-tint: #183022;
+  --none-ring: #6e7681; --none-text: #8b949e; --none-tint: #21303d;
 }
 /* A status colour set on one element, read by its children as --t-* */
 .tone-green { --t-ring: var(--ok-ring); --t-fill: var(--ok-fill); --t-text: var(--ok-text); --t-tint: var(--ok-tint); --t-band: #1a7f37; --t-on: #ffffff; }
@@ -148,19 +141,19 @@
 .tone-red { --t-ring: var(--act-ring); --t-fill: var(--act-fill); --t-text: var(--act-text); --t-tint: var(--act-tint); --t-band: #cf222e; --t-on: #ffffff; }
 .tone-neutral { --t-ring: var(--none-ring); --t-fill: var(--none-fill); --t-text: var(--none-text); --t-tint: var(--none-tint); --t-band: #52525b; --t-on: #ffffff; }
 
-/* Light: Tailwind's slate is moved onto the earthy cream and forest neutrals, so every page follows the look without
+/* Light: Tailwind's slate is moved onto the concrete greys, so every page follows the look without
    editing its classes. Dark remaps the same names further down. */
 :root:not(.dark) {
-  --color-slate-50: #fbf8ef;
-  --color-slate-100: #f3efe3;
-  --color-slate-200: #e6e0cf;
-  --color-slate-300: #d3ccb8;
-  --color-slate-400: #a3ab9f;
-  --color-slate-500: #5d7365;
-  --color-slate-600: #4f6657;
-  --color-slate-700: #34503d;
-  --color-slate-800: #1d3a26;
-  --color-slate-900: #052812;
+  --color-slate-50: #f4f6f8;
+  --color-slate-100: #e9edf0;
+  --color-slate-200: #d5dce2;
+  --color-slate-300: #b9c4cd;
+  --color-slate-400: #8593a0;
+  --color-slate-500: #4d5c69;
+  --color-slate-600: #42505c;
+  --color-slate-700: #2f3d49;
+  --color-slate-800: #1f2c38;
+  --color-slate-900: #14212e;
 }
 :root {
   --color-blue-50: #ddf4ff;
@@ -183,28 +176,31 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
-/* Light: the cream backdrop behind the framed dashboard (dark keeps the flat forest-console ground) */
-:root:not(.dark) body { background: var(--c-backdrop); }
-.app-backdrop { background: var(--c-backdrop); }
-/* Dashboard card: white tile, 1px seam, soft shadow in light; dark stays flat (the shadow token is none) */
 
-h1, h2 { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.01em; }
-h3 { font-family: var(--font-sans); }
-/* Serif display face for a heading or figure that should read as a title */
-.font-serif-display { font-family: var(--font-display); }
-/* Photo hero scrim: deepens toward the bottom so the white title and subtitle stay readable on any photo */
-.hero-overlay { background: linear-gradient(180deg, rgba(5, 40, 18, 0.35) 0%, rgba(5, 40, 18, 0.55) 60%, rgba(5, 40, 18, 0.75) 100%); }
+h1, h2 { font-weight: 700; }
+/* The answer as an overhead expressway sign: white on blue inside a white line. Red = do not go yet, grey = no data.
+   The same colours in light and dark, as on the road. */
+.road-sign { position: relative; border-radius: 20px; padding: 32px 28px; background: var(--c-sign); color: #ffffff; outline: 4px solid #ffffff; outline-offset: -13px; }
+.road-sign.tone-red { background: #b3141f; }
+.road-sign.tone-neutral { background: #4b5a68; }
+.road-sign h1 { font-size: clamp(40px, 9vw, 108px); line-height: 1.2; text-wrap: balance; }
+@media (min-width: 800px) { .road-sign { border-radius: 24px; padding: 44px 52px; } }
+/* A Thai warning sign: a yellow diamond with a black line. Red (with white) when it is serious. */
+.warn-sign { display: grid; place-items: center; width: 128px; height: 128px; }
+.warn-sign > span { display: grid; place-items: center; width: 90px; height: 90px; transform: rotate(45deg); border-radius: 12px; border: 4px solid var(--c-sign-ink); background: var(--c-sign-warn); color: var(--c-sign-ink); }
+.tone-red .warn-sign > span { background: #b3141f; border-color: #ffffff; color: #ffffff; outline: 3px solid #b3141f; }
+.warn-sign svg { transform: rotate(-45deg); }
+/* The distance plate beside a jammed road */
+.km-plate { min-width: 80px; padding: 4px 8px; border-radius: 6px; text-align: center; background: var(--c-sign-ink); color: #ffffff; }
+.dark .km-plate { background: var(--c-ink); color: var(--c-ground); }
 /* Panels: flat, a 1px seam, small corners; no shadow, no glass */
 .rounded-xl.border, .rounded-2xl.border { border-radius: 12px; }
 .rounded-xl.border.bg-white, .rounded-2xl.border.bg-white, .glass, .glass-strong { box-shadow: none; }
-/* Light: cards site-wide get the soft look (14px corners, card shadow); these come after the Panels rules so they win */
-:root:not(.dark) .rounded-xl.border, :root:not(.dark) .rounded-2xl.border { border-radius: 14px; }
-:root:not(.dark) .rounded-xl.border.bg-white, :root:not(.dark) .rounded-2xl.border.bg-white { box-shadow: var(--c-card-shadow); }
 ::selection { background: color-mix(in srgb, var(--c-primary) 30%, transparent); color: var(--c-ink); }
-/* Figures and times read in the mono face, columns line up */
-.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+/* Figures and times: digits of one width, columns line up */
+.num { font-variant-numeric: tabular-nums; }
 /* Small panel heading: the console's quiet section label */
-.panel-label { font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--c-muted); letter-spacing: 0.02em; }
+.panel-label { font-size: 0.8125rem; line-height: 1.25rem; font-weight: 600; color: var(--c-muted); }
 
 .bg-blue-600, .bg-lavender-600 { background-color: var(--c-primary-fill); color: var(--c-on-primary); }
 .border-blue-600 { border-color: var(--c-primary-fill); }
@@ -233,9 +229,6 @@ input, textarea { caret-color: var(--c-primary); }
 }
 .live-dot { animation: live-ring 2.4s ease-in-out infinite; }
 
-/* Kept for FlowOverview's markup; the console draws the meter flat */
-.meter-sheen { display: none; }
-
 /* Panels expand along one axis only (the console's one motion) */
 @keyframes panel-open { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
 .panel-open { animation: panel-open 0.28s cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -243,12 +236,8 @@ input, textarea { caret-color: var(--c-primary); }
 @keyframes panel-open-x { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 .panel-open-x { animation: panel-open-x 0.26s cubic-bezier(0.16, 1, 0.3, 1) both; }
 
-/* The pipeline seam between two checks fills from the left when the page opens */
-@keyframes seam-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.seam-fill { transform-origin: left center; animation: seam-fill 0.5s cubic-bezier(0.16, 1, 0.3, 1) both; }
-
 @media (prefers-reduced-motion: reduce) {
-  .live-dot, .panel-open, .panel-open-x, .seam-fill { animation: none; }
+  .live-dot, .panel-open, .panel-open-x { animation: none; }
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
 
@@ -273,27 +262,30 @@ input, textarea { caret-color: var(--c-primary); }
    per utility because the same token (slate-900) is a dark surface in one place and dark text in another. */
 .dark {
   color-scheme: dark;
-  --color-slate-50: #183022;
-  --color-slate-100: #1f3a29;
-  --color-slate-200: #22392b;
-  --color-slate-300: #33503e;
+  --color-slate-50: #21303d;
+  --color-slate-100: #283948;
+  --color-slate-200: #2d3d4b;
+  --color-slate-300: #4a5d6f;
   --color-emerald-50: #0f2a19;
   --color-emerald-100: #12361f;
   --color-emerald-200: #174a2a;
   --color-amber-50: #2a2410;
   --color-amber-100: #3a3213;
   --color-amber-200: #4d4316;
+  --color-orange-50: #2c1c0e;
+  --color-orange-100: #3c2711;
+  --color-orange-200: #523515;
   --color-red-50: #2d1517;
   --color-red-100: #3d1a1d;
   --color-red-200: #552226;
   --color-blue-50: #11233f;
   --color-blue-100: #142d52;
   --color-blue-200: #1a3a6b;
-  --color-cream: #11241a;
-  --color-cream-100: #183022;
-  --color-cream-200: #22392b;
-  --color-ink-900: #f6f1e4;
-  --color-ink-600: #b4bfb8;
+  --color-cream: #17232e;
+  --color-cream-100: #21303d;
+  --color-cream-200: #2d3d4b;
+  --color-ink-900: #f2f5f7;
+  --color-ink-600: #aab7c2;
   --color-sage-50: #0f2a19;
   --color-sage-100: #12361f;
   --color-sage-200: #174a2a;
@@ -310,21 +302,22 @@ input, textarea { caret-color: var(--c-primary); }
 .dark body { background: var(--c-ground); color: var(--c-ink); }
 .dark .glass, .dark .glass-strong { border-color: var(--c-border); }
 .dark .text-slate-900, .dark .text-slate-800 { color: var(--c-ink); }
-.dark .text-slate-700 { color: #ddd6c4; }
-.dark .text-slate-600 { color: #b4bfb8; }
-.dark .text-slate-500 { color: #b4bfb8; }
-.dark .text-emerald-700, .dark .text-emerald-800, .dark .text-emerald-900 { color: #56d364; }
-.dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900 { color: #facc15; }
-.dark .text-red-700, .dark .text-red-800, .dark .text-red-900 { color: #ff7b72; }
-.dark .text-blue-700, .dark .text-blue-800, .dark .text-blue-900 { color: #79c0ff; }
-.dark .hover\:text-slate-900:hover { color: #fffaf0; }
-.dark .hover\:bg-slate-50:hover, .dark .hover\:bg-slate-100:hover { background-color: #1f3a29; }
+.dark .text-slate-700 { color: #d3dbe1; }
+.dark .text-slate-600 { color: #aab7c2; }
+.dark .text-slate-500 { color: #aab7c2; }
+.dark .text-emerald-700, .dark .text-emerald-800, .dark .text-emerald-900, .dark .text-sage-700 { color: #56d364; }
+.dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900, .dark .text-gold-700 { color: #facc15; }
+.dark .text-orange-700, .dark .text-orange-800, .dark .text-orange-900 { color: #fdba74; }
+.dark .text-red-700, .dark .text-red-800, .dark .text-red-900, .dark .text-apricot-700 { color: #ff7b72; }
+.dark .text-blue-700, .dark .text-blue-800, .dark .text-blue-900, .dark .text-lavender-700 { color: #79c0ff; }
+.dark .hover\:text-slate-900:hover { color: #ffffff; }
+.dark .hover\:bg-slate-50:hover, .dark .hover\:bg-slate-100:hover { background-color: #283948; }
 .dark .hover\:bg-white:hover { background-color: var(--c-raised); }
 .dark .bg-slate-900\/80 { background-color: rgba(0, 0, 0, 0.8); }
 .dark .bg-slate-900\/60, .dark .bg-slate-900\/50 { background-color: rgba(0, 0, 0, 0.7); }
 .dark .scroll-soft::-webkit-scrollbar-thumb { background: var(--c-border-strong); }
 .dark .maplibregl-popup-content { background: var(--c-surface); color: var(--c-ink); border-color: var(--c-border); }
-.dark svg text { fill: #b4bfb8; }
+.dark svg text { fill: #aab7c2; }
 
 /* Camera AI & Analysis view switch (CameraAiPage.jsx) */
 .seg-tray { background: var(--c-ground); border: 1px solid var(--c-border); }
@@ -419,12 +412,8 @@ html.rv-ready .rv:not(.in) { opacity: 0; transform: translateY(28px); }
   transition-delay: calc(var(--i, 0) * 90ms), calc(var(--i, 0) * 90ms), 0s, 0s, 0s;
 }
 
-/* hero photo: a slow settle from a slight zoom on mount */
-html.rv-ready .hero-img-settle:not(.in) { transform: scale(1.08); }
-.hero-img-settle { transition: transform 1.6s cubic-bezier(0.22, 1, 0.36, 1); }
-
 @media (prefers-reduced-motion: reduce) {
-  .rv, .hero-img-settle {
+  .rv {
     transition: none !important;
     opacity: 1 !important;
     transform: none !important;
