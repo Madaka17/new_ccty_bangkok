@@ -16,6 +16,10 @@ bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 PROCESS_STARTED_AT = time.time()
 
 
+# The choices of the page's test form (frontend/js/admin.js); the text goes into the audit log
+TEST_REGIONS = ("ภาคเหนือตอนบน", "ภาคตะวันตก", "ภาคใต้ฝั่งอันดามัน", "ทั่วประเทศ (สาธิต)")
+
+
 def _invalid_number():
     return jsonify({"error": "invalid_number"}), 400
 
@@ -122,6 +126,8 @@ def test_alert():
     except BadInput:
         return _invalid_number()
     region = body.get("region", "ทั่วประเทศ (สาธิต)")
+    if region not in TEST_REGIONS:
+        return jsonify({"error": "invalid_region", "message": "พื้นที่ทดสอบไม่ถูกต้อง"}), 400
     ts = dbmod.now_iso()
 
     conn = dbmod.get_conn()

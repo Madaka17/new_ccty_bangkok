@@ -181,3 +181,18 @@ if(!(AUTH && AUTH.token)) AUTH = GUEST;
 if(!AUTH.token) document.documentElement.classList.add('guest');
 showApp();
 boot();
+
+/* ============================= HANDLERS OF GENERATED MARKUP ============================= */
+// The page's CSP (server/app.py) allows no inline script, so generated markup carries data-* attributes, not onclick=.
+document.addEventListener('click', e=>{
+  const wave = e.target.closest('[data-quake-wave]');
+  if(wave) viewRealQuakeWave(...JSON.parse(wave.dataset.quakeWave));
+  const at = e.target.closest('[data-quake-at]');
+  if(at) focusRealQuake(...at.dataset.quakeAt.split(',').map(Number));
+});
+document.addEventListener('change', e=>{
+  if(e.target.matches('[data-node-select]')) selectNode(e.target.value);
+});
+document.addEventListener('toggle', e=>{   // toggle does not bubble: listen on the way down
+  if(e.target.id === 'nowGuide') nowGuideOpen = e.target.open;
+}, true);

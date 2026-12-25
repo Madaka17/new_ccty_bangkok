@@ -3,7 +3,7 @@
 /* ============================= VIEW 5: SOURCE COMPARISON ============================= */
 function historySourceBadge(source){
   const colors = {USGS:'var(--series-usgs)', EMSC:'var(--series-emsc)', GEOFON:'var(--series-geofon)', TMD:'var(--series-tmd)'};
-  return `<span class="legend-item"><span class="legend-swatch" style="background:${colors[source]||'#888'};"></span>${source}</span>`;
+  return `<span class="legend-item"><span class="legend-swatch" style="background:${colors[source]||'#888'};"></span>${escHtml(source)}</span>`;
 }
 
 const HISTORY_MONTH_NAMES = ['','ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
@@ -33,7 +33,7 @@ async function loadHistoryFilterOptions(){
     allYears.map(y=>`<option value="${y}">${y + 543}${historyFilterOptions.years.includes(y)?'':' (ยังไม่มีข้อมูล)'}</option>`).join(''); // พ.ศ. for a Thai-facing dropdown
   yearSel.value = keepYear;
   regionSel.innerHTML = `<option value="">ทุกสถานที่</option>` +
-    historyFilterOptions.regions.map(r=>`<option value="${r.replace(/"/g,'&quot;')}">${r}</option>`).join('');
+    historyFilterOptions.regions.map(r=>`<option value="${escHtml(r)}">${escHtml(r)}</option>`).join('');
   regionSel.value = keepRegion;
   renderHistoryMonthOptions();
 }
@@ -117,11 +117,11 @@ async function loadQuakeHistoryTable(){
   try{
     const hist = await api(`/api/compare/history?${qs.toString()}`);
     if(summary){
-      const bySrc = Object.entries(hist.by_source||{}).map(([s,c])=>`${s} ${c.toLocaleString()}`).join(' · ');
+      const bySrc = Object.entries(hist.by_source||{}).map(([s,c])=>`${escHtml(s)} ${c.toLocaleString()}`).join(' · ');
       const since = hist.tracking_since ? new Date(hist.tracking_since).toLocaleString('th-TH') : '—';
       const filtered = (source||year||month||region||q) ? ` · ตรงตัวกรอง <b class="tabular">${hist.total.toLocaleString()}</b> เหตุการณ์` : '';
       summary.innerHTML = `สะสมทั้งหมด <b class="tabular">${Object.values(hist.by_source||{}).reduce((a,b)=>a+b,0).toLocaleString()}</b> เหตุการณ์ (${bySrc || 'ยังไม่มีข้อมูล'}) · เริ่มบันทึกตั้งแต่ ${since}${filtered}`+
-        (hist.history_error? ` · <span style="color:var(--status-warn);">บันทึกข้อมูลขัดข้อง: ${hist.history_error}</span>` : '');
+        (hist.history_error? ` · <span style="color:var(--status-warn);">บันทึกข้อมูลขัดข้อง: ${escHtml(hist.history_error)}</span>` : '');
     }
     if(tbody){
       tbody.innerHTML = (hist.events||[]).map(e=>`
@@ -130,8 +130,8 @@ async function loadQuakeHistoryTable(){
           <td>${historySourceBadge(e.source)}</td>
           <td class="tabular strong">${e.magnitude!=null? e.magnitude.toFixed(1) : '—'}</td>
           <td class="tabular">${e.depth_km!=null? Math.round(e.depth_km)+' กม.' : '—'}</td>
-          <td style="white-space:normal;">${e.place || 'ไม่ทราบตำแหน่ง'}${e.regional? ' <span class="badge info" style="font-size:12.5px;">ภูมิภาค</span>' : ''}</td>
-          <td>${e.url? `<a href="${e.url}" target="_blank" rel="noopener" style="color:var(--accent-strong);">ดูรายละเอียด</a>` : '—'}</td>
+          <td style="white-space:normal;">${escHtml(e.place || 'ไม่ทราบตำแหน่ง')}${e.regional? ' <span class="badge info" style="font-size:12.5px;">ภูมิภาค</span>' : ''}</td>
+          <td>${e.url? `<a href="${escUrl(e.url)}" target="_blank" rel="noopener" style="color:var(--accent-strong);">ดูรายละเอียด</a>` : '—'}</td>
         </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);">ไม่พบเหตุการณ์ตรงตัวกรองที่เลือก</td></tr>`;
     }
     if(pager){
@@ -189,14 +189,14 @@ async function loadAccuracyChart(){
     const realSeries = ACCURACY_SOURCES.map(s=>{
       const values = events.map(e => e.source === s.key ? e.magnitude : null);
       const d = sparsePathFromSeries(values, plotW, plotH, [lo,hi]);
-      const pts = events.map((e,i)=> e.source !== s.key ? '' : `<circle class="hoverable" data-tip="<div class='tt'>${s.key} · ${new Date(e.time_ms).toLocaleDateString('th-TH')}</div><div class='ts'>M${e.magnitude.toFixed(1)} — ${(e.place||'ไม่ทราบตำแหน่ง').replace(/"/g,'&quot;')}</div>" cx="${xOf(i).toFixed(1)}" cy="${yOf(e.magnitude).toFixed(1)}" r="3.4" fill="${s.color}"/>`).join('');
+      const pts = events.map((e,i)=> e.source !== s.key ? '' : `<circle class="hoverable" data-tip="<div class='tt'>${s.key} · ${new Date(e.time_ms).toLocaleDateString('th-TH')}</div><div class='ts'>M${e.magnitude.toFixed(1)} — ${escTip(e.place||'ไม่ทราบตำแหน่ง')}</div>" cx="${xOf(i).toFixed(1)}" cy="${yOf(e.magnitude).toFixed(1)}" r="3.4" fill="${s.color}"/>`).join('');
       return (d? `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="1.6" opacity="0.9"/>` : '') + pts;
     }).join('');
 
     const enviroValues = events.map(e=>e.enviro_estimate);
     const enviroPath = sparsePathFromSeries(enviroValues, plotW, plotH, [lo,hi]);
     const enviroPts = events.map((e,i)=>
-      `<circle class="hoverable" data-tip="<div class='tt'>ENVIRO Sensor Network (จำลอง)</div><div class='ts'>ประเมิน M${e.enviro_estimate.toFixed(1)} · จริงจาก ${e.source} M${e.magnitude.toFixed(1)} (คลาดเคลื่อน ${Math.abs(e.enviro_estimate-e.magnitude).toFixed(2)})</div>" cx="${xOf(i).toFixed(1)}" cy="${yOf(e.enviro_estimate).toFixed(1)}" r="2.6" fill="var(--series-enviro)"/>`
+      `<circle class="hoverable" data-tip="<div class='tt'>ENVIRO Sensor Network (จำลอง)</div><div class='ts'>ประเมิน M${e.enviro_estimate.toFixed(1)} · จริงจาก ${escTip(e.source)} M${e.magnitude.toFixed(1)} (คลาดเคลื่อน ${Math.abs(e.enviro_estimate-e.magnitude).toFixed(2)})</div>" cx="${xOf(i).toFixed(1)}" cy="${yOf(e.enviro_estimate).toFixed(1)}" r="2.6" fill="var(--series-enviro)"/>`
     ).join('');
 
     const legend = ACCURACY_SOURCES.map(s=>`<div class="legend-item"><span class="legend-swatch" style="background:${s.color};"></span>${s.key}</div>`).join('') +
@@ -214,9 +214,9 @@ async function loadAccuracyChart(){
           </g>
         </svg>
       </div>
-      <p class="panel-sub" style="margin-top:8px;">${events.length} เหตุการณ์ล่าสุด (เรียงตามเวลาเกิดเหตุ) · ${data.note}</p>`;
+      <p class="panel-sub" style="margin-top:8px;">${events.length} เหตุการณ์ล่าสุด (เรียงตามเวลาเกิดเหตุ) · ${escHtml(data.note)}</p>`;
   }catch(e){
-    panel.innerHTML = `<p class="panel-sub" style="color:var(--status-warn);">โหลดกราฟไม่สำเร็จ: ${e.message}</p>`;
+    panel.innerHTML = `<p class="panel-sub" style="color:var(--status-warn);">โหลดกราฟไม่สำเร็จ: ${escHtml(e.message)}</p>`;
   }
 }
 
@@ -227,13 +227,13 @@ async function renderCompare(){
     const latencyLabel = s.latency_sec==null ? '—' : (s.latency_sec>=60? (s.latency_sec/60).toFixed(0)+' นาที' : Math.round(s.latency_sec)+' วิ');
     const connBadge = s.simulated===false ? `<span class="badge ${s.connected?'good':'critical'}" style="margin-left:6px;">${s.connected?'เชื่อมต่อจริง':'ขาดการเชื่อมต่อ'}</span>` : '';
     return `<tr>
-      <td><span class="legend-item"><span class="legend-swatch" style="background:${s.color_var};"></span><span class="strong">${s.name}</span>${connBadge}</span></td>
+      <td><span class="legend-item"><span class="legend-swatch" style="background:${s.color_var};"></span><span class="strong">${escHtml(s.name)}</span>${connBadge}</span></td>
       <td class="tabular strong">${s.magnitude!=null? s.magnitude.toFixed(1) : '—'}</td>
       <td class="tabular">${s.depth!=null? s.depth+' กม.' : '—'}</td>
       <td class="tabular">${latencyLabel}</td>
       <td class="tabular">${s.confidence!=null? s.confidence+'%' : '—'}</td>
       <td class="tabular">${s.loc_err_km!=null? '±'+s.loc_err_km+' กม.' : '—'}</td>
-      <td style="white-space:normal;color:var(--ink-muted);font-size:15px;">${s.note||''}${s.url?` · <a href="${s.url}" target="_blank" rel="noopener" style="color:var(--accent-strong);">ดูรายละเอียด ${s.name}</a>`:''}</td>
+      <td style="white-space:normal;color:var(--ink-muted);font-size:15px;">${escHtml(s.note||'')}${s.url?` · <a href="${escUrl(s.url)}" target="_blank" rel="noopener" style="color:var(--accent-strong);">ดูรายละเอียด ${escHtml(s.name)}</a>`:''}</td>
     </tr>`;
   }).join('');
 
@@ -242,18 +242,18 @@ async function renderCompare(){
   const maxLatency = Math.max(...latencies.map(s=>s.latency_sec), 1);
   const latBars = latencies.map(s=>`
     <div style="display:flex;align-items:center;gap:10px;">
-      <span style="width:64px;font-size:15.5px;color:var(--ink-secondary);">${s.name}</span>
+      <span style="width:64px;font-size:15.5px;color:var(--ink-secondary);">${escHtml(s.name)}</span>
       <div style="flex:1;background:var(--surface-2);border-radius:6px;height:14px;">
-        <div class="hoverable" data-tip="<div class='tt'>${s.name}</div><div class='ts'>หน่วงเวลา ${s.latency_sec} วินาที</div>" style="width:${Math.max(3,(s.latency_sec/maxLatency)*100)}%;height:100%;background:${s.color_var};border-radius:6px;"></div>
+        <div class="hoverable" data-tip="<div class='tt'>${escTip(s.name)}</div><div class='ts'>หน่วงเวลา ${s.latency_sec} วินาที</div>" style="width:${Math.max(3,(s.latency_sec/maxLatency)*100)}%;height:100%;background:${s.color_var};border-radius:6px;"></div>
       </div>
       <span class="tabular" style="width:56px;text-align:right;font-size:15px;color:var(--ink-secondary);">${s.latency_sec>=60? (s.latency_sec/60).toFixed(0)+'m' : Math.round(s.latency_sec)+'s'}</span>
     </div>`).join('');
   const confs = cmp.sources.filter(s=>s.confidence!=null);
   const confBars = confs.map(s=>`
     <div style="display:flex;align-items:center;gap:10px;">
-      <span style="width:64px;font-size:15.5px;color:var(--ink-secondary);">${s.name}</span>
+      <span style="width:64px;font-size:15.5px;color:var(--ink-secondary);">${escHtml(s.name)}</span>
       <div style="flex:1;background:var(--surface-2);border-radius:6px;height:14px;">
-        <div class="hoverable" data-tip="<div class='tt'>${s.name}</div><div class='ts'>ความเชื่อมั่น ${s.confidence}%</div>" style="width:${s.confidence}%;height:100%;background:${s.color_var};border-radius:6px;"></div>
+        <div class="hoverable" data-tip="<div class='tt'>${escTip(s.name)}</div><div class='ts'>ความเชื่อมั่น ${s.confidence}%</div>" style="width:${s.confidence}%;height:100%;background:${s.color_var};border-radius:6px;"></div>
       </div>
       <span class="tabular" style="width:36px;text-align:right;font-size:15px;color:var(--ink-secondary);">${s.confidence}%</span>
     </div>`).join('');
@@ -265,11 +265,11 @@ async function renderCompare(){
     const pts = r.data.map((v,i)=>{
       const x=(i/(r.data.length-1))*fw;
       const y=(fh-24) - (v/fmax)*(fh-24);
-      return `<circle class="hoverable" data-tip="<div class='tt'>${fc.days[i]}</div><div class='ts'>โอกาส ${v}%</div>" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${r.color}"/>`;
+      return `<circle class="hoverable" data-tip="<div class='tt'>${escTip(fc.days[i])}</div><div class='ts'>โอกาส ${v}%</div>" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${r.color}"/>`;
     }).join('');
-    const dayLabels = fc.days.map((dLabel,i)=>`<text x="${(i/(fc.days.length-1))*fw}" y="${fh-6}" font-size="9" text-anchor="middle">${dLabel}</text>`).join('');
+    const dayLabels = fc.days.map((dLabel,i)=>`<text x="${(i/(fc.days.length-1))*fw}" y="${fh-6}" font-size="9" text-anchor="middle">${escHtml(dLabel)}</text>`).join('');
     return `<div style="display:flex;flex-direction:column;gap:6px;">
-      <div class="legend-item"><span class="legend-swatch" style="background:${r.color};"></span>${r.region}</div>
+      <div class="legend-item"><span class="legend-swatch" style="background:${r.color};"></span>${escHtml(r.region)}</div>
       <svg class="chart" viewBox="0 0 ${fw} ${fh}" preserveAspectRatio="none" style="width:100%;height:${fh}px;">
         <path d="${areaD}" fill="${r.color}" opacity=".12"/>
         <path d="${d}" fill="none" stroke="${r.color}" stroke-width="1.8"/>

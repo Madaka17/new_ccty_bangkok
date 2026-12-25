@@ -78,7 +78,7 @@ async function loadWorldLayers(){
       faultsData.faults.forEach(f=>{
         if(f.points.length < 2) return;
         L.polyline(f.points, {renderer, color:'#9085e9', weight:1, opacity:.55})
-          .bindPopup(`<b>${f.name || 'ไม่ระบุชื่อ (Unnamed)'}</b>${f.slip_type? '<br>ประเภท: '+f.slip_type:''}<br><span style="color:var(--ink-note);">GEM GAF-DB</span>`)
+          .bindPopup(`<b>${escHtml(f.name || 'ไม่ระบุชื่อ (Unnamed)')}</b>${f.slip_type? '<br>ประเภท: '+escHtml(f.slip_type):''}<br><span style="color:var(--ink-note);">GEM GAF-DB</span>`)
           .addTo(worldFaultLayer);
       });
       const hint = document.getElementById('worldFaultHint');
@@ -124,8 +124,8 @@ async function refreshSituationNodes(){
     const marker = L.circleMarker([n.renderLat, n.renderLng], {
       radius: 6, color, weight: 2, fillColor: color, fillOpacity: .8,
     }).bindPopup(
-      `<b>${n.name || n.node_id}</b><br>`+
-      `${n.node_id} · ${n.online ? 'ออนไลน์' : 'ออฟไลน์'}`+
+      `<b>${escHtml(n.name || n.node_id)}</b><br>`+
+      `${escHtml(n.node_id)} · ${n.online ? 'ออนไลน์' : 'ออฟไลน์'}`+
       (n.battery_pct != null ? ` · แบต ${n.battery_pct}%` : '')
     );
     // Same permanent รหัสโหนด label as the สถานีตรวจวัด page's own map
@@ -172,15 +172,15 @@ async function refreshWorldQuakes(){
       radius: magRadius(q.magnitude), color: c, weight: style.weight, fillColor: c, fillOpacity:.5,
       dashArray: style.dashArray, className: q.is_recent ? 'quake-marker-recent' : '',
     }).bindPopup(
-      `<b>M${q.magnitude!=null?q.magnitude.toFixed(1):'?'} — ${q.place||'ไม่ทราบตำแหน่ง'}</b>`+
+      `<b>M${q.magnitude!=null?q.magnitude.toFixed(1):'?'} — ${escHtml(q.place||'ไม่ทราบตำแหน่ง')}</b>`+
       (q.is_recent? ` <span style="color:var(--status-critical);font-weight:600;">● กำลัง active / เพิ่งเกิด</span>` : '')+
-      `<br>แหล่งข้อมูล: ${q.source}${q.source==='TMD'?' (กรมอุตุนิยมวิทยา — เครือข่ายในประเทศไทย)':q.regional?' (ภูมิภาคเอเชียตะวันออกเฉียงใต้)':' (เหตุการณ์สำคัญทั่วโลก)'}<br>`+
+      `<br>แหล่งข้อมูล: ${escHtml(q.source)}${q.source==='TMD'?' (กรมอุตุนิยมวิทยา — เครือข่ายในประเทศไทย)':q.regional?' (ภูมิภาคเอเชียตะวันออกเฉียงใต้)':' (เหตุการณ์สำคัญทั่วโลก)'}<br>`+
       `ความลึก ${q.depth_km!=null? Math.round(q.depth_km)+' กม.':'—'} · ${q.time_ms? new Date(q.time_ms).toLocaleString('th-TH'):'—'}`+
-      (q.url? `<br><a href="${q.url}" target="_blank" rel="noopener" style="color:var(--status-info);">ดูรายละเอียด</a>` : '')+
+      (q.url? `<br><a href="${escUrl(q.url)}" target="_blank" rel="noopener" style="color:var(--status-info);">ดูรายละเอียด</a>` : '')+
       // Only makes sense with a real origin time to count travel-time from --
       // a handful of real feed rows come through with time_ms missing.
       (q.time_ms!=null? `<br><button type="button" class="btn" style="margin-top:6px;padding:5px 10px;font-size:13.5px;width:100%;" `+
-        `onclick="viewRealQuakeWave(${q.lat},${q.lng},${q.magnitude!=null?q.magnitude:'null'},${q.depth_km!=null?q.depth_km:'null'},${q.time_ms},${JSON.stringify(q.place||'ไม่ทราบตำแหน่ง').replace(/"/g,'&quot;')})">`+
+        `data-quake-wave="${escHtml(JSON.stringify([q.lat, q.lng, q.magnitude ?? null, q.depth_km ?? null, q.time_ms, q.place||'ไม่ทราบตำแหน่ง']))}">`+
         `${icon('warnTri')} ดูคลื่นแผ่นดินไหว</button>` : '')
     ).addTo(worldQuakeLayer);
   });
@@ -217,8 +217,8 @@ async function refreshWorldQuakes(){
   ticker.innerHTML = `
     <div class="tk-label">${nearest.is_recent? '🔴 ' : '🌍 '}แผ่นดินไหวจริงล่าสุด (${rangeLabel})</div>
     <div class="tk-mag" style="color:${magColor(nearest.magnitude)};">M${nearest.magnitude!=null?nearest.magnitude.toFixed(1):'?'}</div>
-    <div class="tk-place">${nearest.place || 'ไม่ทราบตำแหน่ง'}</div>
-    <div class="tk-meta">${nearest.source}${ago!=null? ' · '+(ago<60? ago+' นาทีที่แล้ว' : Math.round(ago/60)+' ชม.ที่แล้ว') : ''}</div>`;
+    <div class="tk-place">${escHtml(nearest.place || 'ไม่ทราบตำแหน่ง')}</div>
+    <div class="tk-meta">${escHtml(nearest.source)}${ago!=null? ' · '+(ago<60? ago+' นาทีที่แล้ว' : Math.round(ago/60)+' ชม.ที่แล้ว') : ''}</div>`;
   if(moved){ ticker.classList.remove('flash'); void ticker.offsetWidth; ticker.classList.add('flash'); }
 }
 
@@ -288,8 +288,8 @@ function renderLevelGuidance(ev, rawEv){
     <div class="callout" style="border-color:${fg};background:${bg};">
       ${icon('warnTri')}
       <div>
-        <div style="font-weight:600;color:${fg};margin-bottom:3px;">ระดับ ${ev.level} — ${ev.level_name}</div>
-        <div style="color:var(--ink-primary);">${ev.message}</div>
+        <div style="font-weight:600;color:${fg};margin-bottom:3px;">ระดับ ${ev.level} — ${escHtml(ev.level_name)}</div>
+        <div style="color:var(--ink-primary);">${escHtml(ev.message)}</div>
       </div>
     </div>`;
 }

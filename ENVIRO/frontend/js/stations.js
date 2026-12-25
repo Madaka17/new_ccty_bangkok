@@ -138,12 +138,12 @@ function paintNodesMap(list){
     const marker = L.circleMarker([n.renderLat, n.renderLng], {
       radius: n.node_id === selectedNodeId ? 9 : 7, color, weight: n.node_id === selectedNodeId ? 3 : 2,
       fillColor: color, fillOpacity: .85,
-    }).bindPopup(`<b>${n.name || n.node_id}</b><br>${n.node_id} · ${n.online ? 'ออนไลน์' : 'ออฟไลน์'}`);
+    }).bindPopup(`<b>${escHtml(n.name || n.node_id)}</b><br>${escHtml(n.node_id)} · ${n.online ? 'ออนไลน์' : 'ออฟไลน์'}`);
     // Permanent label (not just the click-popup) so a marker's identity on
     // the map is unambiguous against "รหัสโหนด" in the table next to it,
     // even before clicking -- two nodes sited close together (e.g. both
     // near Bangkok) would otherwise be indistinguishable dots.
-    marker.bindTooltip(n.node_id, {permanent: true, direction: 'top', offset: [0, -6], className: 'node-map-label'});
+    marker.bindTooltip(escHtml(n.node_id), {permanent: true, direction: 'top', offset: [0, -6], className: 'node-map-label'});
     marker.on('click', ()=> selectNode(n.node_id));
     marker.addTo(nodesMapLayer);
   });
@@ -157,9 +157,9 @@ function paintNodesMap(list){
 // table-row click and map-marker click already call.
 function nodeSelectHtml(nodeId){
   const options = (lastNodesList.length ? lastNodesList : [{node_id: nodeId, name: nodeId}])
-    .map(n=>`<option value="${n.node_id}" ${n.node_id===nodeId?'selected':''}>${n.node_id} — ${n.name||n.node_id}</option>`)
+    .map(n=>`<option value="${escHtml(n.node_id)}" ${n.node_id===nodeId?'selected':''}>${escHtml(n.node_id)} — ${escHtml(n.name||n.node_id)}</option>`)
     .join('');
-  return `<select class="field" style="width:auto;max-width:220px;padding:5px 8px;font-size:13.5px;" onchange="selectNode(this.value)">${options}</select>`;
+  return `<select class="field" data-node-select style="width:auto;max-width:220px;padding:5px 8px;font-size:13.5px;">${options}</select>`;
 }
 
 function nodeListRowHtml(n){
@@ -168,15 +168,15 @@ function nodeListRowHtml(n){
   const lastSeenText = n.last_seen ? fmtElapsedThai((Date.now() - new Date(n.last_seen).getTime())/1000) : '—';
   const selected = n.node_id === selectedNodeId;
   return `
-    <tr class="node-row${selected?' selected':''}" data-node-id="${n.node_id}" style="cursor:pointer;${selected?'background:var(--surface-2);':''}">
+    <tr class="node-row${selected?' selected':''}" data-node-id="${escHtml(n.node_id)}" style="cursor:pointer;${selected?'background:var(--surface-2);':''}">
       <td><span class="dot" style="background:${dotColor};box-shadow:0 0 0 3px ${dotSoft};"></span></td>
-      <td class="strong tabular">${n.node_id}</td>
-      <td>${n.name || '—'}</td>
-      <td>${n.region || '—'}</td>
+      <td class="strong tabular">${escHtml(n.node_id)}</td>
+      <td>${escHtml(n.name || '—')}</td>
+      <td>${escHtml(n.region || '—')}</td>
       <td class="tabular">${n.battery_pct != null ? n.battery_pct + '%' : '—'}</td>
       <td class="tabular">${lastSeenText}</td>
       <td>${n.online ? `<span class="badge good"><span class="dot" style="background:currentColor;"></span>ออนไลน์</span>` : `<span class="badge info"><span class="dot" style="background:currentColor;"></span>ออฟไลน์</span>`}</td>
-      <td><button type="button" class="btn node-edit-btn" data-requires-write data-node-id="${n.node_id}" style="padding:4px 10px;font-size:13px;">${icon('target')} จัดการ</button></td>
+      <td><button type="button" class="btn node-edit-btn" data-requires-write data-node-id="${escHtml(n.node_id)}" style="padding:4px 10px;font-size:13px;">${icon('target')} จัดการ</button></td>
     </tr>`;
 }
 
@@ -188,26 +188,25 @@ function nodeListRowHtml(n){
 let editingNodeId = null;
 
 function nodeEditRowHtml(n){
-  const esc = (s)=> String(s==null?'':s).replace(/"/g,'&quot;');
   return `
-    <tr class="node-edit-row" data-node-id="${n.node_id}">
+    <tr class="node-edit-row" data-node-id="${escHtml(n.node_id)}">
       <td></td>
       <td colspan="7">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;padding:10px 0;">
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">รหัสโหนด
-            <input type="text" class="field node-edit-id" value="${esc(n.node_id)}" style="width:120px;padding:6px 8px;font-size:14px;">
+            <input type="text" class="field node-edit-id" value="${escHtml(n.node_id)}" style="width:120px;padding:6px 8px;font-size:14px;">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">ชื่อ
-            <input type="text" class="field node-edit-name" value="${esc(n.name)}" style="width:170px;padding:6px 8px;font-size:14px;">
+            <input type="text" class="field node-edit-name" value="${escHtml(n.name)}" style="width:170px;padding:6px 8px;font-size:14px;">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">ภูมิภาค
-            <input type="text" class="field node-edit-region" value="${esc(n.region)}" style="width:130px;padding:6px 8px;font-size:14px;">
+            <input type="text" class="field node-edit-region" value="${escHtml(n.region)}" style="width:130px;padding:6px 8px;font-size:14px;">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">Lat
-            <input type="number" step="0.00001" class="field node-edit-lat" value="${esc(n.lat)}" style="width:110px;padding:6px 8px;font-size:14px;">
+            <input type="number" step="0.00001" class="field node-edit-lat" value="${escHtml(n.lat)}" style="width:110px;padding:6px 8px;font-size:14px;">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">Lng
-            <input type="number" step="0.00001" class="field node-edit-lng" value="${esc(n.lng)}" style="width:110px;padding:6px 8px;font-size:14px;">
+            <input type="number" step="0.00001" class="field node-edit-lng" value="${escHtml(n.lng)}" style="width:110px;padding:6px 8px;font-size:14px;">
           </label>
           <label style="display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--ink-muted);">สถานะ
             <select class="field node-edit-status" style="width:150px;padding:6px 8px;font-size:14px;">
@@ -215,7 +214,7 @@ function nodeEditRowHtml(n){
               <option value="1" ${n.paused?'selected':''}>บังคับให้ออฟไลน์ (ทดสอบ)</option>
             </select>
           </label>
-          <button type="button" class="btn primary node-edit-save" data-node-id="${n.node_id}" style="padding:6px 14px;font-size:14px;">บันทึก</button>
+          <button type="button" class="btn primary node-edit-save" data-node-id="${escHtml(n.node_id)}" style="padding:6px 14px;font-size:14px;">บันทึก</button>
           <button type="button" class="btn node-edit-cancel" style="padding:6px 14px;font-size:14px;">ยกเลิก</button>
         </div>
         ${!n.is_simulated ? `<p class="panel-sub" style="margin:4px 0 0;font-size:13px;">⚠ อุปกรณ์จริง: เปลี่ยนรหัสโหนดต้องแก้ NODE_ID ในเฟิร์มแวร์ให้ตรงกันด้วย มิฉะนั้นจะอัปโหลดข้อมูลไม่ได้อีก</p>` : ''}

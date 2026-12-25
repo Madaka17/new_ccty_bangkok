@@ -6,19 +6,19 @@ async function renderWarning(){
   const currentLv = LATEST_SNAPSHOT?.active_event?.level;
   const rows = levels.map(l=>`
     <div class="ladder-row ${l.lv===currentLv?'current':''}">
-      <div class="ladder-chip" style="background:${l.color};">
+      <div class="ladder-chip" style="background:${escHtml(l.color)};">
         <div class="lv">Lv.${l.lv}</div>
-        <div class="lvname">${l.name}</div>
+        <div class="lvname">${escHtml(l.name)}</div>
       </div>
       <div class="ladder-body">
-        <div class="ladder-field"><span class="k">ความรุนแรงที่คาด (Predicted MMI)</span><span class="v strong tabular">${l.mmi_roman}</span></div>
-        <div class="ladder-field"><span class="k">ลักษณะโดยเปรียบเทียบ</span><span class="v">${l.severity_desc}</span></div>
-        <div class="ladder-field"><span class="k">ขนาดอ้างอิง (ไม่ใช่เกณฑ์)</span><span class="v">${l.mag_ref}</span></div>
+        <div class="ladder-field"><span class="k">ความรุนแรงที่คาด (Predicted MMI)</span><span class="v strong tabular">${escHtml(l.mmi_roman)}</span></div>
+        <div class="ladder-field"><span class="k">ลักษณะโดยเปรียบเทียบ</span><span class="v">${escHtml(l.severity_desc)}</span></div>
+        <div class="ladder-field"><span class="k">ขนาดอ้างอิง (ไม่ใช่เกณฑ์)</span><span class="v">${escHtml(l.mag_ref)}</span></div>
         <div class="ladder-field"><span class="k">PGA อ้างอิง</span><span class="v strong tabular">${l.pga_min}${l.pga_max? '–'+l.pga_max : '+'} Gal</span></div>
-        <div class="ladder-field"><span class="k">ความเชื่อมั่น Edge AI ขั้นต่ำ</span><span class="v strong tabular">${l.ai_conf}</span></div>
-        <div class="ladder-field"><span class="k">สถานียืนยัน (ระดับความเชื่อมั่น)</span><span class="v strong tabular">${l.nodes_min}</span></div>
-        <div class="ladder-field" style="grid-column:1/-1;"><span class="k">ช่องทางแจ้งเตือน</span><span class="v">${l.channels}</span></div>
-        <div class="ladder-msg"><b>ข้อความตัวอย่าง:</b> ${l.message}<br><span style="color:var(--ink-muted);font-size:15px;">🔊 ${l.siren}</span></div>
+        <div class="ladder-field"><span class="k">ความเชื่อมั่น Edge AI ขั้นต่ำ</span><span class="v strong tabular">${escHtml(l.ai_conf)}</span></div>
+        <div class="ladder-field"><span class="k">สถานียืนยัน (ระดับความเชื่อมั่น)</span><span class="v strong tabular">${escHtml(l.nodes_min)}</span></div>
+        <div class="ladder-field" style="grid-column:1/-1;"><span class="k">ช่องทางแจ้งเตือน</span><span class="v">${escHtml(l.channels)}</span></div>
+        <div class="ladder-msg"><b>ข้อความตัวอย่าง:</b> ${escHtml(l.message)}<br><span style="color:var(--ink-muted);font-size:15px;">🔊 ${escHtml(l.siren)}</span></div>
       </div>
     </div>`).join('');
 

@@ -4,7 +4,7 @@
 const STATUS_LABEL = {good:{cls:'good',text:'ปกติ'}, watch:{cls:'watch',text:'เสื่อมประสิทธิภาพ'}, critical:{cls:'critical',text:'ขัดข้อง'}};
 
 function renderAuditRows(rows){
-  return rows.map(a=>`<tr><td class="tabular" style="color:var(--ink-muted);">${new Date(a.ts).toLocaleString('th-TH')}</td><td class="strong tabular">${a.username}</td><td>${a.action}</td></tr>`).join('');
+  return rows.map(a=>`<tr><td class="tabular" style="color:var(--ink-muted);">${new Date(a.ts).toLocaleString('th-TH')}</td><td class="strong tabular">${escHtml(a.username)}</td><td>${escHtml(a.action)}</td></tr>`).join('');
 }
 
 // Accounts, the audit trail and the backup file path are staff-only on the server (403 for the guest),
@@ -36,20 +36,20 @@ async function renderAdmin(){
     return `<div class="panel" style="padding:14px 16px;flex-direction:row;align-items:center;gap:14px;">
       <span class="badge ${st.cls}"><span class="dot" style="background:currentColor;"></span>${st.text}</span>
       <div style="flex:1;min-width:0;">
-        <div style="font-weight:500;font-size:17px;">${s.name}</div>
-        <div style="font-size:14px;color:var(--ink-muted);">${s.note?s.note+' · ':''}ตรวจล่าสุด ${s.checked_at} · ทำงานต่อเนื่อง ${s.process_uptime}</div>
+        <div style="font-weight:500;font-size:17px;">${escHtml(s.name)}</div>
+        <div style="font-size:14px;color:var(--ink-muted);">${s.note?escHtml(s.note)+' · ':''}ตรวจล่าสุด ${escHtml(s.checked_at)} · ทำงานต่อเนื่อง ${escHtml(s.process_uptime)}</div>
       </div>
     </div>`;
   }).join('');
 
-  const roleRows = staff ? roles.map(r=>`<tr><td class="strong">${r.role}</td><td class="tabular">${r.users_count}</td><td style="white-space:normal;">${r.permissions}</td></tr>`).join('') : STAFF_ONLY_ROW;
-  const levelOptions = levels.map(l=>`<option value="${l.lv}">ระดับ ${l.lv} — ${l.name}</option>`).join('');
+  const roleRows = staff ? roles.map(r=>`<tr><td class="strong">${escHtml(r.role)}</td><td class="tabular">${r.users_count}</td><td style="white-space:normal;">${escHtml(r.permissions)}</td></tr>`).join('') : STAFF_ONLY_ROW;
+  const levelOptions = levels.map(l=>`<option value="${l.lv}">ระดับ ${l.lv} — ${escHtml(l.name)}</option>`).join('');
   const regionOptions = ['ภาคเหนือตอนบน','ภาคตะวันตก','ภาคใต้ฝั่งอันดามัน','ทั่วประเทศ (สาธิต)'].map(r=>`<option>${r}</option>`).join('');
 
   document.getElementById('view-admin').innerHTML = `
     <div class="view-head">
       <h2>ผู้ดูแลระบบ</h2>
-      <p class="desc">สถานะระบบส่วนกลาง (API/Gateway), สิทธิ์ผู้ใช้, บันทึกการตรวจสอบ, การสำรองข้อมูล (สำรองจริงลงดิสก์) และการทดสอบส่งแจ้งเตือนแบบปลอดภัย · เข้าสู่ระบบในนาม <b>${AUTH.display_name}</b> (${AUTH.role})</p>
+      <p class="desc">สถานะระบบส่วนกลาง (API/Gateway), สิทธิ์ผู้ใช้, บันทึกการตรวจสอบ, การสำรองข้อมูล (สำรองจริงลงดิสก์) และการทดสอบส่งแจ้งเตือนแบบปลอดภัย · เข้าสู่ระบบในนาม <b>${escHtml(AUTH.display_name)}</b> (${escHtml(AUTH.role)})</p>
     </div>
     <div class="grid grid-12">
       <div class="col-7" style="display:flex;flex-direction:column;gap:10px;">
@@ -62,7 +62,7 @@ async function renderAdmin(){
           <table class="data-table">
             <tr><td>สำรองล่าสุด</td><td class="strong" id="backupTs">${backup? new Date(backup.ts).toLocaleString('th-TH') : '—'}</td></tr>
             <tr><td>ขนาดไฟล์</td><td class="strong tabular" id="backupSize">${backup? (backup.size_bytes/1024).toFixed(0)+' KB' : '—'}</td></tr>
-            <tr><td>ที่อยู่ไฟล์</td><td class="strong tabular" style="font-size:14px;" id="backupPath">${backup? backup.path.split(/[\\/]/).pop() : '—'}</td></tr>
+            <tr><td>ที่อยู่ไฟล์</td><td class="strong tabular" style="font-size:14px;" id="backupPath">${backup? escHtml(backup.path.split(/[\\/]/).pop()) : '—'}</td></tr>
             <tr><td>นโยบายเก็บรักษา</td><td class="strong">รายวัน 30 ชุด / รายเดือน 12 ชุด</td></tr>
           </table>
           <button class="btn primary" id="runBackupBtn" data-requires-admin style="align-self:flex-start;">สำรองข้อมูลตอนนี้</button>
@@ -93,7 +93,7 @@ async function renderAdmin(){
         <div class="panel-head"><h3>จำลองแผ่นดินไหว (Simulate Earthquake)</h3><span class="badge warn">ผ่านไปป์ไลน์ตรวจจับจริง</span></div>
         <p class="panel-sub">ต่างจากการทดสอบแจ้งเตือนด้านบน — ปุ่มนี้จะฉีดคลื่นสัญญาณจำลองเข้าสถานีจริง แล้วให้อัลกอริทึม STA/LTA, การประเมิน PGA และ Multi-node corroboration ทำงานสด ๆ เหมือนเหตุการณ์จริง (ใช้เวลาสองสามวินาทีถึงราวหนึ่งนาทีกว่าจะเห็นการแจ้งเตือน ขึ้นกับระยะทางคลื่นเดินทาง) <b>ระดับที่ประกาศขึ้นกับความรุนแรงที่คาดการณ์ ณ ตำแหน่งอ้างอิง (กรุงเทพฯ)</b> ซึ่งลดลงตามระยะทางจริงจากรอยเลื่อนที่เลือก — แผ่นดินไหวขนาดใหญ่บนรอยเลื่อนที่อยู่ไกลจึงอาจให้ระดับต่ำกว่าที่คาดหากยังไม่ถึงกรุงเทพฯ มากนัก (นี่คือประเด็นที่ต้องการสื่อ: ขนาดกับความรุนแรงเป็นคนละเรื่องกัน)</p>
         <div class="field-row">
-          <label>ศูนย์กลาง (เลือกจากรอยเลื่อน)<select class="field" id="quakeEpicenter">${epi.epicenters.map(e=>`<option value="${e.key}">${e.label}</option>`).join('')}</select></label>
+          <label>ศูนย์กลาง (เลือกจากรอยเลื่อน)<select class="field" id="quakeEpicenter">${epi.epicenters.map(e=>`<option value="${escHtml(e.key)}">${escHtml(e.label)}</option>`).join('')}</select></label>
           <label>ขนาด (Magnitude)<select class="field" id="quakeMagnitude">${epi.magnitudes.map(m=>`<option value="${m}" ${m===4.8?'selected':''}>M${m}${m===7.7?' (เทียบเท่าเหตุการณ์เมียนมา มี.ค. 2568)':''}</option>`).join('')}</select></label>
           <label>โหมดเวลา<select class="field" id="quakeSpeed">
             <option value="1">ความเร็วคลื่นจริง (Vp/Vs จริง)</option>
@@ -182,7 +182,7 @@ async function renderAdmin(){
 function renderClassBars(cls){
   return cls.map(c=>`
     <div style="display:flex;align-items:center;gap:10px;">
-      <span style="width:150px;font-size:15.5px;color:${c.hi?'var(--ink-primary)':'var(--ink-secondary)'};font-weight:${c.hi?600:400};">${c.label}</span>
+      <span style="width:150px;font-size:15.5px;color:${c.hi?'var(--ink-primary)':'var(--ink-secondary)'};font-weight:${c.hi?600:400};">${escHtml(c.label)}</span>
       <div style="flex:1;background:var(--surface-2);border-radius:6px;height:14px;overflow:hidden;">
         <div style="width:${c.pct}%;height:100%;background:${c.hi?'var(--accent)':'var(--ink-faint)'};border-radius:6px;"></div>
       </div>

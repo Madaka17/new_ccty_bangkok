@@ -1,3 +1,4 @@
+import hmac
 import threading
 from collections import deque
 from datetime import datetime, timezone
@@ -376,7 +377,7 @@ def post_telemetry(node_id):
     # apply_node_telemetry() are trusted server-internal code, not a
     # network request pretending to be a device.
     key = request.headers.get("X-Node-Key", "")
-    if not key or key != row["api_key"]:
+    if not key or not hmac.compare_digest(key.encode(), row["api_key"].encode()):
         return jsonify({"error": "unauthorized", "message": "X-Node-Key ไม่ถูกต้องหรือไม่มี"}), 401
 
     body = request.get_json(silent=True) or {}
