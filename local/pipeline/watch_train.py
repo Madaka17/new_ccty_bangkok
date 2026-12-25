@@ -1,4 +1,4 @@
-"""Live progress bar for an Ultralytics training log (one line, refreshed every second).
+r"""Live progress bar for an Ultralytics training log (one line, refreshed every second).
 
     python watch_train.py                       # local/logs/train_helmet_det.log
     python watch_train.py path\to\other.log

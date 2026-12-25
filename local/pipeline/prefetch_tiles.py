@@ -1,4 +1,4 @@
-"""
+r"""
 Download base-map tiles for the Bangkok area into cache/osm so the traffic map
 works fully offline. Run once (takes a few minutes):
 
