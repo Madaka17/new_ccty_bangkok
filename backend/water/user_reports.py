@@ -5,9 +5,10 @@ of up to 2,000 characters, sent from the Report Flood page.
 POST /api/flood/user-reports (public; size and rate limited in access_guard)
     -> the photo is decoded with Pillow (at most MAX_PIXELS), turned upright, cut to MAX_SIDE and saved again
        as a plain JPEG, so nothing of the phone's EXIF (GPS, model, time) is kept
-    -> the Qwen vision model behind LOCAL_LLM_* checks photo and note together: a real photo of water on a
-       road or soi, nothing unfit to show -> published, else rejected (and the photo deleted)
-    -> a note without a photo is checked the same way as text; a pin and a depth alone are published at once
+    -> a note is checked as text by the model behind LOCAL_LLM_*, also when a photo comes with it: nothing unfit
+       to show -> published, else rejected (and the photo deleted)
+    -> a photo is never sent to the model (USER_REPORT_AI_PHOTOS=1: photo and note are checked together, and the
+       photo must show water on a road or soi); a report without a note is published at once
     -> when the model does not answer the report stays pending, and a worker tries again every RETRY_SECONDS
 Published reports show on the maps for SHOW_HOURS as "ประชาชนแจ้ง ยังไม่ยืนยัน". The operator can delete
 one (DELETE, operator only). Rows live in the user_flood_reports table of vehicle_counts.db, photos in
@@ -41,7 +42,7 @@ MAX_PIXELS = 40_000_000        # refuse bigger images before decoding them (deco
 MAX_SIDE = 1280
 NOTE_MAX = 2000
 RETRY_SECONDS = 60
-# The external model's terms forbid personal data: photo reports go on the map unchecked unless this is switched on
+# The external model's terms forbid personal data: photos go on the map unchecked unless this is switched on
 AI_PHOTOS = os.getenv("USER_REPORT_AI_PHOTOS", "0").strip() == "1"
 AGENT_TIMEOUT = 45
 # All of Thailand (the province flood tab counts reports from every province): a pin outside is a mistake or a test
@@ -220,19 +221,20 @@ class UserReports:
             row = conn.execute("SELECT * FROM user_flood_reports WHERE id = ?", (rid,)).fetchone()
         if not row or row["status"] != "pending":
             return row["status"] if row else "deleted"
-        if row["has_photo"] and not AI_PHOTOS:
+        ask_photo = bool(row["has_photo"]) and AI_PHOTOS
+        if row["has_photo"] and not ask_photo and not row["note"]:
             return self._finish(rid, "published")[1]   # owner's choice: no operator approval, and the model never sees it
         if not local_llm.default.enabled():
             return "pending"
         content = []
-        if row["has_photo"]:
+        if ask_photo:
             try:
                 with open(self.photo_path(rid), "rb") as f:
                     image = "data:image/jpeg;base64," + base64.standard_b64encode(f.read()).decode("ascii")
             except FileNotFoundError:
                 return "deleted"   # the operator deleted the report, and with it the photo, after the read above
             content.append({"type": "image_url", "image_url": {"url": image}})
-        content.append({"type": "text", "text": f"Photo: {'attached' if row['has_photo'] else 'none'}. Note: {json.dumps(row['note'] or '', ensure_ascii=False)}"})
+        content.append({"type": "text", "text": f"Photo: {'attached' if ask_photo else 'none'}. Note: {json.dumps(row['note'] or '', ensure_ascii=False)}"})
         messages = [{"role": "system", "content": CHECK_PROMPT}, {"role": "user", "content": content}]
         try:
             try:
@@ -252,9 +254,12 @@ class UserReports:
             log.warning(f"check of {rid} unreadable: {type(e).__name__}, {len(text)} chars")   # no reply text: it can quote the note
             return "unreadable"
         level = str(v.get("level") or "none").lower()
-        ok = v.get("fit") is True and (v.get("flood") is True or not row["has_photo"])
+        ok = v.get("fit") is True and (v.get("flood") is True or not ask_photo)
         status = "published" if ok else "rejected"
-        wrote, now = self._finish(rid, status, ai_level=level if level in LEVEL_TH else "none", ai_note=str(v.get("note_th") or "")[:200])
+        # A photo the model never saw gets no level: the page would say "AI ดูรูปแล้ว"
+        verdict = {} if row["has_photo"] and not ask_photo else {
+            "ai_level": level if level in LEVEL_TH else "none", "ai_note": str(v.get("note_th") or "")[:200]}
+        wrote, now = self._finish(rid, status, **verdict)
         if wrote and status == "rejected" and row["has_photo"]:
             try:
                 os.remove(self.photo_path(rid))

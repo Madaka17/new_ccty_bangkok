@@ -102,3 +102,19 @@ def test_failed_backup_leaves_no_dated_or_tmp_folder(monkeypatch, tmp_path):
         mod.backup(keep_backups=2)
     left = os.listdir(tmp_path / "backup") if (tmp_path / "backup").exists() else []
     assert [n for n in left if n.startswith("20") or n.startswith(".tmp-")] == []
+
+
+def test_a_failed_prune_does_not_cost_the_backup(monkeypatch, tmp_path):
+    db = tmp_path / "counts.db"
+    sqlite3.connect(db).close()
+    mod = load(monkeypatch, db, tmp_path / "backup")
+
+    def full(keep_days):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(mod, "prune", full)
+    monkeypatch.setattr("sys.argv", ["backup_db.py"])
+    with pytest.raises(sqlite3.OperationalError):      # still reported: the nightly unit shows as failed
+        mod.main()
+    (folder,) = os.listdir(tmp_path / "backup")
+    assert "vehicle_counts.db" in os.listdir(tmp_path / "backup" / folder)

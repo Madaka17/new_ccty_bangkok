@@ -69,6 +69,16 @@ export default function YoloPage({ active, cameras, favorites, camid, incidents,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- cam is a new object on each camera list reload; only camid should restart the stream
   }, [active, cam?.camid]);
 
+  // The server ends a stream after 30 minutes (AI_STREAM_MAX_SECONDS): ask for a new one before the picture freezes
+  useEffect(() => {
+    if (!active || !camid) return;
+    const id = setInterval(() => {
+      requestedAt.current = Date.now();
+      setStreamSrc(aiStreamUrl(camid));
+    }, 25 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [active, camid]);
+
   useEffect(() => {
     if (!active || !camid) return;
     pickedRef.current = camid;

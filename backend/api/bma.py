@@ -4,18 +4,18 @@ BMA traffic cameras: the scanner's counts, snapshots, the live stream and the CS
 import asyncio
 import io
 import os
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 
 from backend.bma import bma_best_time as best_time
 from backend.bma.bma_service import RAW_DIR as BMA_RAW_DIR
 from backend.core import access_guard, stale_stamp
 from backend.core.response_cache import cached_json
+from backend.core.stream_slots import SlotStreamingResponse, StreamSlots
 from backend.core.instance import DATA_DIR
 from backend.services import bma_scanner, SAFE_ID
 from backend.core.log import get_logger
@@ -30,39 +30,6 @@ STREAM_MAX = int(os.getenv("BMA_STREAM_MAX", "12"))
 STREAM_PER_IP = int(os.getenv("BMA_STREAM_PER_IP", "3"))
 # A forgotten tab must not hold its slot for good: the stream ends after this, and the page reopens it.
 STREAM_MAX_SECONDS = float(os.getenv("BMA_STREAM_MAX_SECONDS", "1800"))
-
-
-class StreamSlots:
-    def __init__(self, total, per_key):
-        self._total = int(total)
-        self._per_key = int(per_key)
-        self._mutex = threading.Lock()
-        self._count = 0
-        self._per = {}
-
-    def acquire(self, key):
-        """Returns a release callable, or None when the total or the per-key limit is reached."""
-        with self._mutex:
-            if self._count >= self._total or self._per.get(key, 0) >= self._per_key:
-                return None
-            self._count += 1
-            self._per[key] = self._per.get(key, 0) + 1
-        released = [False]
-
-        def release():
-            with self._mutex:
-                if released[0]:
-                    return
-                released[0] = True
-                self._count -= 1
-                left = self._per.get(key, 0) - 1
-                if left > 0:
-                    self._per[key] = left
-                else:
-                    self._per.pop(key, None)
-
-        return release
-
 
 _slots = StreamSlots(STREAM_MAX, STREAM_PER_IP)
 
@@ -142,20 +109,6 @@ async def get_bma_snapshot(camid: str, live: bool = False, annotate: bool = True
         pass
     return Response(status_code=404)
 
-class _SlotStreamingResponse(StreamingResponse):
-    """Frees the stream slot when the response ends: done, cancelled, or the client gone before the first frame
-    (a BackgroundTask is skipped when send raises ClientDisconnect, so it cannot be relied on)."""
-
-    def __init__(self, release, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._release = release
-
-    async def __call__(self, scope, receive, send):
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            self._release()
-
 
 @router.get("/api/bma/stream/{camid}")
 async def stream_bma_camera(camid: str, request: Request, fps: float = 2.0):
@@ -163,7 +116,7 @@ async def stream_bma_camera(camid: str, request: Request, fps: float = 2.0):
     cam = next((c for c in bma_scanner.cameras if str(c.get('camid')) == str(camid)), None)
     if not cam:
         return JSONResponse(status_code=404, content={"error": "unknown camera"})
-    release = _slots.acquire(access_guard.client_ip(request))
+    release = _slots.acquire(access_guard.rate_key(access_guard.client_ip(request)))
     if release is None:
         return JSONResponse(status_code=503, content={"error": "too many viewers"})
 
@@ -206,7 +159,7 @@ async def stream_bma_camera(camid: str, request: Request, fps: float = 2.0):
             sleep_time = max(0.5, interval - elapsed)
             await asyncio.sleep(sleep_time)
 
-    return _SlotStreamingResponse(
+    return SlotStreamingResponse(
         release,
         _stream(),
         media_type="multipart/x-mixed-replace; boundary=frame"

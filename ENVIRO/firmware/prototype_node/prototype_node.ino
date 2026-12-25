@@ -82,26 +82,19 @@ SSD1306Wire oled(
 // =====================================================
 // WIFI / SERVER UPLINK
 //
-// Fill in before flashing:
+// Copy secrets.example.h to secrets.h (git ignores it) and fill in before
+// flashing:
 //   WIFI_SSID / WIFI_PASSWORD -- the network this node should join
 //   SERVER_HOST               -- the ENVIRO server's LAN IP or hostname
 //                                 (the machine running python3 main.py)
 //   SERVER_PORT               -- whatever port that server is listening on
 //
-// NODE_ID / NODE_API_KEY ship pre-filled to match this project's seeded
-// demo row (REAL_NODES in server/db.py) -- change both together if you
-// add a different node id there, and always replace NODE_API_KEY with a
-// real secret before this node is reachable from an untrusted network.
+// NODE_ID / NODE_API_KEY must match the node's row in the server's
+// real_nodes table. launch/enviro/lock_accounts.py replaces the seeded demo
+// key on the server and writes the new one to ENVIRO/data/accounts.txt.
 // =====================================================
 
-#define WIFI_SSID     "Haris"
-#define WIFI_PASSWORD "11111111"
-
-#define SERVER_HOST   "10.242.68.126"
-#define SERVER_PORT   5050
-
-#define NODE_ID       "PROTO-01"
-#define NODE_API_KEY  "enviro-proto-01-demo-key"
+#include "secrets.h"
 
 #define WIFI_RECONNECT_INTERVAL_MS 10000
 #define UPLINK_HTTP_TIMEOUT_MS     1000

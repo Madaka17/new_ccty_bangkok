@@ -88,6 +88,7 @@ class Simulator:
         self.stations = {}  # id -> {region,lat,lng,buffers:{ew,ns,ud}}
         self.active_event = None
         self.triggered = False
+        self.armed = False  # True from a manual trigger until it is stopped: nothing shakes or alerts by itself
         self.stalta_current = 0.0
         self.quake = dict(DEFAULT_QUAKE)
         self.focus_station = DEFAULT_FOCUS_STATION
@@ -157,7 +158,7 @@ class Simulator:
         noise = (self._rand() - 0.5) * 0.10
         vs_eff = VS_KM_S * self.quake.get("speed_multiplier", 1.0)
         arrival = self.quake["start_s"] + dist_km / vs_eff
-        if t_sec >= arrival:
+        if self.armed and t_sec >= arrival:
             local = t_sec - arrival
             if local < SHAKE_DURATION_S:
                 atten = 1.0 / (1.0 + dist_km / 55.0)
@@ -197,7 +198,7 @@ class Simulator:
             focus = self.stations[self.focus_station]["buffers"]["ew"]
             self.stalta_current = dsp.sta_lta(list(focus))
 
-            if not self.triggered and t_sec > self.quake["start_s"] and (
+            if self.armed and not self.triggered and t_sec > self.quake["start_s"] and (
                 self.stalta_current > self.stalta_threshold
                 or t_sec > self.quake["start_s"] + DETECT_FALLBACK_SEC  # see DETECT_FALLBACK_SEC
             ):
@@ -233,6 +234,7 @@ class Simulator:
                 "speed_multiplier": speed_multiplier,
             }
             self.focus_station = self._nearest_station(lat, lng)
+            self.armed = True
             self.triggered = False
             self.active_event = None
             self.station_triggered = {sid: False for sid in self.stations}
@@ -250,7 +252,8 @@ class Simulator:
         UI). Returns False if nothing was actually running in memory (the DB
         suppression below still runs regardless, see why)."""
         with self.lock:
-            was_active = self.active_event is not None or self.triggered
+            was_active = self.armed
+            self.armed = False
             self.active_event = None
             self.triggered = False
             self.quake = dict(DEFAULT_QUAKE)

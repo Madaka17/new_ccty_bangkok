@@ -180,8 +180,8 @@ top of this next.
 
 **Simulated (clearly labelled in the UI), by necessity:**
 - The 15 named sensor stations don't exist — `server/simulator.py` generates
-  synthetic 3-axis waveforms (ambient noise + a scripted quake burst ~10s
-  after boot, with realistic P/S-wave travel-time delays per station
+  synthetic 3-axis waveforms (ambient noise + a quake burst when an admin or
+  operator starts one, never by itself, with realistic P/S-wave travel-time delays per station
   distance). Everything downstream of the raw sample (detection, PGA
   estimate, classification) is real logic operating on fake input — replacing
   the simulator with a real MQTT subscriber from actual ENVIRO Node One

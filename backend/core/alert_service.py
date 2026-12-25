@@ -136,6 +136,13 @@ class AlertService:
         write_json_atomic(self.state_path, {"sent": self.sent, "history": list(self.history), "seeded": sorted(self.seeded)},
                           ensure_ascii=False)
 
+    def _save_or_log(self):
+        """For the alert loop: a full disk must not hold back the push itself. At worst a restart alerts once more."""
+        try:
+            self._save()
+        except OSError as e:
+            log.warning(f"alert state not saved: {e}")
+
     def _vapid(self):
         if os.path.exists(self.key_path):
             v = Vapid01.from_file(self.key_path)
@@ -356,7 +363,7 @@ class AlertService:
                 del self.sent[k]    # a tomorrow-dust alert stays until its date has passed
             self.history.extendleft(reversed(fresh))
             self.last_check = int(now)
-            self._save()
+            self._save_or_log()
         for topic in TOPICS:
             items = [a for a in fresh if a["topic"] == topic]
             if items:
@@ -392,7 +399,7 @@ class AlertService:
              "title": "เซิร์ฟเวอร์เริ่มทำงาน", "body": "BKK StreetSmart เปิดใหม่ (restart หรือ watchdog สั่งเปิด)"}
         with self.lock:
             self.history.appendleft(a)
-            self._save()
+            self._save_or_log()
         self.push("system", a["title"], a["body"])
 
     def _loop(self):
@@ -441,7 +448,7 @@ class AlertService:
         if gone:
             with self.lock:
                 self.subs = [s for s in self.subs if s["endpoint"] not in gone]
-                self._save()
+                self._save_or_log()
         return sent
 
     # ------------------------------------------------------------ api

@@ -9,7 +9,7 @@ if [ -z "$PY" ]; then
 fi
 [ -d .venv ] || "$PY" -m venv .venv || exit 1
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt || exit 1
+.venv/bin/python -m pip install -r requirements.txt -c constraints.txt || exit 1
 if command -v npm >/dev/null 2>&1; then
     (cd web && npm ci)
 else

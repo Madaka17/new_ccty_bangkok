@@ -7,3 +7,4 @@ __pycache__/
 *.pyc
 data/accounts.txt
 data/initial_passwords.txt
+firmware/**/secrets.h

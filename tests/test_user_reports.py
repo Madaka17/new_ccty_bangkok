@@ -316,3 +316,27 @@ def test_a_report_the_model_refuses_does_not_block_the_ones_behind_it(reports, m
     reports._retry_pending()
     with reports._db() as conn:
         assert sorted(r[0] for r in conn.execute("SELECT status FROM user_flood_reports")) == ["pending", "published"]
+
+
+def _model(monkeypatch, reply):
+    asked = []
+    monkeypatch.setattr(ur, "AI_PHOTOS", False)
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    monkeypatch.setattr(ur.local_llm.default, "chat", lambda messages, **k: asked.append(messages[1]["content"]) or reply)
+    return asked
+
+
+def test_a_note_with_a_photo_is_checked_without_sending_the_photo(reports, monkeypatch):
+    asked = _model(monkeypatch, '{"fit":true,"flood":true,"level":"none"}')
+    assert reports.create(photo_payload(note="น้ำท่วม"))["status"] == "published"
+    assert [part["type"] for part in asked[0]] == ["text"]
+    item, = reports.recent()["items"]
+    assert item["photo"] and item["ai_level_th"] is None      # the model saw no photo, so the page must not say it did
+
+
+def test_a_photo_does_not_carry_an_unfit_note_onto_the_map(reports, monkeypatch):
+    _model(monkeypatch, '{"fit":false,"flood":true,"level":"none"}')
+    result = reports.create(photo_payload(note="ข้อความหยาบ"))
+    assert result["status"] == "rejected"
+    assert reports.recent()["items"] == []
+    assert not os.path.exists(reports.photo_path(result["id"]))
