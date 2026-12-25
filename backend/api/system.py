@@ -83,8 +83,13 @@ def healthz():
 def health(request: Request):
     """One call for a watchdog: 200 + ok=true when the scanner ran recently and the detector answers.
     Returns 503 when the BMA scan is stale (> 3 cycles) so an external monitor can restart the server."""
+    body = health_body(access_guard.is_trusted(request))
+    return JSONResponse(body, status_code=200 if body["ok"] else 503)
+
+
+def health_body(trusted=False):
+    """The /api/health answer, also read by the system alerts (site.py). Server paths only when `trusted`."""
     now = time.time()
-    trusted = access_guard.is_trusted(request)
     scan, scan_age, scan_ok = _scan_state(now)
     gpu = None
     mem = gpu_memory()      # nvidia-smi until torch has its own CUDA context: no context made for a health poll
@@ -105,7 +110,7 @@ def health(request: Request):
     except OSError:
         data_disk = None
     hs = helmet.status()
-    body = {
+    return {
         "ok": scan_ok and (SERVER_START < now),
         "uptime_s": int(now - SERVER_START),
         "scan": {"cycle": scan.get("cycle_count"), "age_s": scan_age, "running": scan.get("is_scanning"), "ok": scan_ok},
@@ -117,7 +122,6 @@ def health(request: Request):
         "db_mb": round(os.path.getsize(os.path.join(DATA_DIR, "vehicle_counts.db")) / 2**20, 1),
         "instance": {"port": PORT, "stage": IS_STAGE, **({"data_dir": DATA_DIR} if trusted else {})},
     }
-    return JSONResponse(body, status_code=200 if body["ok"] else 503)
 
 # Static files for web frontend
 @router.get("/")

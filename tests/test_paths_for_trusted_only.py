@@ -1,5 +1,6 @@
 """Server paths, file names and error text reach only trusted callers (the operator's network or the admin token)."""
 import importlib
+import inspect
 import os
 import queue
 import sys
@@ -92,6 +93,22 @@ def test_health_shows_paths_to_trusted(system):
 
     assert body["data_disk"]["path"]
     assert body["instance"]["data_dir"]
+
+
+def test_system_alerts_read_health_without_server_paths(system, monkeypatch, tmp_path):
+    """The alert service calls its sources with no arguments, and its alerts are public at /api/alerts/recent."""
+    monkeypatch.setattr("backend.core.instance.DATA_DIR", str(tmp_path))
+    alerts = importlib.import_module("backend.api.site").alerts
+    for source in alerts.sources.values():
+        inspect.signature(source).bind()     # TypeError when a source needs an argument
+    monkeypatch.setattr(system, "_scan_state", lambda now: ({"cycle_count": 5}, 2000, False))
+    monkeypatch.setattr(system.shutil, "disk_usage", lambda path: SimpleNamespace(free=2**30, total=200 * 2**30))
+    alerts.sources = {"health": alerts.sources["health"]}
+
+    found = {a["key"]: a["body"] for a in alerts._system_candidates()}
+
+    assert {"sys:scan", "sys:disk"} <= set(found)
+    assert str(tmp_path) not in " ".join(found.values()) and "None" not in found["sys:disk"]
 
 
 def test_cycle_hides_folder_and_error_text_from_untrusted(bma):

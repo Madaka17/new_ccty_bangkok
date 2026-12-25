@@ -413,7 +413,7 @@ EXPECTED_ALL = [{'body': 'น้ำบนถนน 70 ซม. · ถนนA เ�
   'title': 'เว็บกล้อง กทม. ล่ม',
   'topic': 'system'},
  {'body': 'quota', 'key': 'sys:agent', 'level': 1, 'title': 'AI ตรวจภาพใช้งานไม่ได้', 'topic': 'system'},
- {'body': 'D:/ เหลือ 3 GB จาก 200 GB',
+ {'body': 'เหลือ 3 GB จาก 200 GB',
   'key': 'sys:disk',
   'level': 1,
   'title': 'พื้นที่ดิสก์ข้อมูลใกล้เต็ม',

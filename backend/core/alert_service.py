@@ -316,7 +316,7 @@ class AlertService:
         disk = h.get("data_disk") or {}
         if disk.get("free_gb") is not None and disk["free_gb"] < DISK_MIN_GB:
             out.append({"topic": "system", "key": "sys:disk", "level": 1, "title": "พื้นที่ดิสก์ข้อมูลใกล้เต็ม",
-                        "body": f"{disk.get('path')} เหลือ {disk['free_gb']} GB จาก {disk.get('total_gb')} GB"})
+                        "body": f"เหลือ {disk['free_gb']} GB จาก {disk.get('total_gb')} GB"})
         return out
 
     # ------------------------------------------------------------ check loop
