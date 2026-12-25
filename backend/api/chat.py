@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 
 from backend.agents import chat_service
+from backend.agents.chat_sources import gather
 from backend.bma.bma_events import bma_feed
 from backend.services import bkk_districts, bma_scanner, detector, flood_agent, flood_router, guidance, helmet, incidents, national_forecast, north_route, province_flood, violations, wrongway
 from backend.traffic import analytics_service, rsc_service
@@ -16,9 +17,6 @@ from backend.water.air_forecast import air_forecast
 from backend.water.air_service import air
 from backend.water.flood_feeds import tmd_warnings
 from backend.water.flood_service import flood_roads
-from backend.core.log import get_logger
-
-log = get_logger("Chat")
 
 router = APIRouter()
 
@@ -38,12 +36,8 @@ def chat_endpoint(payload: dict = Body(...)):
                 and isinstance(m.get("content"), str)]
     if not messages:
         return JSONResponse(status_code=400, content={"error": "messages required"})
-    try:
-        water = water_service.get_summary()
-    except Exception:
-        water = None
-    extra = {}
-    for key, fn in (("incidents", incidents.status), ("bma_events", lambda: bma_feed.get(hours=12, limit=20)),
+    extra = gather((("water", water_service.get_summary),
+                    ("incidents", incidents.status), ("bma_events", lambda: bma_feed.get(hours=12, limit=20)),
                     ("bma_analytics", bma_scanner.get_analytics), ("rsc", rsc_service.get_summary),
                     ("camera_risk", lambda: rsc_service.get_camera_risk(limit=8)),
                     ("air", air.status), ("air_forecast", air_forecast.status), ("guidance", guidance.status),
@@ -55,11 +49,8 @@ def chat_endpoint(payload: dict = Body(...)):
                     ("weather_outlook", weather_now.outlook), ("tmd", tmd_warnings.status),
                     ("flood_agent", lambda: flood_agent.status()), ("bkk_districts", bkk_districts.status),
                     ("north_route", north_route.status), ("national_forecast", national_forecast.status),
-                    ("areas", area_traffic.status), ("provinces", province_flood.status)):
-        try:
-            extra[key] = fn()
-        except Exception as e:
-            log.info(f"{key} unavailable: {e}")
+                    ("areas", area_traffic.status), ("provinces", province_flood.status)))
+    water = extra.pop("water", None)
     extra["weather_at"] = weather_now.outlook   # forecast of a province the question names
     return chat_service.chat(traffic, messages, detector.get_stats(), water, extra, router=flood_router,
                              location=_user_location(payload.get("location")))

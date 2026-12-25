@@ -229,3 +229,20 @@ def test_province_question_puts_country_data_first():
     assert sec["named"] == ["พระนครศรีอยุธยา"]
     assert sec["flood"][0].startswith("น้ำท่วมรายจังหวัดทั่วประเทศ")
     assert cs.pick_topics("เชียงใหม่เป็นยังไงบ้าง", {"named": ["เชียงใหม่"]}) == ["traffic", "flood", "weather"]
+
+
+def test_the_model_is_not_asked_about_data_that_is_still_loading(monkeypatch):
+    monkeypatch.setattr(cs.llm, "model", "qwen")
+    monkeypatch.setattr(cs.llm, "chat", lambda messages, **kw: "คำตอบจากโมเดล")
+    loading = _Traffic()
+    loading.get_summary = lambda top=8: {"ready": False}
+
+    def ask(q, traffic=loading, water=None, extra=None):
+        return cs.chat(traffic, [{"role": "user", "content": q}], water=water, extra=extra)["reply"]
+
+    assert "กำลังโหลดข้อมูลจราจร" in ask("ตอนนี้ถนนไหนรถติดที่สุด")
+    assert "กำลังโหลดข้อมูลน้ำท่วม" in ask("น้ำท่วมกรุงเทพตรงไหนบ้าง")
+    assert ask("เชียงใหม่รถติดไหม") == "คำตอบจากโมเดล"            # other provinces have their own source
+    assert ask("แปลคำว่า hello") == "คำตอบจากโมเดล"
+    assert ask("ตอนนี้ถนนไหนรถติดที่สุด", traffic=_Traffic()) == "คำตอบจากโมเดล"
+    assert ask("น้ำท่วมกรุงเทพตรงไหนบ้าง", water=WATER) == "คำตอบจากโมเดล"
