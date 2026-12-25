@@ -21,4 +21,11 @@ describe('AvoidRoadsCard', () => {
     );
     expect(html).toContain('ช่วงที่มีข้อมูล 8.5 กม.');
   });
+
+  it.each([['clear', true], ['partial', true], ['confirmed', false], ['none', false]])('camera %s: one-side note %s', (state, shown) => {
+    const html = renderToStaticMarkup(
+      <AvoidRoadsCard summary={{ ready: true, congested: [{ name: 'Rama 4', level: 'ติดขัด', jam_km: 2.2, length_km: 5, camera: { state } }] }} />,
+    );
+    expect(html.includes('อาจติดฝั่งเดียว')).toBe(shown);
+  });
 });

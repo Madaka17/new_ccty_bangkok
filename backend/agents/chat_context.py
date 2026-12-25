@@ -85,7 +85,8 @@ def flow_th(flow):
 
 def _fmt_road(r):
     jam = f", ติดยาว {r.get('jam_km', r.get('red_km'))} กม." if r.get("jam_km", r.get("red_km")) else ""
-    return f"- {r['name']}: {flow_th(r.get('flow'))}{jam} (ช่วงที่มีข้อมูล {r['length_km']} กม.)"
+    one_side = ", กล้องบางจุดเห็นรถโล่ง อาจติดฝั่งเดียว" if jam and r.get("camera", {}).get("state") in ("clear", "partial") else ""
+    return f"- {r['name']}: {flow_th(r.get('flow'))}{jam}{one_side} (ช่วงที่มีข้อมูล {r['length_km']} กม.)"
 
 
 def _trend_th(hist):

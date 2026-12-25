@@ -535,9 +535,9 @@ class TrafficService:
             s = dict(self.summary)
             roads = s.get("roads", [])
             # Only roads that are actually slow; a long free-flowing road can still have the most red km
-            # Only continuous red stretches count as a jam, and a road whose fresh BMA cameras say it is free is dropped
-            congested = [r for r in roads if r["level"] != "โล่ง" and r.get("jam_km", 0) >= JAM_MIN_RUN_KM
-                         and r.get("camera", {}).get("state") != "clear"]
+            # Only continuous red stretches count as a jam. A free camera does not drop the road: it may face the free
+            # side of a road jammed one way, so readers get r["camera"]["state"] and say so instead
+            congested = [r for r in roads if r["level"] != "โล่ง" and r.get("jam_km", 0) >= JAM_MIN_RUN_KM]
             s["congested"] = sorted(congested, key=lambda r: (-r["jam_km"], r["flow"]))[:top]
             s["free_flow"] = sorted([r for r in roads if r["flow"] >= 85], key=lambda r: -r["length_km"])[:top]
             s["history"] = list(self.history)
