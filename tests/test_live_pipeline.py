@@ -2,7 +2,8 @@
 video time and the width cap. Pure logic: no threads, no network. The clock is a fake that the test moves."""
 import numpy as np
 
-from backend.vision.live_pipeline import BUFFER, FROZEN_S, SHOW, WAIT, FrameThinner, FrozenCheck, PlayerClock, shrink
+from backend.vision.live_pipeline import (BUFFER, FROZEN_S, SHOW, WAIT, FrameThinner, FrozenCheck, PlayerClock, buffer_for,
+                                          shrink)
 
 
 class FakeClock:
@@ -175,3 +176,23 @@ def test_frozen_check_a_new_picture_resets_the_clock():
     assert f.stuck(new, now=100.0 + FROZEN_S + 1) is False
     assert f.stuck(new, now=100.0 + FROZEN_S + 2) is False   # new picture seen just now: not stuck
     assert f.stuck(new, now=100.0 + 2 * FROZEN_S + 3) is True
+
+
+def test_a_slow_host_gets_the_longer_buffer():
+    assert buffer_for("https://camera1.iticfoundation.org/hls/cam.m3u8", 6.0) == (12.0, 4.0)
+
+
+def test_the_similar_named_fast_host_keeps_the_normal_buffer():
+    assert buffer_for("https://camerai1.iticfoundation.org/hls/cam.m3u8", 6.0) == (6.0, 1.0)
+
+
+def test_other_hosts_keep_the_normal_buffer():
+    assert buffer_for("https://example.com/cam.m3u8", 6.0) == (6.0, 1.0)
+
+
+def test_no_url_keeps_the_normal_buffer():
+    assert buffer_for(None, 6.0) == (6.0, 1.0)
+
+
+def test_a_larger_configured_buffer_is_kept_for_a_slow_host():
+    assert buffer_for("https://camera1.iticfoundation.org/hls/cam.m3u8", 20.0) == (20.0, 4.0)
