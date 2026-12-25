@@ -24,6 +24,16 @@ const ICONS = {
 };
 function icon(name, cls=''){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="${cls}">${ICONS[name]}</svg>`;}
 
+/* ============================= ESCAPING ============================= */
+// Text from a feed, the database or a form goes into innerHTML, bindPopup and bindTooltip through escHtml.
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Inside data-tip="..." the browser undoes one round of escaping and the tooltip is set as HTML, so it takes two.
+function escTip(s){ return escHtml(escHtml(s)); }
+// A feed's link: only http(s), never javascript:
+function escUrl(u){ return /^https?:\/\//i.test(u || '') ? escHtml(u) : '#'; }
+
 /* ============================= AUTH + API ============================= */
 // Path this page is served under: '' at http://localhost:5050/, '/enviro' on the public site, where
 // the Cloudflare Tunnel serves ENVIRO at /enviro next to BKK StreetSmart. Every API and WebSocket URL starts with it.
@@ -52,7 +62,7 @@ function showLogin(){
 function showApp(){
   document.getElementById('loginMask').hidden = true;
   document.getElementById('app').hidden = false;
-  document.getElementById('railUser').innerHTML = `<b>${AUTH.display_name}</b>${AUTH.role}`;
+  document.getElementById('railUser').innerHTML = `<b>${escHtml(AUTH.display_name)}</b>${escHtml(AUTH.role)}`;
   document.getElementById('logoutBtn').textContent = AUTH.token ? 'ออกจากระบบ' : 'เข้าสู่ระบบ';
   applyRolePermissions();
 }
@@ -205,7 +215,7 @@ document.addEventListener('change', e=>{
 });
 function showToast(title, sub, ok=true){
   const t = document.getElementById('toast');
-  t.innerHTML = `${icon(ok?'check':'warnTri')}<div><div class="tt">${title}</div><div class="ts">${sub}</div></div>`;
+  t.innerHTML = `${icon(ok?'check':'warnTri')}<div><div class="tt">${escHtml(title)}</div><div class="ts">${escHtml(sub)}</div></div>`;
   t.querySelector('svg').style.color = ok ? 'var(--status-good)' : 'var(--status-critical)';
   t.classList.add('show');
   clearTimeout(window.__toastTimer);

@@ -296,3 +296,23 @@ def test_photo_file_gone_during_the_check_answers_deleted(reports, monkeypatch):
     monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
     monkeypatch.setattr(ur.local_llm.default, "chat", lambda *a, **k: pytest.fail("model must not be asked"))
     assert reports._check(rid) == "deleted"
+
+
+def test_a_report_the_model_refuses_does_not_block_the_ones_behind_it(reports, monkeypatch):
+    for i in range(2):
+        reports.create(payload(note=f"น้ำท่วม {i}"))
+    monkeypatch.setattr(ur.local_llm.default, "enabled", lambda: True)
+    refused = ConnectionError("400 Client Error")
+    refused.response = type("R", (), {"status_code": 400})()
+    replies = iter([refused, '{"fit":true,"flood":true,"level":"severe"}'])
+
+    def chat(*a, **k):
+        r = next(replies)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(ur.local_llm.default, "chat", chat)
+    reports._retry_pending()
+    with reports._db() as conn:
+        assert sorted(r[0] for r in conn.execute("SELECT status FROM user_flood_reports")) == ["pending", "published"]

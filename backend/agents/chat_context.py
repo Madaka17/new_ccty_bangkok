@@ -286,7 +286,7 @@ def patrol_context(helmet, wrongway, violations):
     if h.get("today"):
         t = h["today"]
         lines.append(f"ตรวจหมวกกันน็อกจากกล้อง กทม. วันนี้: ตรวจ {t['captures']} ภาพ ไม่สวม {t['no_helmet']} สวม {t['helmet']} "
-                     f"ไม่ชัด {t['unclear']} รอตรวจ {t['pending']} (สะสมไม่สวมทั้งหมด {h.get('total_no_helmet')})")
+                     f"ไม่ชัด {t['unclear']} AI ไม่ได้ตรวจ {t.get('unchecked', 0)} รอตรวจ {t['pending']} (สะสมไม่สวมทั้งหมด {h.get('total_no_helmet')})")
     for r in (helmet or {}).get("recent") or []:
         lines.append(f"  - [{_hhmm(r.get('ts'))}] ไม่สวมหมวก {r.get('title')} เขต{r.get('district')}")
     w = (wrongway or {}).get("status") or {}

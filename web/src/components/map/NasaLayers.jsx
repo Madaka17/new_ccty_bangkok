@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import { fetchNasaEvents, fetchNasaFires } from '../../lib/api.js';
 import { LayerGroup } from './LayerGroup.jsx';
+import { esc } from './markers.js';
 import { nasaEventLine } from './nasaText.js';
 
 export function useNasaLayers(mapRef, isActive) {
@@ -73,7 +74,7 @@ export function useNasaLayers(mapRef, isActive) {
           const p = ev.features[0].properties;
           const when = new Date(p.ts * 1000).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
           new maplibregl.Popup({ maxWidth: '260px' }).setLngLat(ev.lngLat).setHTML(
-            `<div style="font-size:13px;line-height:1.45"><b>จุดความร้อนจากดาวเทียม</b><br>${p.province ? `จ.${p.province}` : 'นอกประเทศไทย'} · ${when} น.<br>` +
+            `<div style="font-size:13px;line-height:1.45"><b>จุดความร้อนจากดาวเทียม</b><br>${p.province ? `จ.${esc(p.province)}` : 'นอกประเทศไทย'} · ${when} น.<br>` +
             `ความแรงของไฟ ${p.frp} MW${p.frp >= 20 ? ' (ไฟแรง)' : p.frp >= 5 ? ' (ปานกลาง)' : ' (เล็ก)'} · ความมั่นใจ${p.conf === 'h' ? 'สูง' : 'ปกติ'}<br>` +
             '<span style="color:#64748b;font-size:11px">NASA FIRMS (VIIRS) · อาจเป็นไฟป่า การเผาในไร่ หรือโรงงาน</span></div>'
           ).addTo(map);
@@ -82,8 +83,8 @@ export function useNasaLayers(mapRef, isActive) {
           const e = (nasaEventsRef.current?.items || []).find((x) => x.id === ev.features[0].properties.id);
           if (!e) return;
           new maplibregl.Popup({ maxWidth: '280px' }).setLngLat(ev.lngLat).setHTML(
-            `<div style="font-size:13px;line-height:1.45"><b>${e.kind_th}: ${e.title}</b><br>${nasaEventLine(e)}` +
-            (e.link ? `<br><a href="${e.link}" target="_blank" rel="noopener" style="color:#2563eb">ที่มาของข้อมูล</a>` : '') +
+            `<div style="font-size:13px;line-height:1.45"><b>${esc(e.kind_th)}: ${esc(e.title)}</b><br>${esc(nasaEventLine(e))}` +
+            (/^https?:\/\//.test(e.link || '') ? `<br><a href="${esc(e.link)}" target="_blank" rel="noopener" style="color:#2563eb">ที่มาของข้อมูล</a>` : '') +
             '<br><span style="color:#64748b;font-size:11px">NASA EONET</span></div>'
           ).addTo(map);
         });

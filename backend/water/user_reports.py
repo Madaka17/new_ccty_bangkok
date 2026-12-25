@@ -85,6 +85,12 @@ def report_locations():
     return {name: sorted(districts, key=lambda d: d["name"]) for name, districts in sorted(provinces.items())}
 
 
+def _this_report_only(e):
+    """True when the model is up but cannot take this one report: the reports behind it can still be checked."""
+    code = getattr(getattr(e, "response", None), "status_code", None)
+    return code in (400, 413, 422) or isinstance(e, local_llm.ContextTooLong) or "empty reply" in str(e)
+
+
 class UserReports:
     def __init__(self):
         self.lock = threading.Lock()
@@ -209,7 +215,7 @@ class UserReports:
     # ------------------------------------------------------------ check
     def _check(self, rid):
         """Ask the model about a pending report. Returns the new status: pending when the model did not answer,
-        unreadable when it answered with text that is no JSON object (the report stays pending)."""
+        unreadable when it answered with text that is no JSON object, or refused only this report (it stays pending)."""
         with self._db() as conn:
             row = conn.execute("SELECT * FROM user_flood_reports WHERE id = ?", (rid,)).fetchone()
         if not row or row["status"] != "pending":
@@ -239,7 +245,7 @@ class UserReports:
                 text = local_llm.default.chat(messages, max_tokens=200, temperature=0.1, timeout=AGENT_TIMEOUT)
         except Exception as e:  # noqa: BLE001 - endpoint busy or down: the worker tries again
             log.warning(f"check of {rid} failed: {type(e).__name__}: {str(e)[:120]}")
-            return "pending"
+            return "unreadable" if _this_report_only(e) else "pending"
         try:
             v = local_llm.json_object(text)
         except ValueError as e:

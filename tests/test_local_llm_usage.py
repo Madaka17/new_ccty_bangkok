@@ -148,3 +148,13 @@ def test_nvapi_key_in_429_body_is_not_logged(monkeypatch, llm, capsys):
         local_llm.Client().chat([{"role": "user", "content": "hi"}])
     out = capsys.readouterr().out
     assert "SECRET123abc" not in out and "XYZ789" not in out and "<key>" in out
+
+
+def test_the_wait_after_a_429_does_not_hold_the_slot(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k-slot")
+    _answers(monkeypatch, 429, 200)
+    client = local_llm.Client()
+    free = []
+    monkeypatch.setattr(local_llm.time, "sleep", lambda s: free.append(local_llm._slot(client.url, "k-slot")._value))
+    assert client.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert free == [local_llm.MAX_PARALLEL]

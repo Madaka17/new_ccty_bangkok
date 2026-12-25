@@ -46,7 +46,7 @@ def prune(keep_days):
         n = conn.execute(f'DELETE FROM {table} WHERE {col} < ?', (cutoff,)).rowcount
         conn.commit()
         print(f'[backup] {table}: deleted {n} rows older than {keep_days} days')
-    # routine helmet checks (helmet / unclear / error) older than 7 days; no_helmet stays
+    # routine helmet checks (helmet / unclear / unchecked / error) older than 7 days; no_helmet stays
     n = conn.execute("DELETE FROM helmet_checks WHERE verdict != 'no_helmet' AND ts < ?", (int(time.time() - 7 * 86400),)).rowcount
     conn.commit()
     print(f'[backup] helmet_checks: deleted {n} routine rows older than 7 days')

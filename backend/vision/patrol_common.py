@@ -17,6 +17,7 @@ from backend.core.log import get_logger
 
 AGENT_BACKOFF_S = 600             # after a 402/401 (credits / key) from the agent: no calls for this long
 RATE_BACKOFF_S = 60               # after a 429 (per-minute rate limit): short pause
+DOWN_BACKOFF_S = 120              # after a 5xx, a timeout or a refused connection: the endpoint is down
 PENDING_RETRY_S = 300             # how often pending checks are offered to the agent again
 CACHE_KEEP_H = 48
 
@@ -184,17 +185,29 @@ class Patrol:
             return "AI ตรวจซ้ำพักชั่วคราว: " + self.agent_error["message"]
         return "ใช้ AI ตรวจซ้ำครบโควตาชั่วโมงนี้แล้ว"
 
+    def _agent_down(self, now):
+        """The agent's trouble for the system alert: while paused, and between pauses when it failed twice or more in
+        a row. status()'s agent_error clears after each pause, which would restart the alert's debounce every time."""
+        err = self.agent_error
+        return err["message"] if err and (self._paused(now) or err.get("n", 1) >= 2) else None
+
     def _note_agent_error(self, msg, now):
-        """Pause the agent after its failure. Returns 'rate' (429), 'quota' (402 / 401 / 400 / credits / key) or None;
+        """Pause the agent after its failure. Returns 'rate' (429), 'quota' (402 / 401 / 400 / credits / key), 'down'
+        (anything else: 5xx, timeout, no connection) or None for an empty reply, which is about one picture only;
         the caller writes the log line, which differs per patrol."""
+        if "empty reply" in msg:
+            return None
+        # failed rounds in a row (a reply sets agent_error to None): the workers' calls that fail together are one round
+        n = (self.agent_error or {}).get("n", 0) + (0 if self._paused(now) else 1)
         if "429" in msg or "RATE_LIMIT" in msg:
-            self.agent_error = {"ts": now, "message": "เรียกใช้ถี่เกินไป", "for": RATE_BACKOFF_S}
+            self.agent_error = {"ts": now, "message": "เรียกใช้ถี่เกินไป", "for": RATE_BACKOFF_S, "n": n}
             return "rate"
         if any(k in msg for k in ("402", "401", "400", "RESOURCE_EXHAUSTED", "credits", "API key")):
             short = "โควตา AI หมด" if ("402" in msg or "credits" in msg or "RESOURCE_EXHAUSTED" in msg) else "ตั้งค่า AI ไม่ถูกต้อง"
-            self.agent_error = {"ts": now, "message": short, "for": AGENT_BACKOFF_S}
+            self.agent_error = {"ts": now, "message": short, "for": AGENT_BACKOFF_S, "n": n}
             return "quota"
-        return None
+        self.agent_error = {"ts": now, "message": "AI ไม่ตอบ", "for": DOWN_BACKOFF_S, "n": n}
+        return "down"
 
     def _worker(self):
         while True:
@@ -282,11 +295,11 @@ class Patrol:
             time.sleep(PENDING_RETRY_S)
 
     def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
-        """Re-run checks without a firm verdict (unclear / error / pending) through the agent or the local detector, one after another."""
+        """Re-run checks without a firm verdict (unclear / unchecked / error / pending) through the agent or the local detector, one after another."""
         with self.lock:
             conn = self._db()
             ids = [r["id"] for r in conn.execute(
-                f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','error','pending') ORDER BY ts DESC LIMIT ?",
+                f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','unchecked','error','pending') ORDER BY ts DESC LIMIT ?",
                 (int(time.time() - hours * 3600), limit))]
             conn.close()
         ids = [i for i in ids if os.path.exists(self.evidence_path(i))]
@@ -337,6 +350,7 @@ class Patrol:
             "archive_dir": self.archive_dir, "archive_ok": os.path.isdir(os.path.dirname(self.archive_dir.rstrip("/\\"))),
             "calls_last_hour": self._budget.used(now), "calls_per_hour_max": self._budget.limit, "queue": self._queue.qsize(),
             "agent_error": (self.agent_error["message"] if self._paused(now) else None),
+            "agent_down": self._agent_down(now),
             "last_check": self.last_check, "cooldown_s": self.cooldown, "per_camera": self.per_camera,
             "today": {"captures": sum(today.values()), "pending": today.get("pending", 0),
                       **{v: today.get(v, 0) for v in self.today_verdicts},

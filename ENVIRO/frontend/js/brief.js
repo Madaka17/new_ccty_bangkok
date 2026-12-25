@@ -3,9 +3,6 @@
 /* ============================= AI EARTHQUAKE BRIEF ============================= */
 // Written server-side (server/quake_brief.py) from the live catalogs. The AI's text and the feeds' place
 // names are escaped before they go into the page.
-function escHtml(s){
-  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
 function briefCoords(e){
   return `${Math.abs(e.lat).toFixed(2)}°${e.lat>=0?'N':'S'} ${Math.abs(e.lng).toFixed(2)}°${e.lng>=0?'E':'W'}`;
 }

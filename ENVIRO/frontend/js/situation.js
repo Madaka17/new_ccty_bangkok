@@ -553,7 +553,7 @@ function stopRealQuakeView(){
 function paintRealQuakeOverlay(ev, you){
   if(!leafletMap || !mapLayer) return null;
   realQuakeEpicenterMarker = L.marker([ev.lat, ev.lng], {icon: epicenterIcon()})
-    .bindPopup(`<b>เหตุการณ์จริง</b><br>M${ev.magnitude!=null?ev.magnitude.toFixed(1):'?'} ลึก ${ev.depth} กม.<br>${ev.place}`)
+    .bindPopup(`<b>เหตุการณ์จริง</b><br>M${ev.magnitude!=null?ev.magnitude.toFixed(1):'?'} ลึก ${ev.depth} กม.<br>${escHtml(ev.place)}`)
     .addTo(mapLayer);
   const originMs = new Date(ev.ts).getTime();
   const elapsedNowSec = Math.max(0, (Date.now() - originMs) / 1000);
@@ -777,7 +777,7 @@ function paintMap(data){
 
   data.faults.forEach(f=>{
     L.polyline([[f.lat1,f.lng1],[f.lat2,f.lng2]], {color:'#ec835a', weight:2.5, dashArray:'2 6', opacity:.85})
-      .bindPopup(`<b>${f.name}</b><br>${f.region} · แนวรอยเลื่อนมีพลังของไทย (เส้นทางเป็นการประมาณเชิงพื้นที่)`)
+      .bindPopup(`<b>${escHtml(f.name)}</b><br>${escHtml(f.region)} · แนวรอยเลื่อนมีพลังของไทย (เส้นทางเป็นการประมาณเชิงพื้นที่)`)
       .addTo(mapLayer);
   });
 
@@ -788,14 +788,14 @@ function paintMap(data){
     const c = s.status==='online' ? '#5fe05f' : '#63a4ee';
     L.circleMarker([s.lat,s.lng], {
       radius:6, color:c, weight:1.5, fillColor:c, fillOpacity:.9,
-    }).bindPopup(`<b>${s.id}</b><br>${s.region} · ${s.status==='online'?'ออนไลน์':'ออฟไลน์'} (สถานีจำลองของ ENVIRO)`).addTo(mapLayer);
+    }).bindPopup(`<b>${escHtml(s.id)}</b><br>${escHtml(s.region)} · ${s.status==='online'?'ออนไลน์':'ออฟไลน์'} (สถานีจำลองของ ENVIRO)`).addTo(mapLayer);
   });
 
   const ev = data.event;
   const you = resolveYouLocation(data);
   if(ev){
     L.marker([ev.lat, ev.lng], {icon: epicenterIcon()})
-      .bindPopup(`<b>${ev.id}</b><br>ศูนย์กลาง M${ev.magnitude} ลึก ${ev.depth} กม.<br>${ev.place}<br><span style="color:var(--ink-note);">เหตุการณ์จำลองของ ENVIRO</span>`)
+      .bindPopup(`<b>${escHtml(ev.id)}</b><br>ศูนย์กลาง M${ev.magnitude} ลึก ${ev.depth} กม.<br>${escHtml(ev.place)}<br><span style="color:var(--ink-note);">เหตุการณ์จำลองของ ENVIRO</span>`)
       .addTo(mapLayer);
     startRipple(ev, data.vp_km_s, data.vs_km_s, you ? you.lat : null, you ? you.lng : null);
     autoFitMapToEvent(ev, you);
@@ -804,7 +804,7 @@ function paintMap(data){
     if(data.pending_quake){
       const q = data.pending_quake;
       L.circleMarker([q.lat,q.lng], {radius:8, color:'#fab219', weight:2, fillColor:'#fab219', fillOpacity:.35, dashArray:'3 3'})
-        .bindPopup(`<b>จุดเฝ้าระวังปัจจุบัน</b><br>${q.place}<br>${q.fault}`)
+        .bindPopup(`<b>จุดเฝ้าระวังปัจจุบัน</b><br>${escHtml(q.place)}<br>${escHtml(q.fault)}`)
         .addTo(mapLayer);
     }
   }
@@ -817,10 +817,10 @@ function paintMap(data){
     const youLevel = ev ? computeYouLevelForEvent(ev) : null;
     const pinColor = youLevel ? levelPillStyle(youLevel.level)[1] : null;
     const levelLine = youLevel
-      ? `<br><b style="color:${pinColor};">MMI ${youLevel.predicted_mmi_roman} · ระดับแจ้งเตือน ${youLevel.level} (${youLevel.level_name})</b>`
+      ? `<br><b style="color:${pinColor};">MMI ${youLevel.predicted_mmi_roman} · ระดับแจ้งเตือน ${youLevel.level} (${escHtml(youLevel.level_name)})</b>`
       : '';
     L.marker([you.lat, you.lng], {icon: youPinIcon(pinColor), zIndexOffset: 1000})
-      .bindPopup(`<b>ตำแหน่งของคุณ</b><br>${you.region}${levelLine}`)
+      .bindPopup(`<b>ตำแหน่งของคุณ</b><br>${escHtml(you.region)}${levelLine}`)
       .addTo(mapLayer);
   }
 
@@ -949,7 +949,7 @@ function nowCardsMarkup(brief, tsunami){
   const near = f ? f.near.slice().sort((a, b) => (b.time_ms || 0) - (a.time_ms || 0)).slice(0, 5) : [];
   const quakes = !f ? '<p>ยังโหลดข้อมูลแผ่นดินไหวไม่ได้ ลองใหม่อีกครั้งภายหลัง</p>'
     : !near.length ? `<p>${days} วันที่ผ่านมา ไม่มีแผ่นดินไหวใกล้ประเทศไทย</p>`
-    : near.map(e => `<button type="button" class="now-quake" onclick="focusRealQuake(${Number(e.lat)},${Number(e.lng)})">
+    : near.map(e => `<button type="button" class="now-quake" data-quake-at="${Number(e.lat)},${Number(e.lng)}">
         <span class="now-mag tabular" style="background:${magColor(e.magnitude)};">M${Number(e.magnitude).toFixed(1)}</span>
         <span><b>${escHtml(e.place)}</b>
           <small>${escHtml(nowQuakeTime(e))} · ห่างไทย ${Number(e.dist_th_km).toLocaleString()} กม. (ใกล้${escHtml(e.nearest_province)})</small>
@@ -969,7 +969,7 @@ function nowCardsMarkup(brief, tsunami){
   // 3. Tsunami
   let tsu = '';
   if(tsunami){
-    const links = tsunami.official.map(o => `<a href="${o.url}" target="_blank" rel="noopener">${escHtml(o.name)}</a>`).join(' · ');
+    const links = tsunami.official.map(o => `<a href="${escUrl(o.url)}" target="_blank" rel="noopener">${escHtml(o.name)}</a>`).join(' · ');
     tsu = tsunami.status === 'watch'
       ? `<div class="now-card watch"><h4>${icon('warnTri')} สึนามิ: เฝ้าระวัง</h4>
           ${tsunami.events.map(q => `<p>มีแผ่นดินไหว M${Number(q.magnitude).toFixed(1)} ใต้${escHtml(q.sea)} (${escHtml(q.place || '')}) เมื่อ ${escHtml(nowQuakeTime(q))}</p>`).join('')}
@@ -987,7 +987,7 @@ function nowCardsMarkup(brief, tsunami){
 // 4. What to do: outside #nowCards, and drawn open again after each repaint if the viewer opened it
 let nowGuideOpen = false;
 function nowGuideHtml(){
-  return `<div class="now-card"><details${nowGuideOpen ? ' open' : ''} ontoggle="nowGuideOpen = this.open">
+  return `<div class="now-card"><details${nowGuideOpen ? ' open' : ''} id="nowGuide">
       <summary>ทำอย่างไรเมื่อเกิดแผ่นดินไหว</summary>
       <b>เตรียมไว้ก่อน</b>
       <ul><li>ยึดตู้ ชั้นวางของสูง และของหนักไว้กับผนัง</li><li>รู้ไว้ว่าในบ้านและที่ทำงาน ตรงไหนหลบได้ เช่น ใต้โต๊ะที่แข็งแรง</li>
@@ -1275,8 +1275,8 @@ async function paintSituation(){
       <div style="margin-left:auto;text-align:right;">
         <div style="font-size:13.5px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em;">ขนาดเหตุการณ์ (Mw)</div>
         <div class="tabular" style="font-size:25px;font-weight:700;font-family:var(--font-display);">M${ev.magnitude_estimate ?? ev.magnitude}</div>
-        <span class="badge ${ev.confidence_tier>=4?'good':ev.confidence_tier>=3?'watch':'neutral'}">ความเชื่อมั่น AI ${ev.confidence_label} · ยืนยันแล้ว ${ev.stations_triggered} สถานี</span>
-        ${ev.external_match ? `<div style="margin-top:6px;"><span class="badge good" title="${ev.external_match.place || ''}${ev.external_match.magnitude!=null?' · M'+ev.external_match.magnitude:''}">${icon('check')} ยืนยันจาก ${ev.external_match.source} (~${ev.external_match.dist_km} กม.)</span></div>` : ''}
+        <span class="badge ${ev.confidence_tier>=4?'good':ev.confidence_tier>=3?'watch':'neutral'}">ความเชื่อมั่น AI ${escHtml(ev.confidence_label)} · ยืนยันแล้ว ${ev.stations_triggered} สถานี</span>
+        ${ev.external_match ? `<div style="margin-top:6px;"><span class="badge good" title="${escHtml(ev.external_match.place || '')}${ev.external_match.magnitude!=null?' · M'+ev.external_match.magnitude:''}">${icon('check')} ยืนยันจาก ${escHtml(ev.external_match.source)} (~${ev.external_match.dist_km} กม.)</span></div>` : ''}
       </div>
     </div>
     <div id="levelGuidancePanel" style="margin-top:2px;"></div>
@@ -1292,8 +1292,8 @@ async function paintSituation(){
     </div>
     `}
     <table class="data-table kv-stack">
-      <tr><td>รหัสเหตุการณ์</td><td class="strong tabular">${ev.id}</td></tr>
-      <tr><td>ตำแหน่งศูนย์กลาง</td><td class="strong">${ev.place}</td></tr>
+      <tr><td>รหัสเหตุการณ์</td><td class="strong tabular">${escHtml(ev.id)}</td></tr>
+      <tr><td>ตำแหน่งศูนย์กลาง</td><td class="strong">${escHtml(ev.place)}</td></tr>
       <tr><td>ความลึก</td><td class="strong tabular">${ev.depth} กม.</td></tr>
       <tr><td>ความรุนแรงที่ศูนย์กลาง (MMI)</td><td class="strong tabular">${ev.mmi_epicenter}</td></tr>
       <tr><td>PGA ที่สถานีใกล้ที่สุด</td><td class="strong tabular">${ev.pga_gal} Gal</td></tr>
@@ -1318,11 +1318,11 @@ async function paintSituation(){
     <div class="stat-tile"><span class="label">เวลาตอบสนองล่าสุด</span><span class="value tabular" style="font-size:23px;">${respMs!=null? respMs : '–'}<small>ms</small></span></div>`;
 
   document.getElementById('citiesTbody').innerHTML = data.cities.map(c=>`<tr>
-      <td class="strong">${c.name}${youCityBadge(c)}</td>
+      <td class="strong">${escHtml(c.name)}${youCityBadge(c)}</td>
       <td class="tabular">${c.dist_km.toLocaleString()} กม.</td>
-      <td class="tabular" data-p-city="${c.name}">${c.p_arrived? 'มาถึงแล้ว': fmtTime(c.p_remaining_sec)}</td>
-      <td class="tabular" data-s-city="${c.name}">${c.s_arrived? 'มาถึงแล้ว': fmtTime(c.s_remaining_sec)}</td>
-      <td>${c.mmi_label}</td>
+      <td class="tabular" data-p-city="${escHtml(c.name)}">${c.p_arrived? 'มาถึงแล้ว': fmtTime(c.p_remaining_sec)}</td>
+      <td class="tabular" data-s-city="${escHtml(c.name)}">${c.s_arrived? 'มาถึงแล้ว': fmtTime(c.s_remaining_sec)}</td>
+      <td>${escHtml(c.mmi_label)}</td>
     </tr>`).join('');
 
   paintMap(data);

@@ -116,7 +116,7 @@ def health_body(trusted=False):
         "scan": {"cycle": scan.get("cycle_count"), "age_s": scan_age, "running": scan.get("is_scanning"), "ok": scan_ok},
         "bma_source": scan.get("source"),
         "ai_fps": detector.get_stats().get("fps"),
-        "helmet": {"agent": hs.get("agent"), "agent_error": hs.get("agent_error"), "queue": hs.get("queue")},
+        "helmet": {"agent": hs.get("agent"), "agent_error": hs.get("agent_down"), "queue": hs.get("queue")},
         "wrongway": {"enabled": wrongway.enabled(), "queue": wrongway._queue.qsize()},
         "gpu": gpu, "data_disk": data_disk,
         "db_mb": round(os.path.getsize(os.path.join(DATA_DIR, "vehicle_counts.db")) / 2**20, 1),

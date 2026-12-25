@@ -31,20 +31,20 @@ async function renderAnalysis(){
   const heat = [];
   for(let i=0;i<nCorr;i++) for(let j=0;j<nCorr;j++){
     const v = corr.matrix[i][j];
-    heat.push(`<g class="hoverable" data-tip="<div class='tt'>${corr.stations[i]} × ${corr.stations[j]}</div><div class='ts'>สหสัมพันธ์ ${v.toFixed(2)}</div>">
+    heat.push(`<g class="hoverable" data-tip="<div class='tt'>${escTip(corr.stations[i])} × ${escTip(corr.stations[j])}</div><div class='ts'>สหสัมพันธ์ ${v.toFixed(2)}</div>">
       <rect x="${j*cellSize}" y="${i*cellSize}" width="${cellSize-3}" height="${cellSize-3}" rx="4" fill="${seqColor((v+1)/2)}"/>
       <text x="${j*cellSize+(cellSize-3)/2}" y="${i*cellSize+(cellSize-3)/2+4}" text-anchor="middle" font-size="11" class="heat-num${v>0.5?' hi':''}">${v.toFixed(2)}</text>
     </g>`);
   }
-  const corrLabelsTop = corr.stations.map((n,i)=>`<text x="${i*cellSize+(cellSize-3)/2}" y="-8" text-anchor="middle" font-size="9">${n}</text>`).join('');
-  const corrLabelsLeft = corr.stations.map((n,i)=>`<text x="-8" y="${i*cellSize+(cellSize-3)/2+4}" text-anchor="end" font-size="9">${n}</text>`).join('');
+  const corrLabelsTop = corr.stations.map((n,i)=>`<text x="${i*cellSize+(cellSize-3)/2}" y="-8" text-anchor="middle" font-size="9">${escHtml(n)}</text>`).join('');
+  const corrLabelsLeft = corr.stations.map((n,i)=>`<text x="-8" y="${i*cellSize+(cellSize-3)/2+4}" text-anchor="end" font-size="9">${escHtml(n)}</text>`).join('');
 
   const riskMax = 100;
   const riskRows = risk.map(r=>`
     <div style="display:flex;align-items:center;gap:10px;">
-      <span style="width:150px;font-size:15.5px;color:var(--ink-secondary);">${r.region}</span>
+      <span style="width:150px;font-size:15.5px;color:var(--ink-secondary);">${escHtml(r.region)}</span>
       <div style="flex:1;background:var(--surface-2);border-radius:6px;height:15px;">
-        <div class="hoverable" data-tip="<div class='tt'>${r.region}</div><div class='ts'>คะแนนความเสี่ยง ${r.score}/100</div>" style="width:${(r.score/riskMax)*100}%;height:100%;background:${seqColor(r.score/100)};border-radius:6px;"></div>
+        <div class="hoverable" data-tip="<div class='tt'>${escTip(r.region)}</div><div class='ts'>คะแนนความเสี่ยง ${r.score}/100</div>" style="width:${(r.score/riskMax)*100}%;height:100%;background:${seqColor(r.score/100)};border-radius:6px;"></div>
       </div>
       <span class="tabular" style="width:32px;text-align:right;font-size:15.5px;color:var(--ink-primary);">${r.score}</span>
     </div>`).join('');
@@ -56,7 +56,7 @@ async function renderAnalysis(){
     </div>
     <div class="grid grid-2">
       <div class="panel">
-        <div class="panel-head"><h3>อัตราส่วน STA/LTA</h3><span class="hint">สถานี ${stalta.station_id} · เกณฑ์ทริกเกอร์ = ${stalta.threshold}</span></div>
+        <div class="panel-head"><h3>อัตราส่วน STA/LTA</h3><span class="hint">สถานี ${escHtml(stalta.station_id)} · เกณฑ์ทริกเกอร์ = ${stalta.threshold}</span></div>
         <svg class="chart" viewBox="0 0 ${W} ${H+16}" preserveAspectRatio="none" style="width:100%;height:${H+16}px;">
           <line class="grid-line" x1="0" y1="${threshY.toFixed(1)}" x2="${W}" y2="${threshY.toFixed(1)}" stroke-width="1" stroke-dasharray="4 4"/>
           <text x="${W-4}" y="${(threshY-4).toFixed(1)}" text-anchor="end" font-size="9">threshold ${stalta.threshold}</text>
@@ -66,7 +66,7 @@ async function renderAnalysis(){
         </svg>
       </div>
       <div class="panel">
-        <div class="panel-head"><h3>รูปคลื่นดิบ (Raw Waveform)</h3><span class="hint">สถานี ${wf.station_id} · แกน E–W</span></div>
+        <div class="panel-head"><h3>รูปคลื่นดิบ (Raw Waveform)</h3><span class="hint">สถานี ${escHtml(wf.station_id)} · แกน E–W</span></div>
         ${waveSvg(wf.axes.ew,'var(--series-enviro)',110,'แอมพลิจูด (g)')}
       </div>
       <div class="panel">

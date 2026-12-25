@@ -33,3 +33,11 @@ def test_a_late_source_gives_its_last_answer_and_a_failed_one_none():
     release.set()
     chat_sources.gather((("t_again", lambda: 1),), seconds=5)
     assert chat_sources.gather((("t_again", _boom),), seconds=5) == {}
+
+
+def test_a_late_source_does_not_give_an_answer_older_than_the_limit(monkeypatch):
+    chat_sources.gather((("t_old", lambda: "old"),), seconds=5)
+    monkeypatch.setattr(chat_sources, "MAX_AGE_SECONDS", -1)
+    release = threading.Event()
+    assert chat_sources.gather((("t_old", lambda: release.wait(10)),), seconds=0.1) == {}
+    release.set()

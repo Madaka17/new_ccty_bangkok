@@ -15,6 +15,20 @@ from .simulator import Simulator, run_forever
 from .ws import register_ws, broadcast
 from .routes import auth_routes, situation, warning, stations, analysis, compare, admin, world, nodes
 
+# The page runs only its own js/ files and Leaflet: text that slips into the page as HTML cannot run as script.
+# Leaflet by its full path, because unpkg.com serves every npm package.
+CSP = "; ".join((
+    "default-src 'self'",
+    "script-src 'self' https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' https: data:",
+    "connect-src 'self' ws: wss:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+))
+
 FRONTEND_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
 
 _stop_event = threading.Event()
@@ -68,6 +82,12 @@ def create_app():
             return jsonify({"error": "invalid_body"}), 400
         if not isinstance(body, (dict, type(None))):
             return jsonify({"error": "invalid_body"}), 400
+
+    @app.after_request
+    def _security_headers(response):
+        response.headers.setdefault("Content-Security-Policy", CSP)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        return response
 
     register_ws(app, lambda: app.config["SIMULATOR"])
     app.wsgi_app = _StripPrefix(app.wsgi_app, "/enviro")
