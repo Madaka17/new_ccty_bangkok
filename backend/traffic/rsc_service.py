@@ -22,7 +22,6 @@ import re
 from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
 import os
-import ssl
 import sqlite3
 import threading
 import time
@@ -34,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.core.log import get_logger
+from backend.core.tls import extra_ca_context
 
 log = get_logger("RSC")
 CACHE_DIR = os.path.join(DATA_DIR, "cache", "rsc")
@@ -56,11 +56,6 @@ RISK_EVERY_S = 6 * 3600        # camera risk rebuild
 RISK_RETRY_S = 600             # after a failed rebuild
 FETCH_WORKERS = 4
 
-# thairsc.com serves a certificate chain that Python cannot verify; the data is public
-_SSL_CTX = ssl.create_default_context()
-_SSL_CTX.check_hostname = False
-_SSL_CTX.verify_mode = ssl.CERT_NONE
-
 
 # ---------------------------------------------------------------- http
 def _post(url, params=None, timeout=60):
@@ -70,13 +65,13 @@ def _post(url, params=None, timeout=60):
         "Content-Type": "application/x-www-form-urlencoded",
         "Accept": "application/json",
     })
-    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=extra_ca_context()) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 def _get(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=extra_ca_context()) as r:
         return json.loads(r.read().decode("utf-8"))
 
 

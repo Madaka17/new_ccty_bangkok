@@ -10,7 +10,7 @@ const TABS = [
   { id: 'captures', label: 'มอเตอร์ไซค์ที่ถ่ายได้' },
   { id: 'cameras', label: 'กล้องทุกตัว' },
 ];
-const VERDICT_TONE = { no_helmet: 'red', helmet: 'green', pending: 'blue', unclear: 'neutral', error: 'yellow' };
+const VERDICT_TONE = { no_helmet: 'red', helmet: 'green', pending: 'blue', unclear: 'neutral', unchecked: 'neutral', error: 'yellow' };
 const LEVEL = { online: { tone: 'green', label: 'ใช้งานได้' }, offline: { tone: 'neutral', label: 'ไม่มีภาพ' }, unknown: { tone: 'neutral', label: 'รอตรวจ' } };
 
 // Helmet patrol over all 574 BMA cameras: every motorcycle the scanner sees is cropped, a vision
@@ -145,7 +145,7 @@ export default function HelmetPage({ isActive, onToast }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <StatTile label="มอเตอร์ไซค์ที่ถ่ายได้วันนี้" value={fmtNum(t.captures)} sub={`รอตรวจ ${fmtNum(t.pending ?? 0)} คัน`} loading={!status} />
         <StatTile label="ไม่สวมหมวกวันนี้" value={fmtNum(t.no_helmet)} tone="red" sub={`สะสมทั้งหมด ${fmtNum(status?.total_no_helmet)} คัน`} loading={!status} />
-        <StatTile label="สวมหมวก" value={fmtNum(t.helmet)} tone="green" sub={`มองไม่ชัด ${fmtNum(t.unclear ?? 0)}`} loading={!status} />
+        <StatTile label="สวมหมวก" value={fmtNum(t.helmet)} tone="green" sub={`มองไม่ชัด ${fmtNum(t.unclear ?? 0)} · AI ไม่ได้ตรวจ ${fmtNum(t.unchecked ?? 0)}`} loading={!status} />
         <StatTile label="ตรวจล่าสุด" value={status?.last_check ? fmtTime(status.last_check) : '–'} sub={status ? `รอตรวจ ${status.queue} ภาพ` : ''} loading={!status} />
       </div>
 

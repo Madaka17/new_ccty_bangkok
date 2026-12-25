@@ -165,6 +165,14 @@ def test_chunked_chat_body_over_limit_refused(monkeypatch, tmp_path, no_rate_lim
     assert r.status_code == 413
 
 
+def test_chunked_flood_report_over_limit_refused(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    monkeypatch.setattr(access_guard, "USER_REPORT_MAX_BODY", 1000)
+    r = c.post("/api/flood/user-reports", content=_chunked(1001),
+               headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 413
+
+
 def test_chunked_telemetry_body_over_limit_refused(monkeypatch, tmp_path, no_rate_limit):
     c = _visitor(monkeypatch, tmp_path)
     r = c.post("/api/telemetry/view", content=_chunked(access_guard.TELEMETRY_MAX_BODY + 1),

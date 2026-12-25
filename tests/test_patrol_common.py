@@ -355,14 +355,14 @@ def test_helmet_status_shape_and_values(tmp_path, monkeypatch):
     p._insert(("h-b", now, "c1", "Cam A", "Dusit", "[1,2,3,4]", "no_helmet", "local", 1, 1, 0.9, "n", "a.jpg"))
     s = p.status()
     assert set(s) == {"updated", "enabled", "agent", "agent_model", "local_detector", "archive_dir", "archive_ok",
-                      "calls_last_hour", "calls_per_hour_max", "queue", "agent_error", "last_check", "cooldown_s",
+                      "calls_last_hour", "calls_per_hour_max", "queue", "agent_error", "agent_down", "last_check", "cooldown_s",
                       "per_camera", "min_box_h", "today", "total_no_helmet"}
     assert {k: v for k, v in s.items() if k != "updated"} == {
         "enabled": False, "agent": "off", "agent_model": None, "local_detector": None,
         "archive_dir": str(tmp_path / "arch"), "archive_ok": True, "calls_last_hour": 0,
-        "calls_per_hour_max": hs.MAX_PER_HOUR, "queue": 0, "agent_error": None, "last_check": 0,
+        "calls_per_hour_max": hs.MAX_PER_HOUR, "queue": 0, "agent_error": None, "agent_down": None, "last_check": 0,
         "cooldown_s": hs.COOLDOWN, "per_camera": hs.PER_CAM, "min_box_h": hs.MIN_BOX_H,
-        "today": {"captures": 2, "pending": 1, "helmet": 0, "no_helmet": 1, "unclear": 0},
+        "today": {"captures": 2, "pending": 1, "helmet": 0, "no_helmet": 1, "unchecked": 0, "unclear": 0},
         "total_no_helmet": 1}
 
 
@@ -374,13 +374,13 @@ def test_wrongway_status_shape_and_values(tmp_path, monkeypatch):
     p._insert(("w-c", now, "c1", "Cam A", "Dusit", "[1,2,3,4]", "toward", "away", 0.9, "ok", "gemini", 0.9, "n", None))
     s = p.status()
     assert set(s) == {"updated", "enabled", "detector", "detector_path", "agent", "agent_model", "archive_dir",
-                      "archive_ok", "calls_last_hour", "calls_per_hour_max", "queue", "agent_error", "last_check",
+                      "archive_ok", "calls_last_hour", "calls_per_hour_max", "queue", "agent_error", "agent_down", "last_check",
                       "cooldown_s", "per_camera", "min_votes", "frames_seen", "cameras_seen", "cameras_learned",
                       "today", "total_wrong_way"}
     assert {k: v for k, v in s.items() if k != "updated"} == {
         "enabled": False, "detector": None, "detector_path": ws.DET_PATH, "agent": "off", "agent_model": None,
         "archive_dir": str(tmp_path / "arch"), "archive_ok": True, "calls_last_hour": 0,
-        "calls_per_hour_max": ws.MAX_PER_HOUR, "queue": 0, "agent_error": None, "last_check": 0,
+        "calls_per_hour_max": ws.MAX_PER_HOUR, "queue": 0, "agent_error": None, "agent_down": None, "last_check": 0,
         "cooldown_s": ws.COOLDOWN, "per_camera": ws.PER_CAM, "min_votes": ws.HEADING_MIN_VOTES, "frames_seen": 0,
         "cameras_seen": 0, "cameras_learned": 0,
         "today": {"captures": 3, "pending": 1, "wrong_way": 1, "ok": 1, "unclear": 0}, "total_wrong_way": 1}
@@ -421,9 +421,11 @@ def test_wrongway_cameras_shape_and_order(tmp_path, monkeypatch):
 @pytest.mark.parametrize("msg,text,secs", [
     ("429 RATE_LIMIT: slow down", "เรียกใช้ถี่เกินไป", 60),
     ("402 Payment Required: credits", "โควตา AI หมด", 600),
+    ("503 Server Error: Service Unavailable", "AI ไม่ตอบ", 120),
+    ("Read timed out", "AI ไม่ตอบ", 120),
     ("401 bad API key", "ตั้งค่า AI ไม่ถูกต้อง", 600),
 ])
-def test_helmet_agent_error_pauses_and_settles_unclear(tmp_path, monkeypatch, msg, text, secs):
+def test_helmet_agent_error_pauses_and_settles_unchecked(tmp_path, monkeypatch, msg, text, secs):
     p = _helmet_full(tmp_path, monkeypatch)
     p.vision = _vision(FakeModels())
     p._insert(HELMET_ROW)
@@ -431,12 +433,14 @@ def test_helmet_agent_error_pauses_and_settles_unclear(tmp_path, monkeypatch, ms
     p._analyse("h-1700000000-1", "c1", {"camid": "c1", "title": "Cam A"}, FRAME, FRAME)
     assert p.agent_error["message"] == text and p.agent_error["for"] == secs
     r = p._row("h-1700000000-1")
-    assert (r["verdict"], r["source"], r["note"]) == ("unclear", "gemini", "AI ตรวจซ้ำไม่ตอบ")
+    assert (r["verdict"], r["source"], r["note"]) == ("unchecked", None, "AI ตรวจซ้ำไม่ตอบ")
 
 
 @pytest.mark.parametrize("msg,text,secs", [
     ("429 RATE_LIMIT: slow down", "เรียกใช้ถี่เกินไป", 60),
     ("402 Payment Required: credits", "โควตา AI หมด", 600),
+    ("503 Server Error: Service Unavailable", "AI ไม่ตอบ", 120),
+    ("Read timed out", "AI ไม่ตอบ", 120),
 ])
 def test_wrongway_agent_error_pauses_and_stays_pending(tmp_path, monkeypatch, msg, text, secs):
     p = _wrongway_full(tmp_path, monkeypatch)
@@ -561,3 +565,19 @@ def test_resume_once_one_bad_row_does_not_hold_up_the_older_ones(tmp_path):
     p._resume_once()     # must not raise
     assert asked == ["newer", "older"]
     assert len(p.log.lines) == 1
+
+
+def test_repeated_agent_failure_is_reported_between_pauses_until_a_reply(tmp_path, monkeypatch):
+    p = _helmet_full(tmp_path, monkeypatch)
+    for _ in range(4):                                                            # four workers, one blip
+        p._note_agent_error("503 Server Error", 1000)
+    assert p._agent_down(1001) == "AI ไม่ตอบ" and p._agent_down(1200) is None      # one failure: over with its pause
+    p._note_agent_error("503 Server Error", 1200)
+    assert not p._paused(1400) and p._agent_down(1400) == "AI ไม่ตอบ"
+    p.agent_error = None                                                          # what a reply does
+    assert p._agent_down(1400) is None
+
+
+def test_empty_reply_about_one_picture_does_not_pause_the_agent(tmp_path, monkeypatch):
+    p = _helmet_full(tmp_path, monkeypatch)
+    assert p._note_agent_error("empty reply (finish_reason=stop)", 1000) is None and p.agent_error is None

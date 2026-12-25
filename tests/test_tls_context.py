@@ -76,3 +76,11 @@ def test_use_opencv_ca_failure_is_only_a_warning(monkeypatch):
     env = {}
     assert tls.use_opencv_ca("linux", env) is None
     assert env == {}
+
+
+def test_rsc_checks_the_certificate():
+    import ssl
+    from backend.traffic import rsc_service
+    ctx = rsc_service.extra_ca_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    assert not hasattr(rsc_service, "_SSL_CTX")

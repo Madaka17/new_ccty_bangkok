@@ -18,7 +18,7 @@ def helmet_status(request: Request):
     return access_guard.without_paths(request, helmet.status())
 
 @router.get("/api/helmet/recent")
-def helmet_recent(request: Request, hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|helmet|no_helmet|suspect|unclear|error)$"),
+def helmet_recent(request: Request, hours: int = Query(24, ge=1, le=720), verdict: str = Query(None, pattern="^(pending|helmet|no_helmet|suspect|unclear|unchecked|error)$"),
                   camid: str = Query(None), limit: int = Query(200, ge=1, le=1000)):
     return access_guard.without_paths(request, helmet.recent(hours=hours, verdict=verdict, camid=camid, limit=limit))
 

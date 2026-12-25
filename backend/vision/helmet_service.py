@@ -11,7 +11,7 @@ Flow (per camera, once per BMA scan cycle, every 3 min by BMA_SCAN_INTERVAL, or 
          nothing seen -> the agent decides
     -> helmet agent (the Qwen vision model behind VISION_LLM_* by default; HELMET_AGENT=cloud for Gemini
        vision, else Claude): JSON {riders, no_helmet, confidence, note_th}
-       (no provider at all: the crop is kept as 'unclear')
+       (no provider, over budget or no answer: the crop is kept as 'unchecked')
     -> verdict no_helmet (confidence >= HELMET_MIN_CONF): full frame with a red box + the crop are
        written to <HELMET_ARCHIVE_DIR>/<YYYY-MM-DD>/<camid>_<HHMMSS>.jpg (+ _crop.jpg) and one row
        goes to helmet.csv there.
@@ -67,7 +67,7 @@ HELMET_MIN_CONF = 0.7
 LOCAL_DET_CONF = 0.5
 WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
 FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
-VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "error": "ตรวจไม่สำเร็จ"}
+VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (
     "You are the helmet-compliance agent of the Bangkok traffic control room. You receive one crop "
@@ -84,7 +84,7 @@ AGENT_PROMPT = (
 
 class HelmetPatrol(Patrol):
     table, api, bad_verdict = "helmet_checks", "/api/helmet", "no_helmet"
-    today_verdicts = ("helmet", "no_helmet")
+    today_verdicts = ("helmet", "no_helmet", "unchecked")
     verdict_th = VERDICT_TH
     log = log
 
@@ -175,7 +175,7 @@ class HelmetPatrol(Patrol):
             title       TEXT,
             district    TEXT,
             box         TEXT,               -- [x1,y1,x2,y2] on the frame
-            verdict     TEXT NOT NULL,      -- pending | helmet | no_helmet | unclear | error
+            verdict     TEXT NOT NULL,      -- pending | helmet | no_helmet | unclear | unchecked | error
             source      TEXT,               -- local | gemini | claude
             riders      INTEGER,
             no_helmet   INTEGER,
@@ -401,11 +401,11 @@ class HelmetPatrol(Patrol):
 
     def _settle_without_agent(self, hid, camid, cam, crop, marked, local, reason, provider):
         """Agent unavailable: a crop the local detector flagged as no helmet stays pending for the agent
-        (_resume_pending asks again; the detector alone is wrong too often to log a violation), else unclear."""
+        (_resume_pending asks again; the detector alone is wrong too often to log a violation), else unchecked: nobody looked at it."""
         if local and local[0] == "no_helmet":
             self._update(hid, verdict="pending", note=f"AI ของระบบไม่เห็นหมวกกันน็อก (มั่นใจ {local[1]:.0%}) · รอ AI ตรวจซ้ำ ({reason})")
         else:
-            self._update(hid, verdict="unclear", source=provider, note=reason)
+            self._update(hid, verdict="unchecked", note=reason)
 
     def _finish_no_helmet(self, hid, camid, cam, crop, marked, riders, bad, conf, note, source):
         archived = self._archive(hid, camid, cam, crop, marked, riders, bad, conf, note)

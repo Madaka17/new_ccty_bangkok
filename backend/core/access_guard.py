@@ -419,11 +419,7 @@ async def guard(request: Request, call_next):
         return _block(request, ip, "report_limited", 429, "too many reports, try again later")
 
     if user_report and not trusted:
-        try:
-            length = int(request.headers.get("content-length") or 0)
-        except ValueError:
-            length = 0
-        if length > USER_REPORT_MAX_BODY:
+        if await _body_over(request, USER_REPORT_MAX_BODY):
             return _block(request, ip, "too_large", 413, "photo too large")
         if not report_hour.allow(ip) or not report_day.allow(ip):
             return _block(request, ip, "report_limited", 429, "too many reports, try again later")

@@ -241,10 +241,10 @@ class Client:
                 refused = resp.status_code == 429 or (n > 1 and resp.status_code in (401, 403))
                 if not refused or wait is None:
                     break
-                if resp.status_code == 429 and i + 1 >= n:
-                    time.sleep(wait)
             finally:
                 slot.release()
+            if resp.status_code == 429 and i + 1 >= n:
+                time.sleep(wait)   # without the slot: another caller may use it meanwhile
         if not resp.ok:
             _record(caller, self.model, 0, 0, time.time() - started, False)
         if resp.status_code == 400 and "context" in resp.text:
