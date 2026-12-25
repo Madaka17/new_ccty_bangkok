@@ -1,8 +1,9 @@
 """Jam runs (continuous red stretches) and BMA camera verdicts for the avoid-roads list. Pure functions only."""
+import threading
 import time
 
 from backend.traffic.traffic_service import (
-    CAM_ROAD_KM, JAM_MIN_RUN_KM, RoadIndex, red_runs, camera_verdict,
+    CAM_ROAD_KM, JAM_MIN_RUN_KM, RoadIndex, TrafficService, red_runs, camera_verdict,
 )
 
 LON, LAT = 100.49, 13.72
@@ -134,3 +135,18 @@ def test_free_camera_on_another_road_does_not_clear_the_jam():
 
     assert camera_verdict(SPOT, [cam(lat=LAT + 0.0027)], NOW, on_main)["state"] == "none"
     assert camera_verdict(SPOT, [cam(lat=LAT + 0.0002)], NOW, on_main)["state"] == "clear"
+
+
+def test_jam_stays_listed_when_the_only_camera_shows_a_free_road():
+    # The camera may face the free side of a road jammed one way: the road stays, with the camera state for the note
+    svc = TrafficService.__new__(TrafficService)
+    svc.lock, svc.history = threading.Lock(), []
+    verdict = camera_verdict(SPOT, [cam()], NOW, ON_ROAD)
+    assert verdict["state"] == "clear"
+    svc.summary = {"roads": [
+        {"name": "one side", "level": "ติดขัด", "jam_km": 2.2, "flow": 40, "length_km": 5, "camera": verdict},
+        {"name": "short red", "level": "ติดขัด", "jam_km": 0.2, "flow": 40, "length_km": 5, "camera": verdict},
+    ]}
+    listed = svc.get_summary()["congested"]
+    assert [r["name"] for r in listed] == ["one side"]
+    assert listed[0]["camera"]["state"] == "clear"
