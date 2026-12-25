@@ -271,9 +271,10 @@ def test_a_frame_from_before_a_reconnect_does_not_freeze_the_picture(make_detect
     assert pipe.shown is not None and pipe.shown < 3.5
 
 
-def _detected(d, seconds_read, detected_s, shown_wait=1.5):
+def _detected(d, seconds_read, detected_s, shown_wait=1.5, url=None):
     """Player with buffer_s = 6: detected video 0.0 .. detected_s queued, reader is seconds_read ahead of 0."""
     d.buffer_s = 6.0
+    d.current_stream_url = url
     pipe = Pipe()
     out = queue.Queue()
     none = {"cars": 0, "motorcycles": 0, "trucks": 0}
@@ -306,6 +307,15 @@ def test_the_picture_waits_for_one_second_of_detected_video(make_detector):
     d = make_detector(PicModel())
     pipe = _detected(d, seconds_read=6.0, detected_s=0.5, shown_wait=0.5)
     assert pipe.shown is None
+
+
+def test_a_slow_camera_waits_for_twelve_seconds_read_not_six(make_detector):
+    camera1 = "https://camera1.iticfoundation.org/hls/cam.m3u8"
+    d = make_detector(PicModel())
+    pipe = _detected(d, seconds_read=6.0, detected_s=4.0, shown_wait=0.5, url=camera1)   # 6 s read: not enough
+    assert pipe.shown is None
+    pipe = _detected(d, seconds_read=12.0, detected_s=4.0, url=camera1)                  # 12 s read: starts
+    assert pipe.shown is not None
 
 
 def _run_detect(d, raw, seconds=0.3):

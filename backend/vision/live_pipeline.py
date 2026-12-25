@@ -5,6 +5,7 @@ HLS cameras deliver frames in bursts (a ~5 s segment, then a stall). The reader 
 time; the player shows it when its video time comes round, after a buffer of video is in hand."""
 import hashlib
 import time
+from urllib.parse import urlsplit
 
 import cv2
 
@@ -13,6 +14,16 @@ JUMP_S = 10.0           # a video-time jump this big (a reconnect) restarts the 
 MAX_DELAY_S = 30.0      # video waiting to be shown beyond this is skipped, oldest first; a healthy HLS camera reaches about 20 s
 FROZEN_S = 15.0         # a healthy HLS playlist has moved on by then, so the same first frame again means the source is stuck
 WAIT, SHOW, BUFFER = 'wait', 'show', 'buffer'
+SLOW_HOSTS = ("camera1.iticfoundation.org",)   # HLS segments of 2 s arrive in 1-9 s: 6 s / 1 s stutters here
+SLOW_BUFFER_S = 12.0    # buffer before the first picture for a slow host
+SLOW_REBUFFER_S = 4.0   # video to hold again after an underrun, for a slow host
+
+
+def buffer_for(url, buffer_s):
+    """(buffer_s, rebuffer_s) for a stream: a slow host gets the longer buffer, others keep buffer_s and 1.0 s."""
+    if urlsplit(url or "").hostname in SLOW_HOSTS:
+        return max(buffer_s, SLOW_BUFFER_S), SLOW_REBUFFER_S
+    return buffer_s, 1.0
 
 
 class PlayerClock:

@@ -29,7 +29,7 @@ from backend.vision.yolo_switch import YoloOff
 from backend.vision.vehicle_tracker import (CLASS_CONFIG, DEFAULT_CLASS, LEVEL_TEXT, PERSON_CLASS, VehicleTracker,
                                             frame_video_time)
 from backend.vision.live_pipeline import (FROZEN_S, JUMP_S, MAX_DELAY_S, SHOW, FrameThinner, FrozenCheck, Pipe,
-                                          PlayerClock, shrink)
+                                          PlayerClock, buffer_for, shrink)
 from backend.core.log import get_logger
 
 log = get_logger("AI")
@@ -721,6 +721,7 @@ class VehicleDetectorYOLO11x:
 
     def _detect_in_order(self, raw, out, cam_info, stop_event, pipe):
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="live-detect")
+        buffer_s, _ = buffer_for(self.current_stream_url, self.buffer_s)
         # Fresh tracker per stream so IDs and counts do not carry over from the previous camera
         tracker = VehicleTracker()
         inflight = deque()     # (video time, future), oldest first: results are consumed in this order
@@ -743,7 +744,7 @@ class VehicleDetectorYOLO11x:
                             held.clear()                          # the stream restarted: what was held is from before it
                         held.append((frame, video_t))
                         held_at = time.monotonic()
-                        while len(held) > 1 and video_t - held[1][1] >= self.buffer_s:
+                        while len(held) > 1 and video_t - held[1][1] >= buffer_s:
                             held.popleft()
                     was_idle = True
                     continue
@@ -873,7 +874,8 @@ class VehicleDetectorYOLO11x:
 
     def _play(self, out, cam_info, stop_event, pipe):
         """Shows each picture at its video time (PlayerClock). Holds the last picture when none is ready."""
-        clock = PlayerClock(self.buffer_s, clock=time.monotonic)
+        buffer_s, rebuffer_s = buffer_for(self.current_stream_url, self.buffer_s)
+        clock = PlayerClock(buffer_s, rebuffer_s, clock=time.monotonic)
         pending = None
         skip_to = None         # video time the player jumps to after too much delay: frames before it are not shown
         shown_at = deque()
@@ -914,7 +916,7 @@ class VehicleDetectorYOLO11x:
                 skip_to = None
                 continue
             if buffered > MAX_DELAY_S:      # too far behind: jump to near the newest frame instead of freezing
-                skip_to = pipe.newest_out - 2 * self.buffer_s
+                skip_to = pipe.newest_out - 2 * buffer_s
                 clock.reset()
             if skip_to is not None:
                 if video_t < skip_to:
