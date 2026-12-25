@@ -202,7 +202,7 @@ def _still_loading(traffic, question, water, extra):
         return None
     if topic == "traffic" and not traffic.get_summary(top=1).get("ready"):
         return "ผู้ช่วยกำลังโหลดข้อมูลจราจรอยู่ รอสักครู่แล้วถามใหม่นะ"
-    if topic == "flood" and not water and not (extra.get("flood_report") or {}).get("headline"):
+    if topic == "flood" and not water and not (extra.get("flood_report") or {}).get("severity"):   # None: no reading
         return "ผู้ช่วยกำลังโหลดข้อมูลน้ำท่วมอยู่ รอสักครู่แล้วถามใหม่นะ"
     return None
 

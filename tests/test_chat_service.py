@@ -25,6 +25,17 @@ def test_road_flood_context_puts_named_road_before_district():
     assert "ถนนสุขุมวิท" in lines[1]
 
 
+def test_a_road_on_watch_is_not_given_to_the_model_as_flooded():
+    watch = {"road": "ถนนนางลิ้นจี่", "district": "สาทร", "level_th": "เฝ้าระวัง", "class": 1, "flood_cm": 0,
+             "gauge_at": "ปตร.วัดบางกระเจ้านอก", "gauge_pct": 109.7}
+    rr = {"items": [watch], "counts": {"watch": 1}, "level_th": {"watch": "เฝ้าระวัง"}, "total": 1}
+    text = "\n".join(ctx.road_flood_context(rr, None, "น้ำท่วมตรงไหนบ้าง"))
+    assert "ไม่พบน้ำท่วมบนถนนสายใด" in text and "ถนนนางลิ้นจี่" in text and "ยังไม่พบน้ำบนถนน" in text
+    rr["items"] = [dict(watch, **{"class": 2, "level_th": "น้ำท่วม รถผ่านได้", "flood_cm": 12})]
+    text = "\n".join(ctx.road_flood_context(rr, None, "น้ำท่วมตรงไหนบ้าง"))
+    assert "น้ำบนถนน 12 ซม." in text and "ไม่พบน้ำท่วม" not in text
+
+
 def test_air_context_lists_asked_station():
     air = {"avg_pm25": 20, "total": 7, "counts": {"good": 7}, "updated_at": 0,
            "items": [{"name": f"สถานี {i}", "area": f"เขตที่ {i}", "province": "กทม.", "pm25": 50 - i, "label": "ดี"} for i in range(6)]
@@ -242,6 +253,8 @@ def test_the_model_is_not_asked_about_data_that_is_still_loading(monkeypatch):
 
     assert "กำลังโหลดข้อมูลจราจร" in ask("ตอนนี้ถนนไหนรถติดที่สุด")
     assert "กำลังโหลดข้อมูลน้ำท่วม" in ask("น้ำท่วมกรุงเทพตรงไหนบ้าง")
+    no_reading = {"flood_report": {"severity": None, "headline": "ยังไม่มีข้อมูลเครื่องวัดน้ำบนถนน"}}
+    assert "กำลังโหลดข้อมูลน้ำท่วม" in ask("น้ำท่วมกรุงเทพตรงไหนบ้าง", extra=no_reading)
     assert ask("เชียงใหม่รถติดไหม") == "คำตอบจากโมเดล"            # other provinces have their own source
     assert ask("แปลคำว่า hello") == "คำตอบจากโมเดล"
     assert ask("ตอนนี้ถนนไหนรถติดที่สุด", traffic=_Traffic()) == "คำตอบจากโมเดล"
