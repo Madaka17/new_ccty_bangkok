@@ -1,5 +1,6 @@
 // Mobile bottom navigation: the three most used pages, "แจ้งน้ำท่วม" in the middle on the one filled square, and
-// "เพิ่มเติม" for the rest. Desktop has the top bar instead (TopBar.jsx). A 1px seam along the top edge, the page you are on marked by a 2px rule in the action
+// "เพิ่มเติม" for the rest. Desktop keeps the sidebar (hidden lg:block in App.jsx); this bar is lg:hidden. Console
+// look like the sidebar: a 1px seam along the top edge, the page you are on marked by a 2px rule in the action
 // colour on that seam.
 import NavIcon from './NavIcons.jsx';
 import { FOCUS } from './dashboard/ui.jsx';
