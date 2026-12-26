@@ -14,6 +14,10 @@ from backend.core.instance import DATA_DIR
 
 DB_PATH = os.path.join(DATA_DIR, "vehicle_counts.db")
 
+# Seconds a write waits for another writer. The nightly prune + VACUUM (local/pipeline/backup_db.py) holds the write
+# lock longer than sqlite3's default 5 s, and WAL mode only keeps readers out of a writer's way.
+WRITE_TIMEOUT = 30
+
 HISTORY_SUMMARY_SQL = """
     SELECT hour,
            SUM(cars) as cars,
@@ -38,7 +42,7 @@ class BmaDatabase:
 
     def _init_db(self):
         with self.lock:
-            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS bma_latest (
                     camid           TEXT PRIMARY KEY,
@@ -125,7 +129,7 @@ class BmaDatabase:
         det_json = json.dumps(detections, ensure_ascii=False)
 
         with self.lock:
-            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
             # Online and frozen cameras replace the latest figures (a frozen one sends zeros); offline keeps the last
             # real ones. Only online scans add to the accumulators and the history.
             conn.execute("""
@@ -192,7 +196,7 @@ class BmaDatabase:
         """Delete the latest figures of the cameras not in keep (they left the camera list). The history stays.
         Returns how many were deleted."""
         with self.lock:
-            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
             try:
                 gone = [r[0] for r in conn.execute("SELECT camid FROM bma_latest") if r[0] not in keep]
                 conn.executemany("DELETE FROM bma_latest WHERE camid = ?", [(c,) for c in gone])

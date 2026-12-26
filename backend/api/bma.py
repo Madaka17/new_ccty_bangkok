@@ -188,7 +188,8 @@ async def get_bma_live_analysis(camid: str):
     except Exception as e:
         get_logger("Live Analysis Error").warning(f"{e}")
     
-    c = bma_scanner.db.get_camera_latest(camid)
+    # In the pool: a count write that waits for the database holds the lock this read needs
+    c = await loop.run_in_executor(_LIVE_POOL, lambda: bma_scanner.db.get_camera_latest(camid))
     if c:
         return c
     return {"error": "Camera unavailable", "camid": camid}
