@@ -7,23 +7,16 @@ import { bkkAverage } from '../../lib/air.js';
 import { cityVerdict } from '../../lib/cityVerdict.js';
 import { incidentCheck, waterCheck, waterReportCount } from '../../lib/cityChecks.js';
 import { freshness, FRESH_LIMIT } from '../../lib/freshness.js';
+import Reveal from '../fx/Reveal.jsx';
 
 // One glance, six answers: traffic / weather where the viewer is / rain-water / flood reports / dust / incidents.
-// Shown as an expressway sign (verdict + one plain sentence), then the checks that need care as Thai warning signs
-// and the calm ones as a plain list.
+// Shown as a status panel on top (verdict + one plain sentence + ask AI), then on a wide screen the six checks as
+// the stages of one pipeline, on a phone one list of rows with the ones that need care first.
 // Every answer is a link to its page.
 // tone: green = fine, yellow = watch, red = act, neutral = no data (colours: .tone-* in index.css).
 // `known` = the answer has data. An answer without data is never counted as fine: the summary says the data is
 // not all in yet instead of "ออกได้", while a danger already known is shown at once (rules in lib/cityVerdict.js).
 
-const ICON = {
-  traffic: 'M5 16v-4l2-5h10l2 5v4M4 16h16M6 16v2M18 16v2M8 13h.01M16 13h.01',
-  incident: 'M12 4v9M12 17.5v.01',
-  water: 'M3 9c2 0 2 1.5 4.5 1.5S10 9 12 9s2 1.5 4.5 1.5S19 9 21 9M3 15c2 0 2 1.5 4.5 1.5S10 15 12 15s2 1.5 4.5 1.5S19 15 21 15',
-  report: 'M5 5h14v10H11l-4 4v-4H5z',
-  weather: 'M7 17a4 4 0 0 1 .5-8 5 5 0 0 1 9.5 1.5A3.3 3.3 0 0 1 17 17z',
-  air: 'M4 9h10a2.5 2.5 0 1 0-2.5-2.5M4 13h14a2.5 2.5 0 1 1-2.5 2.5M4 17h6',
-};
 const TONE_LABEL = { green: 'ปกติ', yellow: 'ระวัง', red: 'ระวังมาก', neutral: 'รอข้อมูล' };   // same words as the answer
 
 // The weather tile's text: a failed request says there is no data, never the last reading.
@@ -32,8 +25,7 @@ export function weatherText(weather, failed) {
   return `${Math.round(weather.temp)}°C ${weather.text}`;
 }
 
-// `tools`: the row under the sign (time of the data, refresh, emergency)
-export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents, flood, avoid, onNavigate, onIncidents, isActive, tools }) {
+export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents, flood, avoid, onNavigate, onIncidents, onAskText, isActive, emergency }) {
   const [water, setWater] = useState(null);
   const [air, setAir] = useState(null);
   const [traffy, setTraffy] = useState(null);
@@ -119,6 +111,7 @@ export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents
   }, [isActive, locateTries]);
   const showLocate = !!weather && !weather.mine;   // the viewer's own spot is not in use yet
   const askLocation = () => setLocateTries((n) => n + 1);
+  const locateHint = <LocateHint onAsk={askLocation} denied={geoDenied} />;
   const weatherStatus = weatherText(weather, weatherFailed);
 
   // Traffic: Bangkok's score from every road with a colour on the map (traffic/areas, ~3,300 km), the same figure
@@ -167,50 +160,106 @@ export default function CityStatusStrip({ summary, bkkFlow, trafficAt, incidents
     { id: 'air', q: 'ฝุ่น PM2.5', sub: 'เฉลี่ย 24 ชม. ทั้ง กทม.', a: pm == null ? airStatus : `${pm} · ${bkkAverage(air?.items).label}`, say: `ฝุ่น PM2.5 กทม. ${pm ?? ''} ${airStatus}`, tone: airTone, known: pm != null, at: air?.source_ts || air?.updated_at, limit: FRESH_LIMIT.air, go: () => onNavigate('air') },
   ];
   // The summary: one answer word and one sentence, made from the six answers (rules, no AI: lib/cityVerdict.js)
-  const { care, ...verdict } = cityVerdict({ items, trafficTone, flooding, avoid: avoid || [] });
-  // Wide and narrow screens alike: what needs care first, then the rest in their own order
-  const rest = items.filter((i) => !care.includes(i));
+  const { care, calm, pending, old: _old, ...verdict } = cityVerdict({ items, trafficTone, flooding, avoid: avoid || [] });
+  const { headline, detail } = verdict;
+
+  // Phones read the checks as one list, the ones that need care first; wide screens keep the fixed pipeline order
+  const ranked = [...care, ...calm, ...pending];
+
   return (
-    <div className="flex flex-col gap-4 sm:gap-6">
-      <RoadSign verdict={verdict} />
-      {tools}
-      <section aria-labelledby="city-now" className={`grid gap-8 ${care.length ? 'lg:grid-cols-2 lg:items-center' : ''}`}>
-        <h2 id="city-now" className="sr-only">เช็กก่อนออก 6 เรื่อง</h2>
-        {care.length > 0 && (
-          <ul className="flex flex-wrap justify-around sm:justify-start gap-x-6 gap-y-6">
-            {care.map((i) => (
-              <li key={i.id} className={`tone-${i.tone}`}>
-                <button type="button" onClick={i.go} className="group cursor-pointer w-40 rounded-xl pb-2 flex flex-col items-center text-center">
-                  <span className="warn-sign" aria-hidden="true"><span><CheckIcon id={i.id} className="w-11 h-11" /></span></span>
-                  <span className="sr-only">{TONE_LABEL[i.tone]}: </span>
-                  <span className="mt-1 text-lg font-bold leading-snug group-hover:underline underline-offset-4">{i.a}</span>
-                  <span className="text-sm text-[var(--c-muted)]">{i.q}{i.sub && ` ${i.sub}`}<Fresh at={i.at} limit={i.limit} /></span>
-                  {i.note && <span className="text-sm text-[var(--watch-text)]">{i.note}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div>
-          <ul className={care.length ? '' : 'lg:grid lg:grid-cols-2 lg:gap-x-12'}>
-            {rest.map((i) => (
-              <li key={i.id} className={`tone-${i.tone} border-b border-[var(--c-border)]`}>
-                <button type="button" onClick={i.go} className="cursor-pointer w-full min-h-14 py-2 flex items-center gap-3 text-left hover:bg-[var(--c-raised)]">
-                  <CheckIcon id={i.id} className="w-6 h-6 shrink-0" />
-                  <span className="flex-1 min-w-0 text-base">{i.q}{i.sub && <span className="text-sm text-[var(--c-muted)]"> {i.sub}</span>}</span>
-                  <span className="text-right max-w-[55%]">
-                    <span className="block text-base font-semibold leading-snug text-[var(--t-text)]">{i.a}</span>
-                    <span className="block text-sm"><Fresh at={i.at} limit={i.limit} lead="" /></span>
-                    {i.note && <span className="block text-sm text-[var(--watch-text)]">{i.note}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {showLocate && <LocateHint onAsk={askLocation} denied={geoDenied} />}
+    <>
+      <CityHero verdict={verdict} headline={headline} detail={detail} onAskText={onAskText} emergency={emergency} />
+
+      {/* wide screens: the six checks as the stages of one pipeline, in a fixed order. The seam between two stages is
+          solid when both have data, dashed while one is still waiting. The word beside each check names its tone, so
+          colour is never the only sign. */}
+      <section aria-labelledby="city-now" className="hidden md:block rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-1.5 min-h-12 border-b border-[var(--c-border)]">
+          <h2 id="city-now" className="panel-label">เช็กก่อนออก 6 เรื่อง</h2>
+          <div className="flex items-center gap-3">
+            <p className="text-xs text-[var(--c-muted)]"><ColourKey /> · แตะเพื่อดูรายละเอียด</p>
+            {showLocate && locateHint}
+          </div>
         </div>
+        <ol className="grid grid-cols-3 xl:grid-cols-6 gap-4 p-5">
+          {items.map((i, idx) => {
+            const next = items[idx + 1];
+            const solid = items.slice(0, idx + 2).every((x) => x.known);   // every check up to the next one has data
+            const md = idx % 3 !== 2;
+            const xl = idx < items.length - 1;
+            return (
+              <Reveal as="li" index={idx} key={i.id} className={`tone-${i.tone} relative flex flex-col`}>
+                <button
+                  type="button"
+                  onClick={i.go}
+                  className="group cursor-pointer w-full h-full flex-1 rounded-md border border-[var(--c-border)] bg-[var(--c-raised)] px-3.5 py-3 flex flex-col gap-1.5 text-left transition-colors duration-150 hover:border-[var(--t-ring)] focus-visible:outline-2 focus-visible:outline-[var(--t-ring)]"
+                >
+                  <span className="flex items-start gap-2 min-w-0">
+                    <StateGlyph tone={i.tone} known={i.known} className="w-[18px] h-[18px] shrink-0 mt-0.5" />
+                    <span className="text-sm leading-snug text-[var(--c-muted)]">
+                      {i.q}
+                      {i.sub && <span className="text-xs"> · {i.sub}</span>}
+                    </span>
+                  </span>
+                  <span className="text-lg font-bold leading-snug text-[var(--t-text)]">{i.a}</span>
+                  <span className="text-xs text-[var(--t-text)]">
+                    {TONE_LABEL[i.tone]}
+                    <Fresh at={i.at} limit={i.limit} />
+                  </span>
+                  {i.note && <span className="text-xs text-[var(--watch-text)]">{i.note}</span>}
+                </button>
+                {next && (
+                  <span
+                    aria-hidden="true"
+                    className={`hidden ${md ? 'md:block' : ''} ${xl ? 'xl:block' : 'xl:hidden'} absolute top-[22px] -right-4 w-4 border-t border-[var(--c-border-strong)] ${solid ? 'border-solid' : 'border-dashed'}`}
+                  >
+                    {solid && <span className="seam-fill block -mt-px h-px bg-[var(--c-muted)]" style={{ animationDelay: `${idx * 70}ms` }} />}
+                  </span>
+                )}
+              </Reveal>
+            );
+          })}
+        </ol>
       </section>
-    </div>
+
+      {/* phones: one panel of rows, the ones that need care first */}
+      <section aria-labelledby="city-now-m" className="md:hidden rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] overflow-hidden">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-2.5 border-b border-[var(--c-border)]">
+          <h2 id="city-now-m" className="panel-label">เช็กก่อนออก 6 เรื่อง</h2>
+          <p className="text-xs text-[var(--c-muted)]"><ColourKey /></p>
+        </div>
+        <ul className="divide-y divide-[var(--c-border)]">
+          {ranked.map((i, idx) => {
+            const big = care.includes(i);
+            return (
+              <Reveal as="li" index={idx} key={i.id}>
+                <button type="button" onClick={i.go} className={`tone-${i.tone} cursor-pointer w-full min-h-14 px-4 py-2.5 flex items-center gap-3 text-left hover:bg-[var(--c-raised)]`}>
+                  <StateGlyph tone={i.tone} known={i.known} className="w-5 h-5 shrink-0" />
+                  <span className="flex-1 min-w-0 text-[15px] text-[var(--c-muted)]">
+                    {i.q}
+                    {i.sub && <span className="text-xs"> ({i.sub})</span>}
+                  </span>
+                  <span className="text-right min-w-0 max-w-[55%]">
+                    <span className={`block font-bold leading-snug text-[var(--t-text)] ${big ? 'text-lg' : 'text-base'}`}>{i.a}</span>
+                    <span className="block text-xs"><Fresh at={i.at} limit={i.limit} lead="" /></span>
+                    {i.note && <span className="block text-xs text-[var(--watch-text)]">{i.note}</span>}
+                  </span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0 text-[var(--c-muted)]" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" />
+                  </svg>
+                </button>
+                {i.id === 'weather' && showLocate && <div className="px-4 pb-2 -mt-1">{locateHint}</div>}
+              </Reveal>
+            );
+          })}
+        </ul>
+        {onAskText && (
+          <div className="px-4 pt-1 pb-4 border-t border-[var(--c-border)]">
+            <AskForm id="city-ask-m" onAskText={onAskText} />
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -225,11 +274,28 @@ function Fresh({ at, limit, lead = ' · ' }) {
   );
 }
 
-function CheckIcon({ id, className }) {
+// The state of one check as a colour dot in its tone's colour (the Thai word beside it names the state); a hollow ring means no data yet
+function StateGlyph({ tone, known, className = '' }) {
+  const shape = !known || tone === 'neutral' ? 'none' : tone;
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d={ICON[id]} />
+    <svg viewBox="0 0 20 20" fill="none" className={`${className} text-[var(--t-ring)]`} aria-hidden="true">
+      {shape === 'none' && <circle cx="10" cy="10" r="4.5" stroke="currentColor" strokeWidth="1.5" />}
+      {shape !== 'none' && <circle cx="10" cy="10" r="4.5" fill="currentColor" />}
     </svg>
+  );
+}
+
+// The four states as a colour key: each dot is the check's own glyph, with its word beside it
+function ColourKey() {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {['green', 'yellow', 'red', 'neutral'].map((t) => (
+        <span key={t} className={`tone-${t} inline-flex items-center gap-1`}>
+          <StateGlyph tone={t} known={t !== 'neutral'} className="w-3 h-3 shrink-0" />
+          {TONE_LABEL[t]}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -243,22 +309,37 @@ function LocateHint({ onAsk, denied }) {
   );
 }
 
-// The answer on the sign. "ระวัง:" is dropped from the sentence: the answer above it already says so.
-function RoadSign({ verdict }) {
+// The summary as the console's status panel: the verdict with its glyph and the emergency button beside it, one
+// plain sentence, the detail, and on wide screens a box to ask AI about a road (phones get it under the checks)
+function CityHero({ verdict, headline, detail, onAskText, emergency }) {
   return (
-    <section aria-labelledby="city-verdict" className={`road-sign tone-${verdict.tone}`}>
-      <p className="text-base sm:text-xl">ตอนนี้ออกไปได้ไหม</p>
-      <h1 id="city-verdict">
-        {/* breaks only between words ("ออกได้ / แต่ระวัง"), never inside one */}
-        {verdict.label.split(' ').map((w, k) => <span key={k} className="whitespace-nowrap">{k ? ' ' : ''}{w}</span>)}
-      </h1>
-      <p className="text-xl sm:text-3xl font-semibold leading-snug max-w-[24em]">{verdict.headline.replace(/^ระวัง: /, '')}</p>
-      {verdict.detail && <p className="mt-2 text-base sm:text-lg max-w-[40em]">{verdict.detail}</p>}
+    <section aria-labelledby="city-verdict" className={`tone-${verdict.tone} rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)]`}>
+      <div className="px-5 sm:px-6 pt-5 pb-5 flex flex-col gap-2">
+        {/* the emergency button drops under the answer when a narrow phone has no room beside it */}
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+          <h2 id="city-verdict" className="min-w-0 inline-flex items-center gap-2.5 text-[28px] sm:text-[36px] font-bold leading-tight text-[var(--t-text)]">
+            <span className="sr-only">ตอนนี้ออกไปได้ไหม: </span>
+            <StateGlyph tone={verdict.tone} known={verdict.tone !== 'neutral'} className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+            {/* breaks only between words ("ออกได้ / แต่ระวัง"), never inside one */}
+            <span className="text-balance">
+              {verdict.label.split(' ').map((w, k) => <span key={k} className="whitespace-nowrap">{k ? ' ' : ''}{w}</span>)}
+            </span>
+          </h2>
+          {emergency}
+        </div>
+        <p className="text-xl sm:text-2xl font-semibold leading-snug max-w-[30em] text-balance">{headline}</p>
+        {detail && <p className="text-[15px] leading-relaxed text-[var(--c-muted)] max-w-[48em]">{detail}</p>}
+        {onAskText && (
+          <div className="hidden md:block mt-3 pt-4 border-t border-[var(--c-border)]">
+            <AskForm id="city-ask" onAskText={onAskText} />
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
-export function AskForm({ id, onAskText }) {
+function AskForm({ id, onAskText }) {
   const [q, setQ] = useState('');
   return (
     <form
@@ -269,16 +350,16 @@ export function AskForm({ id, onAskText }) {
         if (text) onAskText(text);
       }}
     >
-      <label htmlFor={id} className="basis-full text-base font-semibold">ถาม AI เรื่องถนนที่จะไป</label>
+      <label htmlFor={id} className="basis-full text-sm font-semibold pt-2">ถาม AI เรื่องถนนที่จะไป</label>
       <input
         id={id}
         type="text"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         placeholder="เช่น ลาดพร้าวตอนนี้ติดไหม"
-        className="flex-[1_1_160px] min-w-0 h-12 px-3.5 rounded-lg bg-[var(--c-surface)] border border-[var(--c-border-strong)] text-base text-[var(--c-ink)] placeholder:text-[var(--c-muted)] focus:outline-none focus:border-[var(--c-primary)] focus:ring-2 focus:ring-[var(--c-primary-tint)]"
+        className="flex-[1_1_160px] min-w-0 h-11 px-3.5 rounded-md bg-[var(--c-ground)] border border-[var(--c-border-strong)] text-base text-[var(--c-ink)] placeholder:text-[var(--c-muted)] focus:outline-none focus:border-[var(--c-primary)] focus:ring-2 focus:ring-[var(--c-primary-tint)]"
       />
-      <button type="submit" className="cursor-pointer h-12 px-6 rounded-lg bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] text-base font-semibold hover:bg-[var(--c-primary-hover)] transition-colors duration-150">
+      <button type="submit" className="cursor-pointer h-11 px-5 rounded-md bg-[var(--c-primary-fill)] text-[var(--c-on-primary)] text-base font-semibold hover:bg-[var(--c-primary-hover)] transition-colors duration-150">
         ถาม
       </button>
     </form>
