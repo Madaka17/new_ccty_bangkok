@@ -7,6 +7,7 @@ POST /api/flood/user-reports (public; size and rate limited in access_guard)
        as a plain JPEG, so nothing of the phone's EXIF (GPS, model, time) is kept
     -> a note is checked as text by the model behind LOCAL_LLM_*, also when a photo comes with it: nothing unfit
        to show -> published, else rejected (and the photo deleted)
+    -> no model set: a photo with a note goes on the map without the note
     -> a photo is never sent to the model (USER_REPORT_AI_PHOTOS=1: photo and note are checked together, and the
        photo must show water on a road or soi); a report without a note is published at once
     -> when the model does not answer the report stays pending, and a worker tries again every RETRY_SECONDS
@@ -42,6 +43,8 @@ MAX_PIXELS = 40_000_000        # refuse bigger images before decoding them (deco
 MAX_SIDE = 1280
 NOTE_MAX = 2000
 RETRY_SECONDS = 60
+PENDING_HOURS = 48      # the longest window the maps can ask for: a report still unchecked then is closed
+PHOTO_KEEP_DAYS = 90
 # The external model's terms forbid personal data: photos go on the map unchecked unless this is switched on
 AI_PHOTOS = os.getenv("USER_REPORT_AI_PHOTOS", "0").strip() == "1"
 AGENT_TIMEOUT = 45
@@ -210,7 +213,8 @@ class UserReports:
                 status = "pending"   # the worker reads it again; the public never sees the difference
         messages = {"published": "ขึ้นแผนที่แล้ว ขอบคุณที่แจ้ง",
                     "pending": "ได้รับแล้ว กำลังรอ AI ตรวจ จะขึ้นแผนที่เมื่อผ่าน",
-                    "rejected": "ไม่ขึ้นแผนที่: AI ไม่พบน้ำท่วมในรูป หรือรูป/ข้อความไม่เหมาะสม"}
+                    "rejected": "ไม่ขึ้นแผนที่: AI ไม่พบน้ำท่วมในรูป หรือรูป/ข้อความไม่เหมาะสม" if jpeg and AI_PHOTOS
+                    else "ไม่ขึ้นแผนที่: ข้อความไม่เหมาะสม"}
         return {"id": rid, "status": status, "message": messages.get(status, messages["rejected"])}   # deleted: as rejected
 
     # ------------------------------------------------------------ check
@@ -225,6 +229,8 @@ class UserReports:
         if row["has_photo"] and not ask_photo and not row["note"]:
             return self._finish(rid, "published")[1]   # owner's choice: no operator approval, and the model never sees it
         if not local_llm.default.enabled():
+            if row["has_photo"] and not ask_photo:
+                return self._finish(rid, "published", note="")[1]   # nobody can check the note: only the photo is shown
             return "pending"
         content = []
         if ask_photo:
@@ -260,12 +266,15 @@ class UserReports:
         verdict = {} if row["has_photo"] and not ask_photo else {
             "ai_level": level if level in LEVEL_TH else "none", "ai_note": str(v.get("note_th") or "")[:200]}
         wrote, now = self._finish(rid, status, **verdict)
-        if wrote and status == "rejected" and row["has_photo"]:
-            try:
-                os.remove(self.photo_path(rid))
-            except OSError:
-                pass
+        if wrote and status == "rejected":
+            self._remove_photo(rid)
         return now
+
+    def _remove_photo(self, rid):
+        try:
+            os.remove(self.photo_path(rid))
+        except OSError:
+            pass
 
     def start(self):
         threading.Thread(target=self._retry_loop, daemon=True, name="user-reports").start()
@@ -275,6 +284,7 @@ class UserReports:
             time.sleep(RETRY_SECONDS)
             try:
                 self._retry_pending()
+                self._clean_up()
             except Exception as e:  # noqa: BLE001
                 log.warning(f"retry failed: {e}")
 
@@ -285,6 +295,20 @@ class UserReports:
         for rid in ids:
             if self._check(rid) == "pending":
                 break   # the model is still not answering: wait for the next round
+
+    def _clean_up(self):
+        """Close reports nobody could check in time, and delete photos kept longer than PHOTO_KEEP_DAYS."""
+        now = time.time()
+        with self._db() as conn:
+            ids = [r[0] for r in conn.execute("SELECT id FROM user_flood_reports WHERE status = 'pending' AND ts <= ?",
+                                              (int(now - PENDING_HOURS * 3600),))]
+        for rid in ids:
+            if self._finish(rid, "rejected")[0]:
+                self._remove_photo(rid)
+        with os.scandir(PHOTO_DIR) as photos:
+            for f in photos:
+                if f.name.endswith(".jpg") and f.stat().st_mtime < now - PHOTO_KEEP_DAYS * 86400:
+                    os.remove(f.path)
 
     # ------------------------------------------------------------ out
     def recent(self, hours=None):
@@ -324,8 +348,5 @@ class UserReports:
         if not _ID.fullmatch(str(rid)):
             return False
         self._set(rid, status="deleted")
-        try:
-            os.remove(self.photo_path(rid))
-        except OSError:
-            pass
+        self._remove_photo(rid)
         return True

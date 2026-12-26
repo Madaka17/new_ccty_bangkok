@@ -581,3 +581,12 @@ def test_repeated_agent_failure_is_reported_between_pauses_until_a_reply(tmp_pat
 def test_empty_reply_about_one_picture_does_not_pause_the_agent(tmp_path, monkeypatch):
     p = _helmet_full(tmp_path, monkeypatch)
     assert p._note_agent_error("empty reply (finish_reason=stop)", 1000) is None and p.agent_error is None
+
+
+def test_wrongway_reply_with_false_as_text_is_not_a_wrong_way(tmp_path, monkeypatch):
+    p = _wrongway_full(tmp_path, monkeypatch)
+    p.vision = _vision(FakeModels())
+    p._insert(WW_ROW)
+    monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: '{"wrong_way": "false", "confidence": 0.9}')
+    p._analyse("w-1700000000-1", "c1", CAM, FRAME, FRAME)
+    assert p._row("w-1700000000-1")["verdict"] == "ok"

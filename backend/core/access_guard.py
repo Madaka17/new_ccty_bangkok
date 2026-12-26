@@ -5,6 +5,9 @@
   ``X-Admin-Token`` header matching ``ADMIN_TOKEN`` in .env.
 - A write sent by another website's page (``Origin`` is not this host, nor in ``ALLOWED_ORIGINS``) is refused for
   everyone: the operator's browser is on a trusted network, so any page it opens could otherwise use the controls.
+- A trusted address counts only when the page was opened by one of this server's own names: an IP, a name without a
+  dot, ``.local``, the public domain or ``ALLOWED_HOSTS`` (comma separated). Another website can point its own domain
+  at this server's LAN address (DNS rebinding), and its page would otherwise act as the operator.
 - Rate limits count an IPv6 visitor by /64: one customer owns the whole block and could change address at will.
 - ``/api/chat`` (uses paid Gemini/Claude keys) is rate limited per client IP and
   the request body is size-capped, so a stranger with the link cannot drain the
@@ -56,6 +59,7 @@ from backend.core.instance import DATA_DIR
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "").strip()
 ALLOWED_ORIGINS = {o.strip().lower() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()}   # as in server.py (CORS)
+OWN_HOSTS = {"bkksmartstreet.com"} | {h.strip().lower() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip()}
 CHAT_RATE_PER_MIN = int(os.getenv("CHAT_RATE_PER_MIN", "6"))
 CHAT_RATE_PER_DAY = int(os.getenv("CHAT_RATE_PER_DAY", "60"))
 CHAT_MAX_BODY = int(os.getenv("CHAT_MAX_BODY", "8000"))       # bytes
@@ -231,6 +235,22 @@ def client_ip(request: Request) -> str:
     return peer
 
 
+
+def _own_host(request: Request) -> bool:
+    """True when the Host is a name only this server's owner can give it. No Host at all: not a browser."""
+    try:
+        host = (urlsplit("//" + request.headers.get("host", "").strip()).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if "." not in host and ":" not in host:
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return host.endswith(".local") or host in OWN_HOSTS
+
+
 def rate_key(ip: str) -> str:
     """What the per-visitor limits count: the IPv4 address, or the /64 of an IPv6 one."""
     try:
@@ -256,9 +276,9 @@ def _foreign_origin(request: Request) -> bool:
 
 
 def is_trusted(request: Request) -> bool:
-    if ADMIN_TOKEN and hmac.compare_digest(request.headers.get("x-admin-token", ""), ADMIN_TOKEN):
+    if ADMIN_TOKEN and hmac.compare_digest(request.headers.get("x-admin-token", "").encode(), ADMIN_TOKEN.encode()):
         return True
-    return _is_trusted_ip(client_ip(request))
+    return _is_trusted_ip(client_ip(request)) and _own_host(request)
 
 
 def without_paths(request: Request, body: dict) -> dict:

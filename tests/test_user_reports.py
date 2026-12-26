@@ -258,7 +258,7 @@ def test_create_answers_the_rejected_message_when_deleted_during_the_check(repor
 
     monkeypatch.setattr(ur.local_llm.default, "chat", chat)
     result = reports.create(payload(note="น้ำท่วม"))
-    assert result["message"] == "ไม่ขึ้นแผนที่: AI ไม่พบน้ำท่วมในรูป หรือรูป/ข้อความไม่เหมาะสม"
+    assert result["message"] == "ไม่ขึ้นแผนที่: ข้อความไม่เหมาะสม"   # no photo was looked at
 
 
 def test_check_prompt_quotes_the_note_as_a_json_string(reports, monkeypatch):
@@ -340,3 +340,27 @@ def test_a_photo_does_not_carry_an_unfit_note_onto_the_map(reports, monkeypatch)
     assert result["status"] == "rejected"
     assert reports.recent()["items"] == []
     assert not os.path.exists(reports.photo_path(result["id"]))
+
+
+def test_without_a_model_a_photo_is_shown_without_its_unchecked_note(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", False)
+    assert reports.create(photo_payload(note="น้ำท่วม"))["status"] == "published"
+    item, = reports.recent()["items"]
+    assert item["photo"] and item["note"] == ""
+
+
+def test_clean_up_closes_old_pending_reports_and_deletes_old_photos(reports, monkeypatch):
+    monkeypatch.setattr(ur, "AI_PHOTOS", True)      # no model: photo reports wait
+    old, new = (reports.create(photo_payload())["id"] for _ in range(2))
+    kept, aged = (reports.create(photo_payload())["id"] for _ in range(2))
+    now = ur.time.time()
+    with reports._db() as conn:
+        conn.execute("UPDATE user_flood_reports SET ts = ? WHERE id = ?", (int(now - 49 * 3600), old))
+        conn.execute("UPDATE user_flood_reports SET status = 'published' WHERE id IN (?, ?)", (kept, aged))
+    for rid, days in ((kept, 89), (aged, 91)):
+        os.utime(reports.photo_path(rid), (now - days * 86400,) * 2)
+    reports._clean_up()
+    with reports._db() as conn:
+        status = dict(tuple(r) for r in conn.execute("SELECT id, status FROM user_flood_reports"))
+    assert (status[old], status[new]) == ("rejected", "pending")
+    assert [os.path.exists(reports.photo_path(r)) for r in (old, new, kept, aged)] == [False, True, True, False]

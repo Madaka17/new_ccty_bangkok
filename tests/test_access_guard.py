@@ -452,3 +452,25 @@ def test_one_ipv6_block_shares_the_chat_limit(monkeypatch, tmp_path):
     for ip in ips:
         codes.append(c.post("/api/chat", json={}, headers=SAME_ORIGIN).status_code)
     assert codes == [200, 429, 200]
+
+
+@pytest.mark.parametrize("host, status", [
+    ("evil.example:8000", 403),             # DNS rebinding: the attacker's own name, pointed at this server
+    ("192.168.1.109.evil.example", 403), ("evil.example.", 403), ("[bad", 403),
+    ("192.168.1.109:8000", 200), ("[fd00::1]:8000", 200), ("localhost:8000", 200), ("vexila:8000", 200),
+    ("bkk.local:8000", 200), ("bkksmartstreet.com", 200)])
+def test_lan_address_is_trusted_only_under_an_own_host_name(host, status):
+    c = TestClient(_app(), client=("192.168.1.50", 1234))
+    assert c.post("/api/ai/set_fps", headers={"Host": host, "Origin": f"http://{host}"}).status_code == status
+
+
+def test_allowed_hosts_adds_a_name(monkeypatch):
+    monkeypatch.setattr(access_guard, "OWN_HOSTS", {"cam.example.org"})
+    c = TestClient(_app(), client=("192.168.1.50", 1234))
+    assert c.post("/api/ai/set_fps", headers={"Host": "cam.example.org:8000"}).status_code == 200
+
+
+def test_non_ascii_admin_token_is_refused_not_an_error(monkeypatch):
+    monkeypatch.setattr(access_guard, "ADMIN_TOKEN", "secret")
+    r = TestClient(_app()).post("/api/ai/set_fps", headers={b"X-Admin-Token": b"\xe9"})
+    assert r.status_code == 403

@@ -8,7 +8,6 @@ function connectWs(){
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   ws = new WebSocket(`${proto}://${location.host}${BASE}/ws`);
   ws.onopen = ()=>{
-    wsRetryMs = 1000;
     document.getElementById('netDot').className = 'dot good';
     document.getElementById('netText').textContent = 'เครือข่ายออนไลน์';
     document.getElementById('connBanner').classList.remove('show');
@@ -24,6 +23,7 @@ function connectWs(){
   ws.onmessage = (ev)=>{
     let msg; try{ msg = JSON.parse(ev.data); }catch(e){ return; }
     if(msg.type === 'tick'){
+      wsRetryMs = 1000;   // not in onopen: a full server accepts the socket, then closes it
       LATEST_SNAPSHOT = msg.data;
       lastTickAt = Date.now();
       updateTopbar();

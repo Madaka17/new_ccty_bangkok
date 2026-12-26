@@ -120,6 +120,8 @@ LOCAL_LLM_MODEL=
 LOCAL_LLM_API_KEY=
 VISION_LLM_MODEL=      # model for the camera checks (accident, helmet, wrong way); any VISION_LLM_ name
                        # left out falls back to LOCAL_LLM_ (CHAT_LLM_ works the same for the chat bot)
+ALLOWED_HOSTS=         # extra names (comma separated) operators open the site by on the LAN; an IP, a name
+                       # without a dot, *.local and bkksmartstreet.com work without it
 BMA_DATA_DIR=D:\Data   # where statistics and evidence images go (default: D:\Data on Windows,
                        # instances/production/data on macOS)
 ```
