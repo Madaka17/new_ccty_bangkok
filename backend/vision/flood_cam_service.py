@@ -157,21 +157,40 @@ _PROTECTED_RE = re.compile("|".join(re.escape(p) for p in _PROTECTED_TH), re.I)
 _NOTE_SUFFIX = " (ระดับปรับเป็นไม่มีน้ำ: คำบรรยายบอกว่าไม่มีน้ำ)"
 _CANDIDATE_TH = "รอยืนยัน: "
 _EXPIRED_TH = "ยังไม่ยืนยัน: ตรวจซ้ำไม่ทัน"
+_TILE_RE = re.compile(r'\{\s*"tile"\s*:[^{}]*\}')   # one tile of a screen reply
 
 
 def _parse(text):
     """The JSON object in a reply. A small local model (qwen3.5-4b) sometimes answers the screen with the bare
-    tile list, [{"tile": 1, ...}, ...], instead of {"tiles": [...]}; that list is taken as the tiles."""
+    tile list, [{"tile": 1, ...}, ...], instead of {"tiles": [...]}; that list is taken as the tiles. It also
+    drops a closing bracket at times; the tiles that are whole are then kept. ValueError when there are none."""
     decoder = json.JSONDecoder()
     obj, arr = text.find("{"), text.find("[")
-    if arr >= 0 and (obj < 0 or arr < obj):
-        tiles, _ = decoder.raw_decode(text, arr)  # the first JSON value only; text after it is ignored
-        if isinstance(tiles, list):
-            return {"tiles": tiles}
-    if obj < 0:
-        return {}
-    value, _ = decoder.raw_decode(text, obj)
-    return value
+    try:
+        if arr >= 0 and (obj < 0 or arr < obj):
+            tiles, _ = decoder.raw_decode(text, arr)  # the first JSON value only; text after it is ignored
+            if isinstance(tiles, list):
+                return {"tiles": tiles}
+        if obj < 0:
+            return {}
+        value, _ = decoder.raw_decode(text, obj)
+        return value
+    except ValueError:
+        tiles = _whole_tiles(text)
+        if not tiles:
+            raise
+        return {"tiles": tiles}
+
+
+def _whole_tiles(text):
+    """The tile objects of a broken screen reply that read as JSON on their own. A tile left out stays due."""
+    tiles = []
+    for m in _TILE_RE.finditer(text):
+        try:
+            tiles.append(json.loads(m[0]))
+        except ValueError:
+            continue
+    return tiles
 
 
 def _verdict(v):
