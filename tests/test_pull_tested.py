@@ -92,25 +92,34 @@ def test_deploy_file_only_uses_the_gated_script():
 
 
 @pytest.mark.skipif(os.name == "nt", reason="bash script for the Linux PC")
-@pytest.mark.parametrize("ci_ok,build_ok,restarts", [(True, True, 1), (False, True, 0), (True, False, 0)])
-def test_production_restarts_only_after_ci_and_build(tmp_path, ci_ok, build_ok, restarts):
+@pytest.mark.parametrize("ci_ok,build_ok,locked,live", [
+    (True, True, False, True), (False, True, False, False), (True, False, False, False), (True, True, True, False)])
+def test_production_goes_live_only_after_ci_and_build(tmp_path, ci_ok, build_ok, locked, live):
     prod, fake, log = tmp_path / "prod", tmp_path / "bin", tmp_path / "log"
-    for d in (prod / ".git", prod / "web", prod / "instances/production", prod / ".venv/bin", fake):
+    dist = prod / "instances/production/dist"
+    for d in (prod / ".git", prod / "web", dist / "assets", fake):
         d.mkdir(parents=True)
+    (dist / "index.html").write_text("old")
+    (dist / "assets/old.js").write_text("old")
+    if locked:
+        (dist / "assets/old.js").chmod(0o444)
 
-    def script(path, body):
-        path.write_text("#!/bin/bash\n" + body + "\n")
-        path.chmod(0o755)
+    def script(name, body):
+        (fake / name).write_text("#!/bin/bash\n" + body + "\n")
+        (fake / name).chmod(0o755)
 
-    script(prod / ".venv/bin/python", f"""case "$1" in
+    script("python3", f"""case "$1" in
 *pull_tested.py) exit {0 if ci_ok else 1};;
-*publish_web.py) exit {0 if build_ok else 1};;
+*publish_web.py) [ {int(build_ok)} = 1 ] || exit 1
+  mkdir -p "$3/dist/assets"; echo -n new > "$3/dist/index.html"; echo -n new > "$3/dist/assets/new.js";;
 esac""")
-    script(fake / "sudo", 'if [ "$1" = -u ]; then shift 2; fi; exec "$@"')
-    script(fake / "systemctl", f'echo "$@" >> "{log}"')
-    script(fake / "curl", "exit 0")
+    script("sudo", 'if [ "$1" = -u ]; then shift 2; fi; exec "$@"')
+    script("systemctl", f'echo "$@" >> "{log}"')
+    script("curl", "exit 0")
     r = subprocess.run(["bash", str(ROOT / "launch/production/deploy.sh")], capture_output=True, text=True,
                        env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "BKK_PROD_DIR": str(prod)})
-    assert (r.returncode == 0) == bool(restarts), r.stderr
-    lines = log.read_text().splitlines() if log.exists() else []
-    assert len(lines) == restarts
+    assert (r.returncode == 0) == live, r.stderr
+    assert log.exists() == live
+    assert (dist / "index.html").read_text() == ("new" if live else "old")
+    assert (dist / "assets/new.js").exists() == live
+    assert (dist / "assets/old.js").exists()
