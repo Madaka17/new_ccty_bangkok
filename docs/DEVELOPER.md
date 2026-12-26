@@ -191,10 +191,13 @@ API_SESSION=1
   3. คัดลอก `index.html` เป็นไฟล์สุดท้าย หน้าเว็บจะเปลี่ยนโดยไม่ต้อง restart
 - **ทั้งเว็บในปุ่มเดียว:** `launch\site\start.bat` / `restart.bat` / `stop.bat` เปิด/เริ่มใหม่/ปิด Production และ ENVIRO (:5050) พร้อมกัน (shortcut "BKK ALL ..." บน Desktop)
 - **เฝ้าเว็บล่ม:** scheduled task "BKK StreetSmart watchdog" (ติดตั้งด้วย `launch\watchdog\install.ps1`, ลบด้วย `install.ps1 -Remove`) รัน `launch\watchdog\watchdog.ps1` ทุก 2 นาทีขณะ login อยู่: ถ้า `http://127.0.0.1:8000/` หรือ `:5050/` ไม่ตอบ (หรือตอบ 5xx) 2 รอบติด จะสั่ง `restart.bat` ของตัวนั้นในหน้าต่างย่อ แล้วรอ 5 นาทีก่อนเช็คใหม่ · ปิดด้วย `stop.bat` / `kill_server.ps1` จะทิ้งไฟล์ `launch\watchdog\state\stopped_<port>` ไว้ watchdog จึงไม่เปิดคืน (`start.bat` ลบไฟล์นี้) · log: `launch\watchdog\state\watchdog.log` · server ที่เปิดใหม่ push "เซิร์ฟเวอร์เริ่มทำงาน" หัวข้อระบบขัดข้องถึงผู้ดูแล
-- **Deploy แยกกัน (รันบน PC จาก `E:\new_ccty_bangkok`):**
-  - Test: `launch\test\deploy.bat <branch>` ดึง branch ที่ push แล้วไปไว้ใน `E:\new_ccty_bangkok-test` แล้ว build และ restart `:8001` โค้ดของ Production ไม่เปลี่ยน
-  - Production: `launch\production\deploy.bat` อัปเดตเป็น `main` ล่าสุดเมื่อ CI (`web`, `python`, `enviro`) ผ่านแล้วเท่านั้น จากนั้น build และ restart `:8000` กับ ENVIRO ถ้าไม่ผ่านจะหยุดโดยไม่ restart
-  - `.venv`, `weights`, `instances` และ `launch\logs` ใน `-test` เป็น junction ไปที่โฟลเดอร์ของ Production ห้ามลบโฟลเดอร์ `-test` ด้วยเครื่องมือที่ลบตาม junction เพราะข้อมูลจริงจะหาย ให้ลบ junction ทั้งสี่ด้วย `rmdir` (ไม่ใส่ `/s`) ก่อน
+- **Deploy แยกกัน (รันบน PC ซึ่งเป็น Linux):**
+  - Test อยู่ที่ `/srv/bkk/new_ccty_bangkok-test` (`bkk-test`, `:8001`) ติดตั้งครั้งแรกตามหัวไฟล์ `launch/pc/setup_test.sh`
+    - `bash launch/test/deploy.sh <branch>` สลับไป branch นั้น แล้ว build และ restart
+    - `bash launch/test/deploy.sh` ใช้โค้ดที่กำลังแก้อยู่ในโฟลเดอร์ แล้ว build และ restart
+  - Production อยู่ที่ `/srv/bkk/new_ccty_bangkok` (`bkk-production`, `:8000`) ห้ามแก้โค้ดในโฟลเดอร์นี้
+    - `bash launch/production/deploy.sh` อัปเดตเป็น `main` ล่าสุดเมื่อ CI (`web`, `python`, `enviro`) ผ่านแล้วเท่านั้น จากนั้น build และ restart ถ้าไม่ผ่านจะหยุดโดยไม่ restart
+  - Test ใช้ `.venv` ของ Production แบบอ่านอย่างเดียว branch ที่เปลี่ยน `requirements.txt` ต้องมี venv ของตัวเอง
 - ทดลองแก้หน้าเว็บโดยไม่ build ได้ด้วย `npm run dev` (ใช้ API ของ `:8000`) หรือ `npm run dev:8001` (ใช้ API ของ `:8001`)
 
 ขั้นตอน:

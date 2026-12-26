@@ -259,7 +259,7 @@ schtasks /create /tn "BKK StreetSmart backup" /tr "\"E:\new_ccty_bangkok\local\p
 
 ## 9. ย้ายไป Raspberry Pi (เว็บอยู่ Pi, YOLO อยู่คอม)
 
-> **ตั้งแต่คืนวันที่ 2026-12-25 production และ test ย้ายมาอยู่บน PC (Windows) ทั้งหมด** ข้อ 9 ทั้งหมดเป็นบันทึกของช่วงก่อนหน้านั้น วิธี deploy ปัจจุบันอยู่ใน `docs/DEVELOPER.md`
+> **ตั้งแต่คืนวันที่ 2026-12-25 production ย้ายมาอยู่บน PC ซึ่งตอนนี้เป็น Linux** (`/srv/bkk/new_ccty_bangkok`, systemd, user `bkk`) ข้อ 9 ทั้งหมดเป็นบันทึกของช่วงก่อนหน้านั้น วิธี deploy ปัจจุบันอยู่ใน `docs/DEVELOPER.md`
 >
 > **ก่อนหน้านั้นเว็บจริงรันบน Acer** (LAN `192.168.1.129`, Tailscale `100.72.148.85`) ไม่ใช่ Pi แล้ว ย้ายจาก Pi ภายใน 2026-12-10 (commit `c6824eb`)
 > ข้อ 9.1-9.6 เป็นบันทึกตอนย้ายไป Pi เมื่อ 2026-11 คำว่า Pi และ IP `192.168.1.109` ในนั้นคือเครื่องเดิม

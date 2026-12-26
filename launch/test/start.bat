@@ -2,15 +2,6 @@
 chcp 65001 >nul
 cd /d "%~dp0..\.."
 title BKK StreetSmart - TEST server (localhost:8001)
-
-rem Test code has its own folder once launch\test\deploy.bat has run: start that one, so the Desktop icon and
-rem BKK Monitor never run production's code as test.
-if exist "%CD%-test\launch\test\start.bat" (
-    if exist "launch\watchdog\state\stopped_8001" del "launch\watchdog\state\stopped_8001"
-    call "%CD%-test\launch\test\start.bat" %*
-    exit /b
-)
-
 set OPENCV_FFMPEG_LOGLEVEL=-8
 
 rem Second copy of the server for trying changes before restarting production (launch\production, port 8000).

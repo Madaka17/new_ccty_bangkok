@@ -1,5 +1,6 @@
 """launch/production/pull_tested.py: production only moves to a commit whose CI jobs all passed."""
 import importlib.util
+import os
 import subprocess
 from pathlib import Path
 
@@ -82,9 +83,34 @@ def test_refuses_unpushed_local_commits(deploy, monkeypatch):
     assert deploy.main() == 1
 
 
-def test_deploy_file_has_no_ungated_pull():
+def test_deploy_file_only_uses_the_gated_script():
     commands = [line for line in (ROOT / ".deploy").read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#")]
     assert commands
     for line in commands:
-        assert "pull_tested.py" in line and "git pull" not in line
+        assert line.endswith("launch/production/deploy.sh")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="bash script for the Linux PC")
+@pytest.mark.parametrize("ci_ok,build_ok,restarts", [(True, True, 1), (False, True, 0), (True, False, 0)])
+def test_production_restarts_only_after_ci_and_build(tmp_path, ci_ok, build_ok, restarts):
+    prod, fake, log = tmp_path / "prod", tmp_path / "bin", tmp_path / "log"
+    for d in (prod / ".git", prod / "web", prod / "instances/production", prod / ".venv/bin", fake):
+        d.mkdir(parents=True)
+
+    def script(path, body):
+        path.write_text("#!/bin/bash\n" + body + "\n")
+        path.chmod(0o755)
+
+    script(prod / ".venv/bin/python", f"""case "$1" in
+*pull_tested.py) exit {0 if ci_ok else 1};;
+*publish_web.py) exit {0 if build_ok else 1};;
+esac""")
+    script(fake / "sudo", 'if [ "$1" = -u ]; then shift 2; fi; exec "$@"')
+    script(fake / "systemctl", f'echo "$@" >> "{log}"')
+    script(fake / "curl", "exit 0")
+    r = subprocess.run(["bash", str(ROOT / "launch/production/deploy.sh")], capture_output=True, text=True,
+                       env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "BKK_PROD_DIR": str(prod)})
+    assert (r.returncode == 0) == bool(restarts), r.stderr
+    lines = log.read_text().splitlines() if log.exists() else []
+    assert len(lines) == restarts
