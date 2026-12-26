@@ -541,7 +541,7 @@ class WrongWayPatrol(Patrol):
         self.agent_error = None
         self.last_check = int(now)
         v = self._reply_json(text)
-        wrong = bool(v.get("wrong_way"))
+        wrong = v.get("wrong_way") is True   # the text "false" is no wrong way
         conf = float(v.get("confidence", 0) or 0)
         note = (v.get("note_th") or "").strip()[:300]
         log.info(f"{provider} · {cam.get('title') or camid}: wrong_way {wrong}, conf {conf:.2f}")
