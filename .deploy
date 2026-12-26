@@ -1,4 +1,3 @@
-# deploy targets: host | command (see mac-deploy README). Production and test both run on the PC.
-# pc: updates the code only when CI passed on origin/main, restarts nothing (PC SSH shell is cmd.exe).
-# To put it live run launch\production\deploy.bat on the PC. Test server: launch\test\deploy.bat <branch>
-pc | cd /d E:\new_ccty_bangkok && .venv\Scripts\python launch\production\pull_tested.py
+# deploy targets: host | command (see mac-deploy README). The PC runs production and test, on Linux.
+# pc: production only, and only when CI passed on origin/main. Test server: launch/test/deploy.sh [branch] on the PC
+pc | bash /srv/bkk/new_ccty_bangkok/launch/production/deploy.sh

@@ -1,0 +1,45 @@
+# BKK StreetSmart TEST server on the Linux PC (:8001, LAN only, no tunnel), next to production (:8000).
+# Its code is a separate clone, /srv/bkk/new_ccty_bangkok-test, so a test branch never changes what production runs.
+# It uses the production .venv read-only. YOLO, AI and BMA fetching are off (production uses the same GPU, AI budget
+# and public IP). Install: launch/pc/setup_test.sh. Not enabled at boot. Deploy: launch/test/deploy.sh [branch]
+[Unit]
+Description=BKK StreetSmart test server (:8001, YOLO off, AI off, no BMA fetching)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bkk
+Group=bkk
+# files the server makes stay writable for the group, like the rest of instances/
+UMask=0002
+NoNewPrivileges=yes
+WorkingDirectory=/srv/bkk/new_ccty_bangkok-test
+# .env is read by server.py (python-dotenv, never overriding), so the values below win over it.
+Environment=PORT=8001
+Environment=INSTANCE_DIR=/srv/bkk/new_ccty_bangkok-test/instances/test
+Environment=BMA_DATA_DIR=/srv/bkk/new_ccty_bangkok-test/instances/test/data
+Environment=YOLO_ALLOWED=0
+Environment=BMA_FETCH=0
+# An empty model turns that model off; empty cloud keys stop the fallbacks from billing instead.
+# Remove these lines while testing AI features.
+Environment=LOCAL_LLM_MODEL=
+Environment=VISION_LLM_MODEL=
+Environment=CHAT_LLM_MODEL=
+Environment=GEMINI_API_KEY=
+Environment=GOOGLE_API_KEY=
+Environment=ANTHROPIC_API_KEY=
+Environment=ANTHROPIC_AUTH_TOKEN=
+Environment=AI_WORKER_URL=
+Environment=OPENCV_FFMPEG_LOGLEVEL=-8
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/bin/mkdir -p /srv/bkk/new_ccty_bangkok-test/instances/test/data
+ExecStart=/srv/bkk/new_ccty_bangkok/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+# A leak in test must not take memory from production.
+MemoryHigh=2G
+MemoryMax=2500M
+MemorySwapMax=0
+
+[Install]
+WantedBy=multi-user.target
