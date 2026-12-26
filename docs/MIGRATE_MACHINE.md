@@ -1,11 +1,79 @@
 # ย้ายเซิร์ฟเวอร์ไปเครื่องใหม่
 
 คู่มือนี้ใช้ตอนย้าย BKK StreetSmart (production :8000, test :8001), ENVIRO (:5050) และ Cloudflare Tunnel
-จากเครื่องเดิมไปเครื่องใหม่ ทำตามลำดับ ข้อ 1-5 ทำได้ตอนเครื่องเดิมยังเปิดเว็บอยู่ เว็บจะปิดเฉพาะช่วงข้อ 6
+จากเครื่องเดิมไปเครื่องใหม่
+
+**เว็บจริงรันบน PC ที่เป็น Linux ตั้งแต่คืนวันที่ 2026-12-25** ดูข้อ 0 ก่อนเสมอ
+
+| ข้อ | ใช้ตอนไหน |
+|---|---|
+| 0 | สถานะปัจจุบันของ PC และสิ่งที่ต่างจากข้อ 1-8 |
+| 1-8 | ขั้นตอนย้ายระหว่างเครื่อง Windows ลำดับงานยังใช้ได้ แต่คำสั่งและ path เป็นของ Windows |
+| 9 | บันทึกช่วงที่เว็บอยู่บน Pi และ Acer ห้ามทำตามคำสั่งในข้อนี้กับเครื่องปัจจุบัน |
+
+ข้อ 1-8 ให้ทำตามลำดับ ข้อ 1-5 ทำได้ตอนเครื่องเดิมยังเปิดเว็บอยู่ เว็บจะปิดเฉพาะช่วงข้อ 6
 (ประมาณ 15-30 นาที ขึ้นกับขนาดข้อมูลที่ต้องคัดลอกรอบสุดท้าย)
 
-เครื่องเดิม ณ 2026-10-24: Windows 11, Ryzen 5 3600, RTX 3080, Python 3.14.7, Node 24.19.0,
+เครื่องที่ใช้เขียนข้อ 1-8 (2026-10-24): Windows 11, Ryzen 5 3600, RTX 3080, Python 3.14.7, Node 24.19.0,
 PyTorch 2.14.0+cu130, โปรเจกต์อยู่ที่ `E:\new_ccty_bangkok`, ข้อมูลสถิติอยู่ที่ `E:\data smartstreet`
+
+---
+
+## 0. เครื่องปัจจุบัน: PC (Linux)
+
+| อะไร | อยู่ที่ไหน |
+|---|---|
+| ชื่อเครื่อง | `vexila` |
+| Production :8000 | `/srv/bkk/new_ccty_bangkok`, service `bkk-production` ห้ามแก้โค้ดในโฟลเดอร์นี้ |
+| ENVIRO :5050 | `/srv/bkk/new_ccty_bangkok/ENVIRO`, service `bkk-enviro` |
+| Test :8001 | `/srv/bkk/new_ccty_bangkok-test`, service `bkk-test` (ไม่เปิดเองตอนบูต, ปิด YOLO, AI และการดึงภาพ BMA) |
+| Python | `/srv/bkk/new_ccty_bangkok/.venv` (test ใช้ร่วมกันแบบอ่านอย่างเดียว) |
+| ข้อมูลของเว็บ | `instances/production/` ในโฟลเดอร์ production |
+| ค่าตั้งและคีย์ | `.env` ในโฟลเดอร์ production (ENVIRO อ่านไฟล์เดียวกัน) ห้าม commit |
+
+### 0.1 คำสั่งที่ใช้ประจำ
+
+```bash
+# ขึ้นเว็บจริง: ใช้ main ล่าสุดเมื่อ CI ผ่านแล้วเท่านั้น จากนั้น build และ restart ให้เอง
+bash /srv/bkk/new_ccty_bangkok/launch/production/deploy.sh
+
+# ขึ้น test
+bash /srv/bkk/new_ccty_bangkok-test/launch/test/deploy.sh <branch>
+
+# สถานะและ log
+systemctl status bkk-production bkk-enviro
+sudo journalctl -u bkk-production -n 50
+```
+
+ติดตั้ง test ครั้งแรกตามหัวไฟล์ `launch/pc/setup_test.sh` รายละเอียดการ deploy อยู่ใน `docs/DEVELOPER.md`
+
+แก้ `.env` แล้วต้อง `sudo systemctl restart bkk-production bkk-enviro` อย่าใช้ `sed -i` กับไฟล์นี้
+เพราะเจ้าของไฟล์อาจเปลี่ยนจน service อ่านไม่ได้ ให้สำรองไว้ก่อนแล้วเขียนทับไฟล์เดิมแทน
+
+### 0.2 ต่างจากข้อ 1-8 ตรงไหน
+
+| ข้อ 1-8 (Windows) | บน PC ตอนนี้ |
+|---|---|
+| `launch\production\start.bat`, `stop.bat` และ `launch\enviro\` | `sudo systemctl start` หรือ `stop` ตามด้วยชื่อ service |
+| `launch\test\start.bat` | `bash launch/test/deploy.sh` ในโฟลเดอร์ test |
+| `launch\logs\production.log` | `sudo journalctl -u bkk-production` |
+| path `E:\new_ccty_bangkok` | `/srv/bkk/new_ccty_bangkok` |
+| scheduled task และ `install.ps1` | systemd service และ timer |
+
+### 0.3 ต้องเช็คก่อนย้ายออกจาก PC ครั้งหน้า
+
+ไฟล์ unit ของ production และ ENVIRO บน PC ไม่ได้อยู่ใน git ไฟล์ใน `launch/pi/` ชี้ไปที่ `/mnt/ssd` ของเครื่องเก่า
+จึงต้องเก็บของจริงไปด้วย คำสั่งนี้อ่านอย่างเดียว:
+
+```bash
+systemctl cat bkk-production bkk-enviro        # path, user, BMA_DATA_DIR, YOLO_ALLOWED ที่ใช้จริง
+systemctl list-units --all 'bkk-*' 'cloudflared*'
+systemctl list-timers --all 'bkk-*'            # งานสำรอง DB ต้องมีเวลารอบถัดไป
+```
+
+- **สำรอง DB:** งานดึงสำเนาออกนอกเครื่องในข้อ 9.8 ตั้งค่าเริ่มต้นให้ดึงจาก Acer ไม่ใช่ PC ต้องเช็คว่าข้อมูลของ PC มีสำเนาอยู่นอกเครื่องแล้ว
+- **ห้ามเปิดซ้อนกันสองเครื่อง:** cloudflared และ production ของ Acer, Pi หรือเครื่องสำรอง ต้องปิดอยู่
+  ไม่อย่างนั้นข้อมูลจะแยกเป็นสองชุด และ BMA อาจตอบ `429`
 
 ---
 
@@ -257,14 +325,15 @@ schtasks /create /tn "BKK StreetSmart backup" /tr "\"E:\new_ccty_bangkok\local\p
 
 ---
 
-## 9. ย้ายไป Raspberry Pi (เว็บอยู่ Pi, YOLO อยู่คอม)
+## 9. บันทึกเก่า: ย้ายไป Raspberry Pi และ Acer (เว็บอยู่ Pi, YOLO อยู่คอม)
 
-> **ตั้งแต่คืนวันที่ 2026-12-25 production ย้ายมาอยู่บน PC ซึ่งตอนนี้เป็น Linux** (`/srv/bkk/new_ccty_bangkok`, systemd, user `bkk`) ข้อ 9 ทั้งหมดเป็นบันทึกของช่วงก่อนหน้านั้น วิธี deploy ปัจจุบันอยู่ใน `docs/DEVELOPER.md`
+> **ตั้งแต่คืนวันที่ 2026-12-25 production ย้ายมาอยู่บน PC ซึ่งตอนนี้เป็น Linux** (`/srv/bkk/new_ccty_bangkok`, systemd, user `bkk`) ข้อ 9 ทั้งหมดเป็นบันทึกของช่วงก่อนหน้านั้น สถานะปัจจุบันอยู่ในข้อ 0
+> คำว่า "คอม" ในข้อนี้คือเครื่องตอนที่ยังเป็น Windows
 >
 > **ก่อนหน้านั้นเว็บจริงรันบน Acer** (LAN `192.168.1.129`, Tailscale `100.72.148.85`) ไม่ใช่ Pi แล้ว ย้ายจาก Pi ภายใน 2026-12-10 (commit `c6824eb`)
 > ข้อ 9.1-9.6 เป็นบันทึกตอนย้ายไป Pi เมื่อ 2026-11 คำว่า Pi และ IP `192.168.1.109` ในนั้นคือเครื่องเดิม
 
-ส่วนนี้ต่างจากข้อ 1-8: ไม่ได้ย้ายทุกอย่าง แต่แบ่งงานกันสองเครื่อง
+ส่วนนี้ต่างจากข้อ 1-8: ไม่ได้ย้ายทุกอย่าง แต่แบ่งงานกันสองเครื่อง (ตารางนี้คือช่วงที่เว็บอยู่บน Acer)
 
 | เครื่อง | รันอะไร |
 |---|---|
@@ -410,6 +479,8 @@ test :8001, Bionic และการ build เว็บ ถ้าคอมป�
 
 ### 9.7 ย้อนกลับไปใช้คอม
 
+> ใช้ไม่ได้แล้ว: เว็บอยู่บนคอมอยู่แล้ว และคอมไม่ได้เป็น Windows
+
 1. บน Acer: `sudo systemctl disable --now cloudflared bkk-camera-status bkk-production bkk-enviro bkk-backup.timer`
 2. บนคอม (PowerShell แบบ administrator): `Set-Service cloudflared -StartupType Automatic; Start-Service cloudflared`
 3. บนคอม: `launch\production\start.bat` และ `launch\enviro\start.bat` (ลบ marker ให้เอง watchdog จะดูแลต่อ)
@@ -419,6 +490,8 @@ test :8001, Bionic และการ build เว็บ ถ้าคอมป�
 โดยใช้คำสั่งเดียวกับ 9.6 แต่สลับต้นทางกับปลายทาง และใช้ sqlite backup กับไฟล์ DB
 
 ### 9.8 สำรองข้อมูล Acer ออกนอก SSD (คอม)
+
+> งานนี้เป็น scheduled task ของ Windows และดึงจาก Acer จึงไม่ได้สำรองข้อมูลของ PC ปัจจุบัน ดูข้อ 0.3
 
 สำเนาของ Acer วางอยู่บน SSD เดียวกับข้อมูลสด ถ้า SSD เสียก็หายพร้อมกัน จึงมีงานบนคอมดึงสำเนามาเก็บไว้ที่ `D:\BKK-Backup\pi`
 ทุกวัน 04:30 (งานชื่อ `BKK StreetSmart pull Pi backup`, สคริปต์ `local\pipeline\pull_pi_backup.py`)
