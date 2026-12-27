@@ -116,8 +116,12 @@ esac""")
     script("sudo", 'if [ "$1" = -u ]; then shift 2; fi; exec "$@"')
     script("systemctl", f'echo "$@" >> "{log}"')
     script("curl", "exit 0")
-    r = subprocess.run(["bash", str(ROOT / "launch/production/deploy.sh")], capture_output=True, text=True,
+    home = tmp_path / "home"   # the caller's home, closed to the account that owns the web files
+    home.mkdir()
+    r = subprocess.run(["bash", "-c", 'chmod 000 . && exec bash "$0"', str(ROOT / "launch/production/deploy.sh")],
+                       cwd=home, capture_output=True, text=True,
                        env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "BKK_PROD_DIR": str(prod)})
+    home.chmod(0o700)
     assert (r.returncode == 0) == live, r.stderr
     assert log.exists() == live
     assert (dist / "index.html").read_text() == ("new" if live else "old")
