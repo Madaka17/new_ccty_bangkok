@@ -28,6 +28,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
+from backend.bma.bma_db import WRITE_TIMEOUT
 from backend.core.instance import DEFAULT_BMA_DATA_DIR
 from backend.core.log import get_logger
 
@@ -111,7 +112,7 @@ class CycleArchiver:
 
     # ------------------------------------------------------------ db helpers
     def _conn(self):
-        return sqlite3.connect(self.db.db_path, check_same_thread=False)
+        return sqlite3.connect(self.db.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
 
     def _init_schema(self):
         with self.db.lock:

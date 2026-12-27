@@ -11,6 +11,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
+from backend.bma.bma_db import WRITE_TIMEOUT   # the same database file, so the same wait for its write lock
 from backend.core import local_llm
 from backend.vision.frame_utils import safe_name, write_jpeg
 from backend.core.log import get_logger
@@ -23,7 +24,8 @@ CACHE_KEEP_H = 48
 
 
 class PatrolStore:
-    """One table of checks. The patrol's lock serialises writes."""
+    """One table of checks. The patrol's lock serialises writes. Reads do not take it: a write may hold it for
+    WRITE_TIMEOUT seconds, and in WAL mode a read never waits for a writer (/api/health reads status())."""
 
     def __init__(self, db_path, table, schema_sql, index_sql, lock):
         self.db_path = db_path
@@ -33,14 +35,14 @@ class PatrolStore:
         self.lock = lock
 
     def init(self):
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
         conn.execute(self.schema_sql)
         conn.execute(self.index_sql)
         conn.commit()
         conn.close()
 
     def connect(self):
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=10)
+        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=WRITE_TIMEOUT)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -224,10 +226,9 @@ class Patrol:
                 self._queue.task_done()
 
     def _row(self, rid):
-        with self.lock:
-            conn = self._db()
-            row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (rid,)).fetchone()
-            conn.close()
+        conn = self._db()
+        row = conn.execute(f"SELECT * FROM {self.table} WHERE id = ?", (rid,)).fetchone()
+        conn.close()
         return self._decorate(dict(row)) if row else None
 
     def _decorate(self, r):
@@ -263,12 +264,11 @@ class Patrol:
         Nothing at all while YOLO is off."""
         if self._switched_off or not self.provider() or not self._budget_ok(time.time()):
             return
-        with self.lock:
-            conn = self._db()
-            ids = [r["id"] for r in conn.execute(
-                f"SELECT id FROM {self.table} WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
-                (int(time.time() - CACHE_KEEP_H * 3600),))]
-            conn.close()
+        conn = self._db()
+        ids = [r["id"] for r in conn.execute(
+            f"SELECT id FROM {self.table} WHERE verdict = 'pending' AND ts >= ? ORDER BY ts DESC LIMIT 60",
+            (int(time.time() - CACHE_KEEP_H * 3600),))]
+        conn.close()
         errors = []
         for rid in ids:
             if not self._budget_ok(time.time()):
@@ -296,12 +296,11 @@ class Patrol:
 
     def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
         """Re-run checks without a firm verdict (unclear / unchecked / error / pending) through the agent or the local detector, one after another."""
-        with self.lock:
-            conn = self._db()
-            ids = [r["id"] for r in conn.execute(
-                f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','unchecked','error','pending') ORDER BY ts DESC LIMIT ?",
-                (int(time.time() - hours * 3600), limit))]
-            conn.close()
+        conn = self._db()
+        ids = [r["id"] for r in conn.execute(
+            f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','unchecked','error','pending') ORDER BY ts DESC LIMIT ?",
+            (int(time.time() - hours * 3600), limit))]
+        conn.close()
         ids = [i for i in ids if os.path.exists(self.evidence_path(i))]
 
         def run():
@@ -320,10 +319,9 @@ class Patrol:
             args.append(str(camid))
         q += " ORDER BY ts DESC LIMIT ?"
         args.append(limit)
-        with self.lock:
-            conn = self._db()
-            rows = [self._decorate(dict(r)) for r in conn.execute(q, args)]
-            conn.close()
+        conn = self._db()
+        rows = [self._decorate(dict(r)) for r in conn.execute(q, args)]
+        conn.close()
         return {"updated": int(time.time()), "hours": hours, "items": rows}
 
     def _agent_model(self):
@@ -338,12 +336,11 @@ class Patrol:
         """The fields both patrols share; each subclass adds its own."""
         now = time.time()
         day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            today = {r["verdict"]: r["n"] for r in conn.execute(
-                f"SELECT verdict, COUNT(*) n FROM {self.table} WHERE ts >= ? GROUP BY verdict", (day0,))}
-            total = conn.execute(f"SELECT COUNT(*) FROM {self.table} WHERE verdict = ?", (self.bad_verdict,)).fetchone()[0]
-            conn.close()
+        conn = self._db()
+        today = {r["verdict"]: r["n"] for r in conn.execute(
+            f"SELECT verdict, COUNT(*) n FROM {self.table} WHERE ts >= ? GROUP BY verdict", (day0,))}
+        total = conn.execute(f"SELECT COUNT(*) FROM {self.table} WHERE verdict = ?", (self.bad_verdict,)).fetchone()[0]
+        conn.close()
         return {
             "updated": int(now), "enabled": self.enabled(), "agent": self.provider() or "off",
             "agent_model": self._agent_model(),
@@ -365,16 +362,15 @@ class Patrol:
     def cameras(self):
         """Every BMA camera with its live status and today's patrol result; each subclass sorts and adds its fields."""
         day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-        with self.lock:
-            conn = self._db()
-            stats = {}
-            for r in conn.execute(f"SELECT camid, verdict, COUNT(*) n, MAX(ts) last FROM {self.table} WHERE ts >= ? GROUP BY camid, verdict", (day0,)):
-                s = stats.setdefault(r["camid"], {"captures": 0, "bad": 0, "last": 0})
-                s["captures"] += r["n"]
-                if r["verdict"] == self.bad_verdict:
-                    s["bad"] += r["n"]
-                s["last"] = max(s["last"], r["last"] or 0)
-            conn.close()
+        conn = self._db()
+        stats = {}
+        for r in conn.execute(f"SELECT camid, verdict, COUNT(*) n, MAX(ts) last FROM {self.table} WHERE ts >= ? GROUP BY camid, verdict", (day0,)):
+            s = stats.setdefault(r["camid"], {"captures": 0, "bad": 0, "last": 0})
+            s["captures"] += r["n"]
+            if r["verdict"] == self.bad_verdict:
+                s["bad"] += r["n"]
+            s["last"] = max(s["last"], r["last"] or 0)
+        conn.close()
         latest = {str(c.get("camid")): c for c in (self.scanner.db.get_all_latest() if self.scanner else [])}
         items = []
         for cam in (self.scanner.cameras if self.scanner else []):
