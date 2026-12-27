@@ -4,6 +4,7 @@
 # The code and the served web UI (instances/production/dist) can belong to different accounts: each step runs as the
 # owner of what it writes, so no permission of the live site has to be widened.
 set -euo pipefail
+cd /   # find fails when its account cannot enter the folder this was started from, such as a private home
 PROD="${BKK_PROD_DIR:-/srv/bkk/new_ccty_bangkok}"
 LIVE="$PROD/instances/production/dist"
 UNITS="bkk-production bkk-enviro bkk-monitor-web bkk-monitor-collector bkk-camera-status"
