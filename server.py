@@ -144,9 +144,32 @@ def start_browser_when_ready(url="http://localhost:8000"):
     threading.Thread(target=_poll_and_open, daemon=True).start()
 
 if __name__ == "__main__":
+    import asyncio
     import uvicorn
     from backend.core.log_filters import quiet_client_resets
+    from backend.core.stream_slots import stop_streams
     quiet_client_resets()
+
+    class Server(uvicorn.Server):
+        """Ends the endless camera streams on the stop signal; uvicorn's own shutdown hook runs only after they end."""
+        def handle_exit(self, sig, frame):
+            stop_streams()
+            super().handle_exit(sig, frame)
+
+        async def shutdown(self, sockets=None):
+            last_second = asyncio.get_running_loop().call_later(self.config.timeout_graceful_shutdown - 1, self.drop_stalled)
+            try:
+                await super().shutdown(sockets)
+            finally:
+                last_second.cancel()
+
+        def drop_stalled(self):
+            """A viewer that stopped reading (phone off the network) leaves its stream stuck in send: cut the connection.
+            Only the ones with unsent data; a request that is still working is left to the timeout, which logs it."""
+            for connection in list(self.server_state.connections):
+                if connection.transport.get_write_buffer_size() > 0:
+                    connection.transport.abort()
+
     free_port_if_needed(PORT)
     if os.getenv("OPEN_BROWSER") == "1":
         start_browser_when_ready(f"http://localhost:{PORT}")
@@ -160,9 +183,11 @@ if __name__ == "__main__":
     try:
         # One console line per request costs the one server process real time under load (Windows console
         # writes are slow); ACCESS_LOG=1 in .env brings the per-request lines back for debugging.
-        # timeout_graceful_shutdown: an endless camera stream would otherwise hold up a restart until it is killed
-        uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="info", server_header=False,
-                    access_log=os.getenv("ACCESS_LOG", "0") == "1", timeout_graceful_shutdown=5)
+        # timeout_graceful_shutdown: a slow request would otherwise hold up a restart until it is killed
+        Server(uvicorn.Config(app, host="0.0.0.0", port=PORT, log_level="info", server_header=False,
+                              access_log=os.getenv("ACCESS_LOG", "0") == "1", timeout_graceful_shutdown=5)).run()
+    except KeyboardInterrupt:
+        pass   # Ctrl+C: uvicorn raises it again after a clean stop
     except BaseException as e:
         log.info(f"Exited with {type(e).__name__}: {e}")
         import traceback
