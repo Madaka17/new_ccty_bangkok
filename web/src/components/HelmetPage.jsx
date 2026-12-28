@@ -10,7 +10,7 @@ const TABS = [
   { id: 'captures', label: 'มอเตอร์ไซค์ที่ถ่ายได้' },
   { id: 'cameras', label: 'กล้องทุกตัว' },
 ];
-const VERDICT_TONE = { no_helmet: 'red', helmet: 'green', pending: 'blue', unclear: 'neutral', unchecked: 'neutral', error: 'yellow' };
+const VERDICT_TONE = { no_helmet: 'red', helmet: 'green', pending: 'blue', suspect: 'yellow', unclear: 'neutral', unchecked: 'neutral', error: 'yellow' };
 const LEVEL = { online: { tone: 'green', label: 'ใช้งานได้' }, offline: { tone: 'neutral', label: 'ไม่มีภาพ' }, unknown: { tone: 'neutral', label: 'รอตรวจ' } };
 
 // Helmet patrol over all 574 BMA cameras: every motorcycle the scanner sees is cropped, a vision

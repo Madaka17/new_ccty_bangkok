@@ -9,6 +9,10 @@ Flow (per camera, once per BMA scan cycle, every 3 min by BMA_SCAN_INTERVAL, or 
          helmet only  -> verdict "helmet" with no API call
          no_helmet    -> the agent confirms it (agent over budget or not answering: pending, asked again later)
          nothing seen -> the agent decides
+    -> optional two-step check on this machine (HELMET_LLM_MODEL + HELMET_LLM2_MODEL, off when either is unset):
+         model 1 looks at every crop; its "no helmet" waits as 'suspect'
+         model 2 looks at the suspects in batches (both models do not fit the GPU together)
+         both say no helmet -> no_helmet; they disagree -> the helmet agent below decides, else unclear
     -> helmet agent (the Qwen vision model behind VISION_LLM_* by default; HELMET_AGENT=cloud for Gemini
        vision, else Claude): JSON {riders, no_helmet, confidence, note_th}
        (no provider, over budget or no answer: the crop is kept as 'unchecked')
@@ -21,6 +25,7 @@ The API budget is bounded: at most HELMET_PATROL_MAX_PER_HOUR agent calls, HELME
 crops per camera per cycle and one visit per camera every HELMET_PATROL_COOLDOWN seconds.
 Assistive log, not an enforcement record: confidence and both images are kept for a person to check.
 """
+import base64
 import json
 import os
 import queue
@@ -38,7 +43,7 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import (Patrol, PatrolStore, AGENT_BACKOFF_S, RATE_BACKOFF_S, archive_evidence,
+from backend.vision.patrol_common import (Patrol, PatrolStore, AGENT_BACKOFF_S, CACHE_KEEP_H, RATE_BACKOFF_S, archive_evidence,
                                           ask_cloud_vision)
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
@@ -65,9 +70,17 @@ COOLDOWN = float(os.getenv("HELMET_PATROL_COOLDOWN", "180"))
 MAX_PER_HOUR = int(os.getenv("HELMET_PATROL_MAX_PER_HOUR", "240"))
 HELMET_MIN_CONF = 0.7
 LOCAL_DET_CONF = 0.5
+# Two-step check: each client reads HELMET_LLM_* / HELMET_LLM2_* (URL, MODEL, API_KEY, ...), see local_llm.Client
+TWO_STEP = ([local_llm.Client("HELMET_LLM"), local_llm.Client("HELMET_LLM2")]
+            if os.getenv("HELMET_LLM_MODEL") and os.getenv("HELMET_LLM2_MODEL") else [])
+REPLY_SCHEMA = {"type": "object", "required": ["riders", "no_helmet", "confidence", "note_th"],
+                "properties": {"riders": {"type": "integer"}, "no_helmet": {"type": "integer"},
+                               "confidence": {"type": "number"}, "note_th": {"type": "string"}}}
+SECOND_EVERY_S = 60               # how often waiting suspects go to model 2
+SECOND_BATCH = 100
 WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
 FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
-VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "error": "ตรวจไม่สำเร็จ"}
+VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "suspect": "น่าสงสัย รอตรวจซ้ำ", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (
     "You are the helmet-compliance agent of the Bangkok traffic control room. You receive one crop "
@@ -126,6 +139,7 @@ class HelmetPatrol(Patrol):
         self._init_db()
         self.local_det = None
         self._det_lock = threading.Lock()
+        self._two_step_lock = threading.Lock()  # one local model at a time: a swap costs seconds
         self._switched_off = not load_models    # YOLO off: no cloud calls on leftovers either
         if load_models:
             self.load_models()
@@ -134,6 +148,8 @@ class HelmetPatrol(Patrol):
         threading.Thread(target=self._cleanup_loop, daemon=True).start()
         # Captures left "pending" by a restart (the in-memory queue is gone): run them again
         threading.Thread(target=self._resume_pending, daemon=True).start()
+        if TWO_STEP:
+            threading.Thread(target=self._second_loop, daemon=True).start()
         log.info(f"agent: {self.provider() or 'off'} · archive: {ARCHIVE_DIR}")
 
     # ------------------------------------------------------------ models (YOLO switch)
@@ -175,8 +191,8 @@ class HelmetPatrol(Patrol):
             title       TEXT,
             district    TEXT,
             box         TEXT,               -- [x1,y1,x2,y2] on the frame
-            verdict     TEXT NOT NULL,      -- pending | helmet | no_helmet | unclear | unchecked | error
-            source      TEXT,               -- local | gemini | claude
+            verdict     TEXT NOT NULL,      -- pending | suspect | helmet | no_helmet | unclear | unchecked | error
+            source      TEXT,               -- local | two-step | qwen | gemini | claude
             riders      INTEGER,
             no_helmet   INTEGER,
             confidence  REAL,
@@ -205,7 +221,7 @@ class HelmetPatrol(Patrol):
         return getattr(v, "provider", None) if v and getattr(v, "client", None) else None
 
     def enabled(self):
-        return self.provider() is not None or self.local_det is not None
+        return self.provider() is not None or self.local_det is not None or bool(TWO_STEP)
 
     # ------------------------------------------------------------ capture (called from the scanner)
     def observe(self, cam, frame, boxes, force=False):
@@ -306,7 +322,8 @@ class HelmetPatrol(Patrol):
         return None
 
     def _analyse(self, hid, camid, cam, crop, marked, agent="auto"):
-        """agent: auto (cloud when budget allows) | cloud (force) | local (helmet detector only), the last two from reanalyse."""
+        """agent: auto (two-step if set, else cloud when budget allows) | cloud (force) | local (helmet detector only)
+        | check (two-step, also with YOLO off), the last three from reanalyse."""
         now = time.time()
         try:
             local = self._local_verdict(crop)
@@ -316,13 +333,94 @@ class HelmetPatrol(Patrol):
             self._settle_local(hid, camid, cam, crop, marked, local)
             self.last_check = int(now)
             return
-        if agent == "auto" and local and local[0] == "helmet":
+        if agent in ("auto", "check") and local and local[0] == "helmet":
             self._update(hid, verdict="helmet", source="local", riders=1, no_helmet=0, confidence=round(local[1], 2),
                          note=f"AI ของระบบเห็นหมวกกันน็อก (มั่นใจ {local[1]:.0%})")
             self.last_check = int(now)
             return
         if agent == "auto" and self._switched_off:
             return      # YOLO off: the row stays pending, no cloud call until it is switched on again
+        if TWO_STEP and agent in ("auto", "check") and self._first_check(hid, crop):
+            self.last_check = int(now)
+            return
+        if agent == "check":
+            self._update(hid, verdict="unchecked", note="โมเดลตรวจหมวกในเครื่องไม่ตอบ")
+            return
+        self._ask_agent(hid, camid, cam, crop, marked, local, agent)
+
+    # ------------------------------------------------------------ two-step check
+    def _look(self, client, crop):
+        """(verdict, riders, no_helmet, confidence, note) from one local model."""
+        jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+        image = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
+        # Prompt beside the image and a fixed JSON shape: faster than look()'s system prompt on both 4B models, and
+        # fewer missed riders (35 labelled crops, 2026-12-28)
+        v = self._reply_json(client.chat([{"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}},
+                                                                       {"type": "text", "text": AGENT_PROMPT}]}],
+                                         max_tokens=300, temperature=0, json_schema=REPLY_SCHEMA, timeout=60))
+        riders, bad, conf = int(v.get("riders") or 0), int(v.get("no_helmet") or 0), float(v.get("confidence") or 0)
+        verdict = "unclear" if conf < HELMET_MIN_CONF or riders < 1 else "no_helmet" if bad > 0 else "helmet"
+        return verdict, riders, bad, round(conf, 2), (v.get("note_th") or "").strip()[:300]
+
+    def _first_check(self, hid, crop):
+        """Model 1 on one crop. False when it gave no usable answer, so the caller goes on without it."""
+        try:
+            with self._two_step_lock:
+                verdict, riders, bad, conf, note = self._look(TWO_STEP[0], crop)
+        except Exception as e:  # noqa: BLE001 - model server down, or a reply that is not JSON
+            log.warning(f"two-step model 1 failed: {str(e)[:160]}")
+            return False
+        self._update(hid, verdict="suspect" if verdict == "no_helmet" else verdict, source="two-step",
+                     riders=riders, no_helmet=bad, confidence=conf, note=note)
+        return True
+
+    def _second_pass(self):
+        """Model 2 on the waiting suspects, oldest first. Returns how many got a verdict."""
+        conn = self._db()
+        rows = [dict(r) for r in conn.execute(
+            "SELECT * FROM helmet_checks WHERE ts >= ? AND verdict = 'suspect' ORDER BY ts LIMIT ?",
+            (int(time.time() - CACHE_KEEP_H * 3600), SECOND_BATCH))]
+        conn.close()
+        rows = [r for r in rows if os.path.exists(self.crop_path(r["id"]))]
+        looked = []
+        with self._two_step_lock:       # the whole batch on one model
+            for r in rows:
+                crop = cv2.imdecode(np.fromfile(self.crop_path(r["id"]), np.uint8), cv2.IMREAD_COLOR)
+                try:
+                    looked.append((r, crop, self._look(TWO_STEP[1], crop)))
+                except ValueError as e:     # broken JSON is about this picture only
+                    looked.append((r, crop, ("unclear", r["riders"], r["no_helmet"], 0.0, str(e)[:200])))
+                except Exception as e:  # noqa: BLE001 - model server down: the rest wait for the next pass
+                    log.warning(f"two-step model 2 failed: {str(e)[:160]}")
+                    break
+        for r, crop, (verdict, riders, bad, conf, note) in looked:
+            self._settle_second(r, crop, verdict, riders, bad, conf, note)
+        return len(looked)
+
+    def _settle_second(self, r, crop, verdict, riders, bad, conf, note):
+        hid, camid = r["id"], r["camid"]
+        cam = self._camera(camid, r)
+        frame_p = self.frame_path(hid)
+        marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR) if os.path.exists(frame_p) else crop
+        if verdict == "no_helmet":
+            self._finish_no_helmet(hid, camid, cam, crop, marked, riders, bad, min(conf, r["confidence"]), note, "two-step")
+            return
+        self._update(hid, verdict="unclear", source="two-step", note="โมเดลในเครื่องสองตัวเห็นไม่ตรงกัน")
+        now = time.time()
+        if not self._switched_off and self.provider() and self._budget_ok(now):
+            self._ask_agent(hid, camid, cam, crop, marked, None, "auto")
+
+    def _second_loop(self):
+        while True:
+            time.sleep(SECOND_EVERY_S)
+            try:
+                self._second_pass()
+            except Exception as e:  # noqa: BLE001 - the loop must go on
+                log.warning(f"two-step second pass failed: {e}")
+
+    def _ask_agent(self, hid, camid, cam, crop, marked, local, agent):
+        """The helmet agent (Qwen gateway / Gemini / Claude) decides, within the hourly budget unless forced."""
+        now = time.time()
         provider = self.provider()
         if not provider or (agent == "auto" and not (self._budget_ok(now) and self._budget.try_spend(now))):
             reason = self._agent_reason(now) if provider else "ไม่มี AI ตรวจซ้ำ"
@@ -375,7 +473,9 @@ class HelmetPatrol(Patrol):
             return {"ok": False, "error": "ไม่มีภาพนี้ในแคชแล้ว"}
         if agent == "local" and self.local_det is None:
             return {"ok": False, "error": "ไม่มีโมเดลในเครื่อง (helmet_det.pt)"}
-        if agent != "local" and not self.provider():
+        if agent == "check" and not TWO_STEP:
+            return {"ok": False, "error": "ไม่ได้ตั้งโมเดลตรวจหมวกในเครื่อง (HELMET_LLM_MODEL, HELMET_LLM2_MODEL)"}
+        if agent not in ("local", "check") and not self.provider() and not (agent == "auto" and TWO_STEP):
             return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen/Gemini/Claude)"}
         camid = row["camid"]
         cam = self._camera(camid, row)
