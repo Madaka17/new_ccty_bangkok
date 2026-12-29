@@ -35,10 +35,8 @@ def test_guidance_without_qwen_keeps_the_template(monkeypatch):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.setattr(guidance_service.local_llm.default, "enabled", lambda: False)
 
-    def no_chat(*a, **k):
-        raise AssertionError("no model is configured, so nothing may be asked")
-
-    monkeypatch.setattr(guidance_service.local_llm.default, "chat", no_chat)
+    calls = []
+    monkeypatch.setattr(guidance_service.local_llm.default, "chat", lambda *a, **k: calls.append(a) or "[]")
     item = {"id": "c1", "name": "Corridor", "status": "congested", "status_label": "x", "flow": 30, "red_km": 2,
             "hotspots": [], "alternatives": [], "incidents": [], "tone": "red", "priority": 1,
             "action": "template action", "signal": "template signal", "ai": False}
@@ -46,6 +44,7 @@ def test_guidance_without_qwen_keeps_the_template(monkeypatch):
 
     svc._ai_refresh([item])
 
+    assert calls == []
     assert svc._ai_text == {}
 
 
