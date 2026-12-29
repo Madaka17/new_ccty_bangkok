@@ -97,10 +97,11 @@ def helmet_agent(monkeypatch):
     return asked
 
 
-def test_both_say_no_helmet_keeps_evidence(run):
+def test_both_say_no_helmet_waits_for_the_agent_and_archives_nothing(run, monkeypatch):
+    monkeypatch.setattr(hs.HelmetPatrol, "provider", lambda self: None)
     between, row, _, arch = run(NO, NO)
-    assert (between, row["verdict"], row["source"]) == ("suspect", "no_helmet", "two-step")
-    assert (arch / "helmet.csv").exists() and row["archive"]
+    assert (between, row["verdict"], row["source"]) == ("suspect", "pending", "two-step")
+    assert not arch.exists() and not row["archive"]
 
 
 @pytest.mark.parametrize("first,verdict", [(YES, "helmet"), (DIM, "unclear")])
@@ -365,3 +366,59 @@ def test_second_pass_releases_both_locks_on_a_server_failure(make, helmet_agent)
     worker.join(5)
     assert not worker.is_alive()
     assert not local_llm.local_turn.locked() and not p._two_step_lock.locked()
+
+
+def test_both_agree_and_the_agent_confirms_archives_once(make, helmet_agent):
+    p, _ = make(NO, NO, _switched_off=False)
+    hid = add(p)
+    p._analyse(hid, "c1", CAM, FRAME, FRAME, agent="auto")
+    p._second_pass()
+    row = p._row(hid)
+    assert (row["verdict"], row["source"]) == ("no_helmet", "qwen")
+    assert len((Path(hs.ARCHIVE_DIR) / "helmet.csv").read_text().splitlines()) == 2   # header + one row
+
+
+def test_agent_says_helmet_settles_helmet(make, monkeypatch):
+    monkeypatch.setattr(hs.HelmetPatrol, "provider", lambda self: "qwen")
+    monkeypatch.setattr(hs.HelmetPatrol, "_ask", lambda self, jpeg, ctx: YES)
+    p, _ = make(NO, NO, _switched_off=False)
+    hid = add(p)
+    p._analyse(hid, "c1", CAM, FRAME, FRAME, agent="auto")
+    p._second_pass()
+    assert p._row(hid)["verdict"] == "helmet" and not Path(hs.ARCHIVE_DIR).exists()
+
+
+@pytest.mark.parametrize("failure", ["agent_down", "over_budget"])
+def test_agent_refused_or_failing_leaves_the_row_pending(make, monkeypatch, failure):
+    monkeypatch.setattr(hs.HelmetPatrol, "provider", lambda self: "qwen")
+
+    def down(self, jpeg, ctx):
+        raise RuntimeError("connection refused")
+    monkeypatch.setattr(hs.HelmetPatrol, "_ask", down)
+    budget = HourlyBudget(0) if failure == "over_budget" else HourlyBudget(10)
+    p, models = make(NO, NO, _switched_off=False, _budget=budget)
+    hid = add(p)
+    p._analyse(hid, "c1", CAM, FRAME, FRAME, agent="auto")
+    p._second_pass()
+    row = p._row(hid)
+    assert (row["verdict"], row["source"]) == ("pending", "two-step")
+    assert not Path(hs.ARCHIVE_DIR).exists()
+
+
+def test_resume_of_a_waiting_row_asks_the_agent_only(make, helmet_agent, monkeypatch):
+    p, models = make(NO, NO, _switched_off=False)
+    hid = add(p)
+    p._update(hid, verdict="pending", source="two-step", riders=1, no_helmet=1, confidence=0.9, note="x")
+    monkeypatch.setattr(hs.HelmetPatrol, "_local_verdict", lambda self, crop: pytest.fail("local detector used"))
+    p._resume_once()
+    assert models[0].calls == 0 and models[1].calls == 0
+    assert len(helmet_agent) == 1 and p._row(hid)["verdict"] == "no_helmet"
+
+
+def test_resume_of_an_ordinary_pending_row_still_runs_the_checks(make, helmet_agent):
+    p, models = make(NO, NO, _switched_off=False)
+    hid = add(p)
+    p._update(hid, verdict="pending", note="x")
+    p._resume_once()
+    assert models[0].calls == 1 and p._row(hid)["verdict"] == "suspect"
+    assert helmet_agent == []
