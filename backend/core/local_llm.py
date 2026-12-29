@@ -20,6 +20,8 @@ The gateway behind LOCAL_LLM_URL allows 3 requests in flight per key (LiteLLM ma
 answers 429 to a 4th. The flood watch, the helmet patrol, the agents and the chat bot all share that key,
 so every Client waits for one of MAX_PARALLEL slots per endpoint + key, and retries a 429 twice. With two keys a
 refused request (429, 401, 403) goes to the other key first, and the wait before a retry comes only once both are tried.
+A 429 whose retry-after is longer than QUOTA_WAIT_S is a used-up quota, not a busy gateway: that key is not asked for
+that model again until then, at most QUOTA_PAUSE_MAX_S. With every key paused, chat() raises the 429 without a request.
 
 The flood and traffic agents use `default`. The chat bot uses `chat`, which reads the same names with a CHAT_LLM_
 prefix and falls back to the LOCAL_LLM_ value for any it does not set, so the chat can point at another
@@ -27,7 +29,7 @@ endpoint (a hosted API, a LiteLLM proxy) while the flood agent stays on the loca
 off or the model not loaded, both fall back to their Thai rule-based answers. The camera checks (accident
 confirmation, helmet, wrong way) use `vision` the same way, with a VISION_LLM_ prefix, through look().
 
-Every request is counted by the module that made it, with the prompt and reply tokens the server reports
+Every request (and every call refused while the quota is out) is counted by the module that made it, with the prompt and reply tokens the server reports
 (`usage` in the OpenAI-compatible reply; image tokens are part of the prompt). usage() sums any window of
 the last USAGE_KEEP_H hours for /api/ai/usage.
 """
@@ -52,6 +54,9 @@ _THINK = re.compile(r"<think>.*?</think>", re.S)
 _KEY = re.compile(r"(?:sk-|nvapi-|tm_live_)[A-Za-z0-9_-]+|\b[0-9a-f]{32,}\b")   # API keys and key hashes in gateway error text
 MAX_PARALLEL = int(os.getenv("LOCAL_LLM_MAX_PARALLEL", "3"))
 RETRY_429 = (2, 5)   # seconds to wait before each retry of a 429
+QUOTA_WAIT_S = 60    # a retry-after longer than this is a used-up quota: a retry seconds later cannot work
+QUOTA_PAUSE_MAX_S = 600   # ask again at least this often: the owner may top up the quota before retry-after
+_quota_out = {}      # (url, api_key, model) -> (time to ask again, the 429 reply), shared by every Client
 _slots = {}          # (url, api_key) -> BoundedSemaphore shared by every Client on that endpoint + key
 _slots_lock = threading.Lock()
 _turn = itertools.count()   # which key goes first, shared by every Client
@@ -208,6 +213,26 @@ class Client:
                          max_tokens=max_tokens, temperature=temperature, timeout=timeout,
                          caller=sys._getframe(1).f_globals.get("__name__", "?"))
 
+    def _paused(self, key):
+        """(time to ask again, the 429 reply) while this key's quota is used up, else None."""
+        out = _quota_out.get((self.url, key, self.model))
+        return out if out and time.time() < out[0] else None
+
+    def quota_out(self):
+        """True while every key's quota is used up: asking again in a few seconds cannot work."""
+        return all(self._paused(k) for k in self.api_keys)
+
+    def _note_quota(self, key, resp):
+        """Pause the key when a 429 says to come back much later than the retries do. True when it is paused."""
+        try:
+            wait = float(resp.headers.get("retry-after") or 0)
+        except ValueError:   # an HTTP date: treated as a short limit
+            return False
+        if not wait > QUOTA_WAIT_S:
+            return False
+        _quota_out[(self.url, key, self.model)] = (time.time() + min(wait, QUOTA_PAUSE_MAX_S), resp)
+        return True
+
     def chat(self, messages, max_tokens=1200, temperature=0.4, json_schema=None, timeout=None, caller=None):
         """messages: [{role: system|user|assistant, content}]. Returns the reply text (thinking stripped)."""
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
@@ -223,9 +248,16 @@ class Client:
         timeout = timeout or self.timeout
         caller = caller or sys._getframe(1).f_globals.get("__name__", "?")
         started = time.time()
-        n, turn = len(self.api_keys), next(_turn)
+        turn = next(_turn) % len(self.api_keys)
+        paused = {k: self._paused(k) for k in self.api_keys}
+        keys = [k for k in self.api_keys[turn:] + self.api_keys[:turn] if not paused[k]]
+        if not keys:
+            _record(caller, self.model, 0, 0, 0.0, False)   # still a failed call for /api/ai/usage
+            until, resp = min(paused.values(), key=lambda p: p[0])
+            raise requests.HTTPError(f"429 AI quota used up, next request in {max(1, round(until - time.time()))}s", response=resp)
+        n = len(keys)
         for i, wait in enumerate((*RETRY_429, None)):
-            key = self.api_keys[(turn + i) % n]
+            key = keys[i % len(keys)]
             headers = {"Authorization": f"Bearer {key}"} if key else {}
             slot = _slot(self.url, key)
             if not slot.acquire(timeout=timeout):
@@ -239,7 +271,9 @@ class Client:
                     body["messages"] = _schema_in_prompt(messages, json_schema)
                     resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
                 refused = resp.status_code == 429 or (n > 1 and resp.status_code in (401, 403))
-                if not refused or wait is None:
+                if resp.status_code == 429 and self._note_quota(key, resp):
+                    keys.remove(key)
+                if not refused or wait is None or not keys:
                     break
             finally:
                 slot.release()
@@ -252,7 +286,7 @@ class Client:
         if resp.status_code == 429:
             # the body says which gateway limit was hit (parallel requests, rpm or tpm); keys in it are masked
             limits = {k: v for k, v in resp.headers.items() if "ratelimit" in k.lower() or k.lower() == "retry-after"}
-            log.info(f"429 for {caller} after {len(RETRY_429)} retries: "
+            log.info(f"429 for {caller} after {i} retries: "
                   f"{_KEY.sub('<key>', resp.text[:400])} {limits or ''}".rstrip())
         resp.raise_for_status()
         data = resp.json()

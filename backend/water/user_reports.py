@@ -246,8 +246,8 @@ class UserReports:
             try:
                 text = local_llm.default.chat(messages, max_tokens=200, temperature=0.1, timeout=AGENT_TIMEOUT)
             except Exception as e:  # noqa: BLE001
-                if "429" not in str(e):
-                    raise
+                if "429" not in str(e) or local_llm.default.quota_out():
+                    raise   # quota used up: the sender does not wait for a second try that cannot work
                 # the gateway allows 3 requests at once and the flood watch shares it: one more try after a moment
                 time.sleep(4)
                 text = local_llm.default.chat(messages, max_tokens=200, temperature=0.1, timeout=AGENT_TIMEOUT)
