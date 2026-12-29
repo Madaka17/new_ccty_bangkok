@@ -8,6 +8,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
+# Read when helmet_service is imported; load_dotenv() does not replace a name that is already set. The test
+# server's .env turns the two-step helmet check on.
+os.environ["HELMET_LLM_MODEL"] = ""
+
 
 class _NoRealServices(importlib.abc.MetaPathFinder):
     """The real backend.services starts the BMA scanner on import: a test run would then fetch hundreds of camera

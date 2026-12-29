@@ -266,6 +266,10 @@ class Client:
         return text
 
 
+# one small model fits the GPU: a batch on another model must not interleave with this (a swap costs ~16 s)
+local_turn = threading.Lock()
+
+
 default = Client("LOCAL_LLM")
 chat_client = Client("CHAT_LLM")
 vision = Client("VISION_LLM")

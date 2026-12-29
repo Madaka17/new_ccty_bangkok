@@ -7,7 +7,7 @@ Flow:
     -> WORKERS workers each take the cameras due for a check: never checked, or checked more than
        INTERVAL ago (WET_INTERVAL for the ones that had water) and holding a newer frame than that check
     -> screen: TILES frames per call, tiled in a grid with a big number on each tile, one vision
-       call to the Qwen model behind LOCAL_LLM_*; it answers only a level per tile, no note, so the
+       call to the Qwen model behind FLOOD_CAM_LLM_* (else LOCAL_LLM_*); it answers only a level per tile, no note, so the
        reply is short (with a Thai note per tile a grid took about 24 s)
     -> confirm: every tile the screen calls puddle / flooded / severe is asked again on its own, so
        one misread tile in a grid does not put a false flood on the map; this verdict is final
@@ -43,6 +43,7 @@ read from the environment at import, default on:
 At most MAX_PER_HOUR vision calls. Served by /api/flood/cameras*.
 """
 import base64
+import contextlib
 import copy
 import json
 from backend.core.atomic_file import write_json_atomic
@@ -54,6 +55,7 @@ from datetime import datetime, timedelta, timezone
 
 import cv2
 import numpy as np
+import requests
 
 from backend.bma.bma_service import CACHE_DIR as SNAPSHOT_DIR   # the scanner's last annotated frame per camera
 from backend.core import local_llm
@@ -105,6 +107,8 @@ BKK = timezone(timedelta(hours=7))
 MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
                                       "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 
+# The model that looks at the pictures: FLOOD_CAM_LLM_* (URL, MODEL, API_KEY, EXTRA, ...), else LOCAL_LLM_*
+eyes = local_llm.Client("FLOOD_CAM_LLM")
 LEVELS = ("none", "puddle", "flooded", "severe", "unclear")
 WET = ("puddle", "flooded", "severe")
 LEVEL_TH = {"none": "ไม่มีน้ำท่วม", "puddle": "น้ำขังเล็กน้อย", "flooded": "น้ำท่วมผิวจราจร",
@@ -338,7 +342,7 @@ class FloodCamWatch:
         self._load()
 
     def enabled(self):
-        return local_llm.default.enabled()
+        return eyes.enabled()
 
     def _load(self):
         try:
@@ -489,10 +493,18 @@ class FloodCamWatch:
 
     def _ask(self, jpeg, prompt, text, max_tokens):
         image = "data:image/jpeg;base64," + base64.standard_b64encode(jpeg).decode("ascii")
-        return local_llm.default.chat(
-            [{"role": "system", "content": prompt},
-             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]}],
-            max_tokens=max_tokens, temperature=0.1, timeout=AGENT_TIMEOUT)
+        messages = [{"role": "system", "content": prompt},
+                    {"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]}]
+        own = eyes.url != local_llm.default.url     # its own local model: one turn at a time on the GPU
+        try:
+            with (local_llm.local_turn if own else contextlib.nullcontext()):
+                return eyes.chat(messages, max_tokens=max_tokens, temperature=0.1, timeout=AGENT_TIMEOUT)
+        except requests.ConnectionError as e:
+            # only a dead connection moves to the default (paid) endpoint, never a timeout or an HTTP error
+            if eyes.url == local_llm.default.url:
+                raise
+            log.warning(f"{eyes.url} unreachable ({str(e)[:120]}): asking {local_llm.default.url}")
+            return local_llm.default.chat(messages, max_tokens=max_tokens, temperature=0.1, timeout=AGENT_TIMEOUT)
 
     def _screen(self, camids):
         with self._lock:
@@ -618,7 +630,7 @@ class FloodCamWatch:
                               "level_th": LEVEL_TH[st["level"]], "stale": stale,
                               **st})
         items.sort(key=lambda i: (i["stale"], RANK[i["level"]], -i["confidence"]))
-        return {"enabled": self.enabled(), "model": local_llm.default.model, "total": len(cams),
+        return {"enabled": self.enabled(), "model": eyes.model, "total": len(cams),
                 "checked": len(state), "with_frame": waiting, "counts": counts, "stale_wet": stale_wet,
                 "last_check": max((st["checked_at"] for st in state.values()), default=None),
                 "calls_last_hour": self._budget.used(), "max_per_hour": MAX_PER_HOUR, "stale_minutes": STALE_MINUTES,
