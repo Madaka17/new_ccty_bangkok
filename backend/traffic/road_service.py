@@ -30,8 +30,8 @@ the road. A road without one cannot be said to be flooded at all, so it is only 
 "watch": its rain and canal classes are halved and capped there, and the row is marked
 `measured: false`. Every class and the exact number behind it stay on the row.
 
-The Qwen model behind LOCAL_LLM_* (else Gemini) writes the short Thai read of the top roads every
-AI_INTERVAL; with neither, a deterministic template says the same things from the numbers.
+The Qwen model behind LOCAL_LLM_* writes the short Thai read of the top roads every AI_INTERVAL;
+without it, a deterministic template says the same things from the numbers.
 Served by /api/roads/*.
 """
 import json
@@ -39,19 +39,12 @@ import os
 import threading
 import time
 
-try:
-    from google.genai import types as genai_types
-except Exception:  # pragma: no cover - the template covers the no-key case
-    genai_types = None
-
 from backend.core import local_llm
-from backend.core.gemini import gemini_client
 from backend.core.geo import flat_km
 from backend.core.log import get_logger
 
 log = get_logger("Roads")
 
-AI_MODEL = os.getenv("ROAD_AI_MODEL", os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
 AI_INTERVAL = int(os.getenv("ROAD_AI_SECONDS", "360"))
 # The read's shape, for the local model's structured output (same fields the prompt asks for)
 AI_SCHEMA = {
@@ -142,7 +135,7 @@ class RoadRisk:
         self.updated_at = None
         self.error = None
         self.analysis = None
-        self._ai_sig, self._ai_at, self._ai_client = None, 0.0, None
+        self._ai_sig, self._ai_at = None, 0.0
         self.thread = threading.Thread(target=self._loop, daemon=True, name="road-risk")
         self.ai_thread = threading.Thread(target=self._ai_loop, daemon=True, name="road-risk-ai")
 
@@ -324,14 +317,6 @@ class RoadRisk:
         return province, district
 
     # ------------------------------------------------------------ AI read
-    def _client(self):
-        if self._ai_client is not None:
-            return self._ai_client
-        client = gemini_client()
-        if client is not None:  # never cache None: a key set later must still work
-            self._ai_client = client
-        return client
-
     @staticmethod
     def _template(top, counts):
         if not top:
@@ -356,20 +341,12 @@ class RoadRisk:
         }
 
     def _ask(self, prompt):
-        """(reply, source): the Qwen model behind LOCAL_LLM_* when it is set, else Gemini; ({}, None) with neither."""
+        """(reply, source): the Qwen model behind LOCAL_LLM_* when it is set; ({}, None) without it."""
         if local_llm.default.enabled():
             text = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=1500, temperature=0.2,
                                           json_schema=AI_SCHEMA)
             return local_llm.json_object(text), local_llm.default.model
-        client = self._client()
-        if client is None:
-            return {}, None
-        resp = client.models.generate_content(
-            model=AI_MODEL, contents=prompt,
-            config=genai_types.GenerateContentConfig(temperature=0.2, max_output_tokens=1500,
-                                                     response_mime_type="application/json"))
-        local_llm.note_cloud(AI_MODEL, resp)
-        return json.loads(resp.text or "{}"), AI_MODEL
+        return {}, None
 
     def _analyse(self, items, force=False, ai=True):
         counts = {"total": len(items)}

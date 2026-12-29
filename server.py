@@ -31,7 +31,7 @@ log = get_logger("Server")
 import time
 try:
     from dotenv import load_dotenv
-    load_dotenv(os.path.join(BASE_DIR, ".env"))  # ANTHROPIC_API_KEY for the traffic assistant
+    load_dotenv(os.path.join(BASE_DIR, ".env"))
 except ImportError:
     pass
 from backend.core.tls import use_opencv_ca

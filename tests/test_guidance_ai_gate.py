@@ -13,7 +13,6 @@ def item(status):
 
 
 def service(monkeypatch, replies, clock):
-    monkeypatch.setattr(GuidanceService, "_gemini", lambda self: None)
     monkeypatch.setattr(guidance_service.local_llm.default, "enabled", lambda: True)
     monkeypatch.setattr(guidance_service.local_llm.default, "chat", lambda *a, **k: replies.pop(0) if replies else "[]")
     monkeypatch.setattr(guidance_service.time, "time", lambda: clock[0])

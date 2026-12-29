@@ -106,7 +106,7 @@ def test_reads_do_not_wait_behind_a_waiting_write(tmp_path, monkeypatch, cls, ro
     p._init_db()
     p._insert(row)
     p._queue, p._budget = queue.Queue(), HourlyBudget(10)
-    p.provider = lambda: "claude"
+    p.provider = lambda: "qwen"
     p.vision = p.scanner = p.agent_error = p.local_det = p.cls = p.det = None
     p.last_check = p.frames_seen = 0
     p.fields = {}

@@ -13,7 +13,7 @@ Wrong way (ย้อนศร)
 No helmet (ไม่สวมหมวกกันน็อก)
     COCO YOLO has no helmet class and the riders are 20-60 px tall on these feeds, so a crop of
     each motorcycle (rider merged with the bike by VehicleTracker) is sent once per track to the
-    vision model already used for incidents (Qwen, else Gemini, else Claude). Only tracks at least
+    vision model already used for incidents (Qwen). Only tracks at least
     HELMET_MIN_H px tall are checked, at most one crop per camera every HELMET_COOLDOWN seconds
     and HELMET_MAX_PER_HOUR per hour, so the API budget stays small. With no provider configured
     helmet checks are simply off; wrong-way detection needs no API.
@@ -22,7 +22,6 @@ Both go to the `violations` table in vehicle_counts.db with a JPEG evidence crop
 /api/ai/violations. This is an assistive log, not an enforcement record: confidence values and
 the evidence image are kept so every entry can be checked by a person.
 """
-import base64
 import json
 from backend.core.atomic_file import write_json_atomic
 import math
@@ -35,7 +34,6 @@ from collections import defaultdict
 import cv2
 import numpy as np
 
-from backend.core import local_llm
 from backend.core.hourly_budget import HourlyBudget
 from backend.core.instance import DEFAULT_BMA_DATA_DIR
 from backend.core.instance import model_path  # weights/ first, then the project root
@@ -159,7 +157,7 @@ class FlowField:
 
 class ViolationMonitor:
     def __init__(self, db_path, vision=None, cameras_by_id=lambda: {}, load_models=True):
-        """vision: object with .provider/.client and _ask_* like IncidentManager (or None)."""
+        """vision: object with .client, like IncidentManager (or None)."""
         self.db_path = db_path
         self.vision = vision
         self.cameras_by_id = cameras_by_id
@@ -511,30 +509,4 @@ class ViolationMonitor:
             log.warning(f"helmet check failed at {title}: {e}")
 
     def _ask(self, jpeg, context):
-        vis = self.vision
-        if vis.provider == "qwen":
-            return vis.client.look(HELMET_PROMPT, jpeg, context, timeout=60)
-        if vis.provider == "gemini":
-            from google.genai import types as genai_types
-            model = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.6-flash")
-            resp = vis.client.models.generate_content(
-                model=model,
-                contents=[genai_types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), genai_types.Part(text=context)],
-                config=genai_types.GenerateContentConfig(system_instruction=HELMET_PROMPT, temperature=0.1,
-                                                         max_output_tokens=300, response_mime_type="application/json"),
-            )
-            local_llm.note_cloud(model, resp)
-            return (resp.text or "").strip()
-        response = vis.client.messages.create(
-            model=os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5"),
-            output_config={"effort": "low"},
-            max_tokens=200,
-            system=HELMET_PROMPT,
-            messages=[{"role": "user", "content": [
-                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                             "data": base64.standard_b64encode(jpeg).decode("ascii")}},
-                {"type": "text", "text": context},
-            ]}],
-        )
-        local_llm.note_cloud(response.model, response)
-        return "".join(b.text for b in response.content if b.type == "text").strip()
+        return self.vision.client.look(HELMET_PROMPT, jpeg, context, timeout=60)

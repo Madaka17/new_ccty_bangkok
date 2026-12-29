@@ -1,8 +1,8 @@
 """Build a helmet / no-helmet crop dataset from the CCTV frames, labelled by the vision model.
 
 Motorcycle boxes (rider merged with the bike) are cut out of the frames in dataset/images/ (and,
-with --live, fresh frames from the cameras), upscaled, and sent one by one to Gemini / Claude
-with the same question the live monitor asks. Crops the model is sure about land in
+with --live, fresh frames from the cameras), upscaled, and sent one by one to the local Qwen vision
+model with the same question the live monitor asks. Crops the model is sure about land in
 
     dataset_helmet/<train|val>/<helmet|no_helmet>/<stem>_<n>.jpg
 
@@ -16,7 +16,7 @@ these labels, and helmets on 40 px riders are hard even for a person.
     python collect_helmet_dataset.py --bma --rounds 60 --every 240   # BMA snapshots (574 city cams, riders bigger)
     python collect_helmet_dataset.py --min-height 48    # stricter crop size (cleaner labels, fewer crops)
 
-Needs GEMINI_API_KEY (or ANTHROPIC_API_KEY) in .env. Resumable: crops already labelled are skipped.
+Needs the vision model in .env: VISION_LLM_MODEL (or LOCAL_LLM_MODEL). Resumable: crops already labelled are skipped.
 """
 import argparse
 import glob
@@ -40,6 +40,7 @@ except ImportError:
     pass
 
 from backend.vision.violation_service import HELMET_PROMPT, CROP_MARGIN
+from backend.core import local_llm  # after load_dotenv: the client reads the environment at import
 from model_files import model_path  # weights/ (see model_files.py)
 
 OUT_DIR = os.path.join(LOCAL_DIR, 'dataset_helmet')
@@ -85,37 +86,14 @@ def crop(frame, box):
 
 
 def make_vision():
-    """Same provider order as incident_service: Gemini first, then Claude."""
-    key = os.environ.get('GEMINI_API_KEY') or os.environ.get('GOOGLE_API_KEY')
-    if key:
-        from google import genai
-        from google.genai import types as T
-        client = genai.Client(api_key=key)
-        model = os.environ.get('GEMINI_VISION_MODEL', 'gemini-3.6-flash')
+    """The local Qwen vision model (VISION_LLM_*); exits when it is off."""
+    if not local_llm.vision.enabled():
+        sys.exit('no vision model: set VISION_LLM_MODEL (or LOCAL_LLM_MODEL) in .env')
 
-        def ask(jpeg):
-            resp = client.models.generate_content(
-                model=model,
-                contents=[T.Part.from_bytes(data=jpeg, mime_type='image/jpeg'), T.Part(text='Crop of one motorcycle from a Bangkok traffic camera.')],
-                config=T.GenerateContentConfig(system_instruction=HELMET_PROMPT, temperature=0.1, max_output_tokens=200, response_mime_type='application/json'),
-            )
-            return (resp.text or '').strip()
-        return 'gemini', ask
-    if os.environ.get('ANTHROPIC_API_KEY'):
-        import base64
-        import anthropic
-        client = anthropic.Anthropic()
-
-        def ask(jpeg):
-            resp = client.messages.create(
-                model=os.environ.get('CLAUDE_VISION_MODEL', 'claude-opus-5-5'), max_tokens=200, system=HELMET_PROMPT,
-                output_config={'effort': 'low'},
-                messages=[{'role': 'user', 'content': [
-                    {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': base64.standard_b64encode(jpeg).decode('ascii')}},
-                    {'type': 'text', 'text': 'Crop of one motorcycle from a Bangkok traffic camera.'}]}])
-            return ''.join(b.text for b in resp.content if b.type == 'text').strip()
-        return 'claude', ask
-    sys.exit('no vision provider: set GEMINI_API_KEY or ANTHROPIC_API_KEY in .env')
+    def ask(jpeg):
+        return local_llm.vision.look(HELMET_PROMPT, jpeg, 'Crop of one motorcycle from a Bangkok traffic camera.',
+                                     max_tokens=200)
+    return 'qwen', ask
 
 
 def label(ask, jpeg, min_conf):

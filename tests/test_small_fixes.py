@@ -135,12 +135,3 @@ def test_start_scan_thread_failure_clears_is_scanning(monkeypatch):
     with pytest.raises(RuntimeError):
         s.start_scan()
     assert s.is_scanning is False
-
-
-def test_incident_blank_keys_mean_no_vision_provider(monkeypatch):
-    # The test launcher blanks every AI key with " " to keep the test server off the paid providers
-    monkeypatch.setattr(incident_service, "VISION_AGENT", "none")
-    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
-        monkeypatch.setenv(name, " ")
-    monkeypatch.setattr(incident_service.os.path, "exists", lambda p: False)
-    assert incident_service.IncidentManager._client() == (None, None)

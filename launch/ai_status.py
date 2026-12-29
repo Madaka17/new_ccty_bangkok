@@ -11,7 +11,6 @@ It asks the server on 127.0.0.1 (a trusted address, so no browser session is nee
     data      the time the agent last read its sources; stale when older than about two refresh rounds
     analysis  the time of its last AI report, and the error it reports, if any
     calls     model requests the server really sent for that agent in the last hour (or since the server started), with failures and tokens,
-              Gemini/Claude included
               (/api/ai/usage, counted where the request is made, so it cannot be faked by a cached report)
 An agent works when its data is fresh and its last analysis is recent and without an error. An agent whose
 picture has not changed does not ask the model again, so a recent report with no calls in the hour is fine.

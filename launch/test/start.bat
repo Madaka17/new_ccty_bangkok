@@ -13,19 +13,15 @@ set "PORT=8001"
 set "INSTANCE_DIR=%CD%\instances\test"
 set "BMA_DATA_DIR=%CD%\instances\test\data"
 rem AI off on test: it shares the production gateway key and its daily, weekly and monthly budget.
-rem A variable set here wins over .env. A blank model turns the model off, and a blank Gemini key stops the
-rem cloud fallback from billing instead. Delete these four lines while testing AI features.
+rem A variable set here wins over .env. A blank model turns the model off. Delete these three lines while testing AI features.
 set "LOCAL_LLM_MODEL= "
 set "VISION_LLM_MODEL= "
 set "CHAT_LLM_MODEL= "
-set "GEMINI_API_KEY= "
-set "ANTHROPIC_API_KEY= "
-set "ANTHROPIC_AUTH_TOKEN= "
 rem Bionic mode (opt-in): create launch\test\ai_bionic.flag and the flood watch runs on the local model in
 rem Bionic (LM Studio, port 1235), with no fetching from BMA here: the frames come from the Raspberry Pi's
 rem copy (pi_frames_sync.py, started below in --child mode). Delete the flag to go back to AI off.
 rem The flag file survives restarts, so the watchdog starts the test server in the same mode.
-rem Cloud keys and the vision and chat models stay blank in both modes.
+rem The vision and chat models stay blank in both modes.
 if exist "launch\test\ai_bionic.flag" (
     set "LOCAL_LLM_URL=http://localhost:1235/v1"
     set "LOCAL_LLM_MODEL=unsloth/qwen3.5-4b"

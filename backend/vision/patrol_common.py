@@ -1,5 +1,4 @@
-"""Code the helmet and wrong-way patrols share: SQLite log, evidence archive, cloud vision call, cache cleanup."""
-import base64
+"""Code the helmet and wrong-way patrols share: SQLite log, evidence archive, cache cleanup."""
 import csv
 import json
 import os
@@ -118,49 +117,10 @@ def archive_evidence(archive_dir, csv_name, item_id, camid, cam, crop, marked, l
         return None
 
 
-def ask_cloud_vision(vision, system_prompt, jpeg, context, models, timeout_ms, log_tag=None, caller=None):
-    """Gemini (models tried in order on 503/504) or Claude; qwen is the patrol's own business.
-    caller: module name the token usage is counted under (defaults to this module)."""
-    if vision.provider == "gemini":
-        from google.genai import types as genai_types
-        for model in dict.fromkeys(models):
-            try:
-                resp = vision.client.models.generate_content(
-                    model=model,
-                    contents=[genai_types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), genai_types.Part(text=context)],
-                    config=genai_types.GenerateContentConfig(system_instruction=system_prompt, temperature=0.1,
-                                                             max_output_tokens=300, response_mime_type="application/json",
-                                                             http_options=genai_types.HttpOptions(timeout=timeout_ms)),
-                )
-                local_llm.note_cloud(model, resp, caller or __name__)
-                return (resp.text or "").strip()
-            except Exception as e:  # noqa: BLE001
-                # 503 = model overloaded right now: try the next model before giving up
-                if any(k in str(e) for k in ("503", "UNAVAILABLE", "504", "DEADLINE")):
-                    if log_tag:
-                        get_logger(log_tag).info(f"{model} overloaded (503), trying {models[-1]}")
-                    continue
-                raise
-        raise RuntimeError("503 Gemini overloaded on every model")
-    response = vision.client.messages.create(
-        model=os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5"),
-        output_config={"effort": "low"},
-        max_tokens=200,
-        system=system_prompt,
-        messages=[{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                         "data": base64.standard_b64encode(jpeg).decode("ascii")}},
-            {"type": "text", "text": context},
-        ]}],
-    )
-    local_llm.note_cloud(response.model, response, caller or __name__)
-    return "".join(b.text for b in response.content if b.type == "text").strip()
-
-
 class Patrol:
     """What HelmetPatrol and WrongWayPatrol share: the checks table, pause after agent errors, the pending
     retry, the worker, the API lists and cache cleanup. A subclass sets table, api, bad_verdict, verdict_th,
-    today_verdicts, log, and the properties cache_dir, archive_dir, gemini_model, cooldown, per_camera; it
+    today_verdicts, log, and the properties cache_dir, archive_dir, cooldown, per_camera; it
     defines evidence_path(id), _analyse, _ask, _archive, _open_store and its own __init__ and check_now."""
     _switched_off = False   # class default: patrols built with __new__ (tests) read it too
 
@@ -282,7 +242,7 @@ class Patrol:
             self.log.warning(f"{len(errors)} pending checks failed, first: {errors[0]}")
 
     def _resume_pending(self):
-        time.sleep(20)   # let the cloud client / local model come up first
+        time.sleep(20)   # let the local model come up first
         last_error = None
         while True:
             try:
@@ -330,12 +290,7 @@ class Patrol:
         return {"updated": int(time.time()), "hours": hours, "items": rows}
 
     def _agent_model(self):
-        p = self.provider()
-        if p == "qwen":
-            return local_llm.vision.model
-        if p == "gemini":
-            return self.gemini_model
-        return os.environ.get("CLAUDE_VISION_MODEL", "claude-opus-5-5") if p else None
+        return local_llm.vision.model if self.provider() else None
 
     def status(self):
         """The fields both patrols share; each subclass adds its own."""

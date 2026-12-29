@@ -9,9 +9,9 @@
   dot, ``.local``, the public domain or ``ALLOWED_HOSTS`` (comma separated). Another website can point its own domain
   at this server's LAN address (DNS rebinding), and its page would otherwise act as the operator.
 - Rate limits count an IPv6 visitor by /64: one customer owns the whole block and could change address at will.
-- ``/api/chat`` (uses paid Gemini/Claude keys) is rate limited per client IP and
-  the request body is size-capped, so a stranger with the link cannot drain the
-  key. Set ``CHAT_RATE_PER_MIN`` / ``CHAT_RATE_PER_DAY`` in .env to tune.
+- ``/api/chat`` (uses the Qwen model behind ``CHAT_LLM_*``, which can be a metered gateway) is rate limited per client
+  IP and the request body is size-capped, so a stranger with the link cannot use up the model or its budget. Set
+  ``CHAT_RATE_PER_MIN`` / ``CHAT_RATE_PER_DAY`` in .env to tune.
 - ``POST /api/telemetry/`` bodies are capped at ``TELEMETRY_MAX_BODY``; chat and telemetry bodies sent without a
   Content-Length (chunked) are counted as they arrive and refused the same way.
 - ``POST /api/flood/user-reports`` (a flood report with a photo from the public) is the one other public

@@ -119,7 +119,7 @@ counter.load({c["camid"]: c for c in cameras_data})
 survey_workers = int(os.getenv("SURVEY_WORKERS", "0"))
 survey = SurveyManager(detector, vehicle_log, lambda: cameras_data, lambda: set(counter.workers),
                        workers=survey_workers, sample_seconds=12.0, target_fps=0.5)
-# Accident / breakdown detection (camera AI + Claude vision) and Longdo accident reports
+# Accident / breakdown detection (camera AI + Qwen vision) and Longdo accident reports
 incidents = IncidentManager(vehicle_log, lambda: {c["camid"]: c for c in cameras_data},
                             os.path.join(DATA_DIR, "cache", "incidents"))
 detector.incidents = incidents

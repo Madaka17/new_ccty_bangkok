@@ -14,8 +14,7 @@ Flow (per camera, once per BMA scan cycle, every 3 min by BMA_SCAN_INTERVAL, or 
          model 2 looks at the suspects in batches (both models do not fit the GPU together)
          both say no helmet -> pending: a filter only, the helmet agent below must confirm it (else it waits)
          they disagree -> the helmet agent below decides, else unclear
-    -> helmet agent (the Qwen vision model behind VISION_LLM_* by default; HELMET_AGENT=cloud for Gemini
-       vision, else Claude): JSON {riders, no_helmet, confidence, note_th}
+    -> helmet agent (the Qwen vision model behind VISION_LLM_*): JSON {riders, no_helmet, confidence, note_th}
        (no provider, over budget or no answer: the crop is kept as 'unchecked')
     -> verdict no_helmet (confidence >= HELMET_MIN_CONF): full frame with a red box + the crop are
        written to <HELMET_ARCHIVE_DIR>/<YYYY-MM-DD>/<camid>_<HHMMSS>.jpg (+ _crop.jpg) and one row
@@ -46,8 +45,7 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import (Patrol, PatrolStore, AGENT_BACKOFF_S, CACHE_KEEP_H, RATE_BACKOFF_S, archive_evidence,
-                                          ask_cloud_vision)
+from backend.vision.patrol_common import Patrol, PatrolStore, AGENT_BACKOFF_S, CACHE_KEEP_H, RATE_BACKOFF_S, archive_evidence
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -55,12 +53,6 @@ log = get_logger("Helmet")
 CACHE_DIR = os.path.join(DATA_DIR, "cache", "helmet")
 ARCHIVE_DIR = os.getenv("HELMET_ARCHIVE_DIR", os.path.join(os.getenv("BMA_DATA_DIR", DEFAULT_BMA_DATA_DIR), "helmet"))
 LOCAL_DET_PATH = model_path(os.getenv("HELMET_DET", "helmet_det.pt"))
-# Fast non-thinking model on purpose: a 300-px crop needs no reasoning, and the thinking models
-# (gemini-3.6-flash) take 15-40 s per call and hit 504 under load. Falls back to GEMINI_VISION_MODEL.
-HELMET_MODEL = os.getenv("HELMET_AGENT_MODEL", os.getenv("GEMINI_VISION_MODEL", "gemini-3.1-flash-lite"))
-# qwen = the OpenAI-compatible vision model behind VISION_LLM_* (Qwen 3.8 27B reads images); cloud = Gemini / Claude.
-# Qwen by default: Gemini's free tier hit its per-minute limit and left most captures "unclear"
-HELMET_AGENT = os.getenv("HELMET_AGENT", "qwen").strip().lower()
 AGENT_TIMEOUT_MS = 40000
 
 MOTO_CLASS = 3                    # COCO motorcycle
@@ -83,8 +75,7 @@ SECOND_EVERY_S = 600              # how often waiting suspects go to model 2: a 
 SECOND_BATCH = 100
 TWO_STEP_PAUSE_S = 60             # a model that is down or behind gets no calls for this long
 TWO_STEP_MAX_QUEUE = 500          # frames wait in memory: past this, skip the model
-WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
-FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
+WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # Qwen calls are network-bound
 VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "suspect": "น่าสงสัย รอตรวจซ้ำ", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (
@@ -125,10 +116,6 @@ class HelmetPatrol(Patrol):
         return ARCHIVE_DIR
 
     @property
-    def gemini_model(self):
-        return HELMET_MODEL
-
-    @property
     def cooldown(self):
         return COOLDOWN
 
@@ -157,7 +144,7 @@ class HelmetPatrol(Patrol):
         self._two_step_lock = threading.Lock()  # one local model at a time: a swap costs seconds
         self._two_step_paused_until = 0.0       # time.monotonic(); set when a model server fails
         self._two_step_down = False             # no good reply since a server failure: one probe at a time
-        self._switched_off = not load_models    # YOLO off: no cloud calls on leftovers either
+        self._switched_off = not load_models    # YOLO off: no AI calls on leftovers either
         if load_models:
             self.load_models()
         for _ in range(WORKERS):
@@ -232,10 +219,7 @@ class HelmetPatrol(Patrol):
         return self.crop_path(hid)
 
     def provider(self):
-        if HELMET_AGENT == "qwen" and local_llm.vision.enabled():
-            return "qwen"
-        v = self.vision
-        return getattr(v, "provider", None) if v and getattr(v, "client", None) else None
+        return "qwen" if local_llm.vision.enabled() else None
 
     def enabled(self):
         return self.provider() is not None or self.local_det is not None or bool(TWO_STEP)
@@ -339,7 +323,7 @@ class HelmetPatrol(Patrol):
         return None
 
     def _analyse(self, hid, camid, cam, crop, marked, agent="auto"):
-        """agent: auto (two-step if set, else cloud when budget allows) | cloud (force) | local (helmet detector only)
+        """agent: auto (two-step if set, else the AI agent when budget allows) | cloud (the AI agent, forced) | local (helmet detector only)
         | check (two-step, also with YOLO off), the last three from reanalyse."""
         now = time.time()
         if agent == "auto" and self._awaits_agent(hid):     # both local models already said no helmet: only the agent settles it
@@ -360,7 +344,7 @@ class HelmetPatrol(Patrol):
             self.last_check = int(now)
             return
         if agent == "auto" and self._switched_off:
-            return      # YOLO off: the row stays pending, no cloud call until it is switched on again
+            return      # YOLO off: the row stays pending, no AI call until it is switched on again
         if TWO_STEP and agent in ("auto", "check") and self._first_check(hid, crop):
             self.last_check = int(now)
             return
@@ -489,7 +473,7 @@ class HelmetPatrol(Patrol):
                 log.warning(f"two-step second pass failed: {e}")
 
     def _ask_agent(self, hid, camid, cam, crop, marked, local, agent, keep=False):
-        """The helmet agent (Qwen gateway / Gemini / Claude) decides, within the hourly budget unless forced."""
+        """The helmet agent (Qwen gateway) decides, within the hourly budget unless forced."""
         now = time.time()
         provider = self.provider()
         if not provider or (agent == "auto" and not (self._budget_ok(now) and self._budget.try_spend(now))):
@@ -507,11 +491,11 @@ class HelmetPatrol(Patrol):
             msg = str(e)
             kind = self._note_agent_error(msg, now)
             if kind == "rate":
-                log.info(f"cloud agent rate-limited, pausing {RATE_BACKOFF_S}s")
+                log.info(f"AI agent rate-limited, pausing {RATE_BACKOFF_S}s")
             elif kind == "quota":
-                log.info(f"cloud agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
+                log.info(f"AI agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
             else:
-                log.warning(f"cloud agent error: {msg[:160]}")
+                log.warning(f"AI agent error: {msg[:160]}")
             self._settle_without_agent(hid, camid, cam, crop, marked, local, "AI ตรวจซ้ำไม่ตอบ", provider, keep)
             return
         self.agent_error = None
@@ -546,7 +530,7 @@ class HelmetPatrol(Patrol):
         if agent == "check" and not TWO_STEP:
             return {"ok": False, "error": "ไม่ได้ตั้งโมเดลตรวจหมวกในเครื่อง (HELMET_LLM_MODEL, HELMET_LLM2_MODEL)"}
         if agent not in ("local", "check") and not self.provider() and not (agent == "auto" and TWO_STEP):
-            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen/Gemini/Claude)"}
+            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen)"}
         camid = row["camid"]
         cam = self._camera(camid, row)
         crop = cv2.imdecode(np.fromfile(crop_p, np.uint8), cv2.IMREAD_COLOR)
@@ -594,10 +578,7 @@ class HelmetPatrol(Patrol):
             [riders, bad, round(float(conf), 2), note], "Helmet")
 
     def _ask(self, jpeg, context):
-        if self.provider() == "qwen":
-            return local_llm.vision.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
-        return ask_cloud_vision(self.vision, AGENT_PROMPT, jpeg, context, [HELMET_MODEL, FALLBACK_MODEL],
-                                AGENT_TIMEOUT_MS, log_tag="Helmet", caller=__name__)
+        return local_llm.vision.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
 
     # ------------------------------------------------------------ API
     def _reanalyse_verdicts(self):

@@ -15,7 +15,7 @@ vehicles):
     -> a vehicle whose heading is the exact opposite of its known cell (toward<->away, left<->right),
        not straddling a cell of its own heading, is a candidate
     -> the frame with a red box (no lane arrow, no word of the local guess) goes to the vision agent
-       (Gemini, else Claude): JSON {wrong_way, confidence, note_th}; while the agent is over budget,
+       (Qwen): JSON {wrong_way, confidence, note_th}; while the agent is over budget,
        rate limited or not answering, the check stays pending and is asked again every PENDING_RETRY_S
     -> verdict wrong_way: frame (red box + green arrow for the lane's normal direction, for people)
        + crop to <WRONGWAY_ARCHIVE_DIR>/<YYYY-MM-DD>/ and one row in wrongway.csv
@@ -41,7 +41,7 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import Patrol, PatrolStore, archive_evidence, ask_cloud_vision
+from backend.vision.patrol_common import Patrol, PatrolStore, archive_evidence
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -51,8 +51,6 @@ FIELD_DIR = os.path.join(DATA_DIR, "cache", "heading")
 ARCHIVE_DIR = os.getenv("WRONGWAY_ARCHIVE_DIR", os.path.join(os.getenv("BMA_DATA_DIR", DEFAULT_BMA_DATA_DIR), "wrongway"))
 DET_PATH = model_path(os.getenv("WRONGWAY_DET", "wrongway_det.pt"))
 CLS_PATH = model_path(os.getenv("WRONGWAY_CLS", "wrongway_cls.pt"))
-AGENT_MODEL = os.getenv("WRONGWAY_AGENT_MODEL", os.getenv("GEMINI_VISION_MODEL", "gemini-3.1-flash-lite"))
-FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")
 AGENT_TIMEOUT_MS = 40000
 
 HEADINGS = ["toward", "away", "left", "right"]
@@ -190,10 +188,6 @@ class WrongWayPatrol(Patrol):
         return ARCHIVE_DIR
 
     @property
-    def gemini_model(self):
-        return AGENT_MODEL
-
-    @property
     def cooldown(self):
         return COOLDOWN
 
@@ -224,7 +218,7 @@ class WrongWayPatrol(Patrol):
         self.det_names = {}
         self.cls = None
         self._det_lock = threading.Lock()
-        self._switched_off = not load_models   # YOLO off: no cloud calls on leftovers either
+        self._switched_off = not load_models   # YOLO off: no AI calls on leftovers either
         if load_models:
             self.load_models()
         for _ in range(WORKERS):
@@ -246,7 +240,7 @@ class WrongWayPatrol(Patrol):
             expected    TEXT,               -- what the lane normally does
             det_conf    REAL,
             verdict     TEXT NOT NULL,      -- pending | wrong_way | ok | unclear | error
-            source      TEXT,               -- local | gemini | claude
+            source      TEXT,               -- local | qwen | gemini | claude
             confidence  REAL,
             note        TEXT,
             archive     TEXT
@@ -263,7 +257,7 @@ class WrongWayPatrol(Patrol):
 
     @staticmethod
     def boxed_path(wid):
-        """The frame with the red box only: what the cloud agent sees."""
+        """The frame with the red box only: what the AI agent sees."""
         return os.path.join(CACHE_DIR, f"{safe_id(wid)}_box.jpg")
 
     def evidence_path(self, wid):
@@ -509,8 +503,8 @@ class WrongWayPatrol(Patrol):
         return r
 
     def _analyse(self, wid, camid, cam, crop, marked, agent="auto", boxed=None):
-        """agent: auto (cloud when budget allows, else stays pending) | cloud (force) | local (detector only).
-        The local classifier alone is wrong too often to call a vehicle wrong_way: without the cloud agent the
+        """agent: auto (the AI agent when budget allows, else stays pending) | cloud (the AI agent, forced) | local (detector only).
+        The local classifier alone is wrong too often to call a vehicle wrong_way: without the AI agent the
         check stays pending and _resume_pending asks again later."""
         now = time.time()
         row = self._row(wid) or {}
@@ -535,7 +529,7 @@ class WrongWayPatrol(Patrol):
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             self._note_agent_error(msg, now)
-            log.warning(f"cloud agent error: {msg[:160]}")
+            log.warning(f"AI agent error: {msg[:160]}")
             self._update(wid, verdict="pending", note=f"{local_note} · รอ AI ตรวจซ้ำ (AI ไม่ตอบ)")
             return
         self.agent_error = None
@@ -573,11 +567,7 @@ class WrongWayPatrol(Patrol):
             [round(float(conf), 2), note], "WrongWay")
 
     def _ask(self, jpeg, context):
-        vis = self.vision
-        if vis.provider == "qwen":
-            return vis.client.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
-        return ask_cloud_vision(vis, AGENT_PROMPT, jpeg, context, [AGENT_MODEL, FALLBACK_MODEL],
-                                AGENT_TIMEOUT_MS, caller=__name__)
+        return self.vision.client.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
 
     # ------------------------------------------------------------ reanalysis
     def reanalyse(self, wid, agent="cloud"):
@@ -588,7 +578,7 @@ class WrongWayPatrol(Patrol):
         if not os.path.exists(frame_p):
             return {"ok": False, "error": "ไม่มีภาพนี้ในแคชแล้ว"}
         if agent != "local" and not self.provider():
-            return {"ok": False, "error": "ไม่มี API key ของ Gemini/Claude"}
+            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen)"}
         camid = row["camid"]
         cam = self._camera(camid, row)
         marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR)

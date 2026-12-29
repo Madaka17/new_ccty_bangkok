@@ -52,7 +52,7 @@ def make(tmp_path, monkeypatch):
     def build(first, second, **attrs):
         monkeypatch.setattr(hs, "ARCHIVE_DIR", str(tmp_path / "arch"))
         monkeypatch.setattr(hs, "CACHE_DIR", str(tmp_path))
-        monkeypatch.setattr(hs, "HELMET_AGENT", "cloud")
+        monkeypatch.setattr(hs.local_llm.vision, "enabled", lambda: False)
         models = [Model(first), Model(second)]
         monkeypatch.setattr(hs, "TWO_STEP", models)
         p = object.__new__(hs.HelmetPatrol)
