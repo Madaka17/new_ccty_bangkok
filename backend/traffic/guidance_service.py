@@ -9,9 +9,8 @@ live data only:
                              actually free right now are recommended
   * incidents              - camera / Longdo incidents whose text mentions the corridor
 The action / signal sentences are written by the AI model from those facts (one call per AI_INTERVAL
-for all corridors, JSON in / JSON out): the Qwen model behind LOCAL_LLM_* (local_llm.default), else
-Gemini. They fall back to a deterministic Thai template when neither answers, so the card is always
-populated.
+for all corridors, JSON in / JSON out): the Qwen model behind LOCAL_LLM_* (local_llm.default). They
+fall back to a deterministic Thai template when it does not answer, so the card is always populated.
 """
 import json
 import os
@@ -21,18 +20,11 @@ import time
 
 from backend.bma.bma_service import counted_cameras
 from backend.core import local_llm
-from backend.core.gemini import gemini_client
 from backend.core.geo import flat_km
 from backend.core.log import get_logger
 
 log = get_logger("Guidance")
 
-try:
-    from google.genai import types as genai_types
-except Exception:  # pragma: no cover
-    genai_types = None
-
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 AI_INTERVAL = int(os.environ.get("GUIDANCE_AI_SECONDS", "240"))   # seconds between AI rewrites
 BUILD_INTERVAL = 60.0
 
@@ -162,19 +154,15 @@ class GuidanceService:
         self.items = []
         self.updated_at = None
         self.ai_mode = "template"           # the model behind the tips on the cards now, or "template"
-        self._ai_text = {}                  # corridor id -> {"action","signal"} from Gemini
+        self._ai_text = {}                  # corridor id -> {"action","signal"} from the Qwen model
         self._ai_at = 0.0
         self._ai_sig = None
-        self.client = self._gemini()
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
     def start(self):
         self.thread.start()
 
     # ------------------------------------------------------------------ data
-    def _gemini(self):
-        return gemini_client()
-
     def _camera_near(self, lat, lon, bma_cams, itic_cams, max_km=0.6, counted=frozenset()):
         best, best_d = None, max_km
         for c in bma_cams:
@@ -304,7 +292,7 @@ class GuidanceService:
 
     def _ai_refresh(self, items):
         """One AI call for every corridor, at most once per AI_INTERVAL even when the picture changes."""
-        if not self.client and not local_llm.default.enabled():
+        if not local_llm.default.enabled():
             return
         sig = json.dumps([(i["id"], i["status"], [s["label"] for s in i["hotspots"]],
                            [a["name"] for a in i["alternatives"] if a["recommended"]]) for i in items], ensure_ascii=False)
@@ -330,15 +318,7 @@ class GuidanceService:
             + json.dumps(facts, ensure_ascii=False)
         )
         try:
-            if local_llm.default.enabled():
-                text, mode = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=3000, temperature=0.3), "qwen"
-            else:
-                resp = self.client.models.generate_content(
-                    model=GEMINI_MODEL, contents=prompt,
-                    config=genai_types.GenerateContentConfig(temperature=0.3, max_output_tokens=3000,
-                                                             response_mime_type="application/json"))
-                local_llm.note_cloud(GEMINI_MODEL, resp)
-                text, mode = resp.text or "[]", "gemini"
+            text, mode = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=3000, temperature=0.3), "qwen"
             data = json.loads(text[text.find("["):text.rfind("]") + 1] or "[]")
             out = {}
             for row in data:

@@ -15,7 +15,7 @@ The thresholds are the ones the BMA map itself draws with:
      no reading   ขัดข้อง                 sensor offline / stale
 
 Each poll is also kept in a short in-memory history per station, so the dashboard can say whether
-the water is still rising, and an AI analyst (the Qwen model behind LOCAL_LLM_*, else Gemini, else a
+the water is still rising, and an AI analyst (the Qwen model behind LOCAL_LLM_*, or else a
 Thai template) turns the numbers into a readable situation report every AI_INTERVAL: severity, what is
 happening, which spots matter and what to do.
 
@@ -35,13 +35,7 @@ import urllib.request
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
-try:
-    from google.genai import types as genai_types
-except Exception:  # pragma: no cover - the analyst falls back to a Thai template
-    genai_types = None
-
 from backend.core import local_llm
-from backend.core.gemini import gemini_client
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.core.log import get_logger
 
@@ -59,7 +53,6 @@ STALE_MINUTES = 60          # a station whose last reading is older than this co
 SLIGHT_CM = 5.0             # > this = slight flooding
 FLOOD_CM = 10.0             # > this = flooding
 
-AI_MODEL = os.getenv("FLOOD_AI_MODEL", os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
 AI_INTERVAL = int(os.getenv("FLOOD_AI_SECONDS", "360"))   # seconds between AI situation reports
 HISTORY_KEEP = 36            # readings per station (~3 hours at one per 5 minutes)
 TREND_WINDOW_S = 1500        # compare against the reading ~25 minutes back
@@ -165,7 +158,7 @@ class FloodRoads:
         self.error = None
         self._history = {}          # code -> deque[(ts, level_cm)] for the rising / falling arrow
         self.analysis = None        # last AI (or template) situation report
-        self._ai_sig, self._ai_at, self._ai_client = None, 0.0, None
+        self._ai_sig, self._ai_at = None, 0.0
         self._load_cache()
 
     # ------------------------------------------------------------ persistence
@@ -332,14 +325,6 @@ class FloodRoads:
         threading.Thread(target=self._ai_loop, daemon=True, name="flood-roads-ai").start()
 
     # ------------------------------------------------------------ AI analysis
-    def _client(self):
-        if self._ai_client is not None:
-            return self._ai_client
-        client = gemini_client()
-        if client is not None:  # never cache None: a key set later must still work
-            self._ai_client = client
-        return client
-
     def _facts(self):
         """The numbers the report is written from - no prose, no guessing."""
         items, _ = self._current()
@@ -368,7 +353,7 @@ class FloodRoads:
         }
 
     def _template(self, f):
-        """Deterministic Thai report, used when there is no Gemini key or the call fails."""
+        """Deterministic Thai report, used when no Qwen model answers or the call fails."""
         c, pts = f["counts"], f["points"]
         wet = c.get("flood", 0) + c.get("slight", 0)
         if not f["sensors_total"]:
@@ -400,20 +385,12 @@ class FloodRoads:
         }
 
     def _ask(self, prompt):
-        """(reply, source): the Qwen model behind LOCAL_LLM_* when it is set, else Gemini; ({}, None) with neither."""
+        """(reply, source): the Qwen model behind LOCAL_LLM_* when it is set; ({}, None) without it."""
         if local_llm.default.enabled():
             text = local_llm.default.chat([{"role": "user", "content": prompt}], max_tokens=1200, temperature=0.2,
                                           json_schema=AI_SCHEMA)
             return local_llm.json_object(text), local_llm.default.model
-        client = self._client()
-        if client is None:
-            return {}, None
-        resp = client.models.generate_content(
-            model=AI_MODEL, contents=prompt,
-            config=genai_types.GenerateContentConfig(temperature=0.2, max_output_tokens=1200,
-                                                     response_mime_type="application/json"))
-        local_llm.note_cloud(AI_MODEL, resp)
-        return json.loads(resp.text or "{}"), AI_MODEL
+        return {}, None
 
     def _analyse(self, force=False):
         """Write the situation report (_ai_loop forces one every AI_INTERVAL). Without force, an unchanged
