@@ -144,7 +144,7 @@ class HelmetPatrol(Patrol):
         self._two_step_lock = threading.Lock()  # one local model at a time: a swap costs seconds
         self._two_step_paused_until = 0.0       # time.monotonic(); set when a model server fails
         self._two_step_down = False             # no good reply since a server failure: one probe at a time
-        self._switched_off = not load_models    # YOLO off: no cloud calls on leftovers either
+        self._switched_off = not load_models    # YOLO off: no AI calls on leftovers either
         if load_models:
             self.load_models()
         for _ in range(WORKERS):
@@ -323,7 +323,7 @@ class HelmetPatrol(Patrol):
         return None
 
     def _analyse(self, hid, camid, cam, crop, marked, agent="auto"):
-        """agent: auto (two-step if set, else cloud when budget allows) | cloud (force) | local (helmet detector only)
+        """agent: auto (two-step if set, else the AI agent when budget allows) | cloud (the AI agent, forced) | local (helmet detector only)
         | check (two-step, also with YOLO off), the last three from reanalyse."""
         now = time.time()
         if agent == "auto" and self._awaits_agent(hid):     # both local models already said no helmet: only the agent settles it
@@ -344,7 +344,7 @@ class HelmetPatrol(Patrol):
             self.last_check = int(now)
             return
         if agent == "auto" and self._switched_off:
-            return      # YOLO off: the row stays pending, no cloud call until it is switched on again
+            return      # YOLO off: the row stays pending, no AI call until it is switched on again
         if TWO_STEP and agent in ("auto", "check") and self._first_check(hid, crop):
             self.last_check = int(now)
             return
@@ -491,11 +491,11 @@ class HelmetPatrol(Patrol):
             msg = str(e)
             kind = self._note_agent_error(msg, now)
             if kind == "rate":
-                log.info(f"cloud agent rate-limited, pausing {RATE_BACKOFF_S}s")
+                log.info(f"AI agent rate-limited, pausing {RATE_BACKOFF_S}s")
             elif kind == "quota":
-                log.info(f"cloud agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
+                log.info(f"AI agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
             else:
-                log.warning(f"cloud agent error: {msg[:160]}")
+                log.warning(f"AI agent error: {msg[:160]}")
             self._settle_without_agent(hid, camid, cam, crop, marked, local, "AI ตรวจซ้ำไม่ตอบ", provider, keep)
             return
         self.agent_error = None

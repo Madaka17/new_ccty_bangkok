@@ -218,7 +218,7 @@ class WrongWayPatrol(Patrol):
         self.det_names = {}
         self.cls = None
         self._det_lock = threading.Lock()
-        self._switched_off = not load_models   # YOLO off: no cloud calls on leftovers either
+        self._switched_off = not load_models   # YOLO off: no AI calls on leftovers either
         if load_models:
             self.load_models()
         for _ in range(WORKERS):
@@ -257,7 +257,7 @@ class WrongWayPatrol(Patrol):
 
     @staticmethod
     def boxed_path(wid):
-        """The frame with the red box only: what the cloud agent sees."""
+        """The frame with the red box only: what the AI agent sees."""
         return os.path.join(CACHE_DIR, f"{safe_id(wid)}_box.jpg")
 
     def evidence_path(self, wid):
@@ -503,8 +503,8 @@ class WrongWayPatrol(Patrol):
         return r
 
     def _analyse(self, wid, camid, cam, crop, marked, agent="auto", boxed=None):
-        """agent: auto (cloud when budget allows, else stays pending) | cloud (force) | local (detector only).
-        The local classifier alone is wrong too often to call a vehicle wrong_way: without the cloud agent the
+        """agent: auto (the AI agent when budget allows, else stays pending) | cloud (the AI agent, forced) | local (detector only).
+        The local classifier alone is wrong too often to call a vehicle wrong_way: without the AI agent the
         check stays pending and _resume_pending asks again later."""
         now = time.time()
         row = self._row(wid) or {}
@@ -529,7 +529,7 @@ class WrongWayPatrol(Patrol):
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             self._note_agent_error(msg, now)
-            log.warning(f"cloud agent error: {msg[:160]}")
+            log.warning(f"AI agent error: {msg[:160]}")
             self._update(wid, verdict="pending", note=f"{local_note} · รอ AI ตรวจซ้ำ (AI ไม่ตอบ)")
             return
         self.agent_error = None

@@ -242,7 +242,7 @@ class Patrol:
             self.log.warning(f"{len(errors)} pending checks failed, first: {errors[0]}")
 
     def _resume_pending(self):
-        time.sleep(20)   # let the cloud client / local model come up first
+        time.sleep(20)   # let the local model come up first
         last_error = None
         while True:
             try:

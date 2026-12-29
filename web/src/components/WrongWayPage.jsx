@@ -165,7 +165,7 @@ export default function WrongWayPage({ isActive, onToast }) {
       )}
       {!noModel && agentOff && (
         <StatusBanner tone="neutral" label="ไม่มี AI ตรวจซ้ำ">
-          ใช้ผลจาก AI ของระบบอย่างเดียว (ผู้ดูแลระบบ: ตั้ง <code>VISION_LLM_MODEL</code> ใน .env เพื่อให้ AI ตรวจซ้ำ)
+          รายการที่น่าสงสัยจะค้างรอตรวจ (ผู้ดูแลระบบ: ตั้ง <code>VISION_LLM_MODEL</code> ใน .env เพื่อให้ AI ตรวจซ้ำ)
         </StatusBanner>
       )}
       {status && !status.archive_ok && (
