@@ -294,12 +294,17 @@ class Patrol:
                 last_error = str(e)
             time.sleep(PENDING_RETRY_S)
 
+    def _reanalyse_verdicts(self):
+        """The verdicts reanalyse_pending re-runs: no firm answer yet."""
+        return ("unclear", "unchecked", "error", "pending")
+
     def reanalyse_pending(self, agent="cloud", limit=40, hours=24):
         """Re-run checks without a firm verdict (unclear / unchecked / error / pending) through the agent or the local detector, one after another."""
+        verdicts = self._reanalyse_verdicts()
         conn = self._db()
         ids = [r["id"] for r in conn.execute(
-            f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ('unclear','unchecked','error','pending') ORDER BY ts DESC LIMIT ?",
-            (int(time.time() - hours * 3600), limit))]
+            f"SELECT id FROM {self.table} WHERE ts >= ? AND verdict IN ({','.join('?' * len(verdicts))}) ORDER BY ts DESC LIMIT ?",
+            (int(time.time() - hours * 3600), *verdicts, limit))]
         conn.close()
         ids = [i for i in ids if os.path.exists(self.evidence_path(i))]
 

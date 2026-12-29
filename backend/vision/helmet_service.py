@@ -31,6 +31,7 @@ import os
 import queue
 import threading
 import time
+from datetime import datetime
 
 import cv2
 import numpy as np
@@ -98,6 +99,16 @@ AGENT_PROMPT = (
 )
 
 
+def _server_down(e):
+    """The model server is down or behind (connection, timeout, 5xx, 404, 429, no free slot). Anything else is about one picture."""
+    if isinstance(e, requests.HTTPError):
+        code = e.response.status_code if e.response is not None else 0
+        return code >= 500 or code in (404, 429)
+    if isinstance(e, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)):
+        return True
+    return isinstance(e, RuntimeError) and "no free slot" in str(e)
+
+
 class HelmetPatrol(Patrol):
     table, api, bad_verdict = "helmet_checks", "/api/helmet", "no_helmet"
     today_verdicts = ("helmet", "no_helmet", "unchecked")
@@ -144,6 +155,7 @@ class HelmetPatrol(Patrol):
         self._det_lock = threading.Lock()
         self._two_step_lock = threading.Lock()  # one local model at a time: a swap costs seconds
         self._two_step_paused_until = 0.0       # time.monotonic(); set when a model server fails
+        self._two_step_down = False             # no good reply since a server failure: one probe at a time
         self._switched_off = not load_models    # YOLO off: no cloud calls on leftovers either
         if load_models:
             self.load_models()
@@ -370,23 +382,28 @@ class HelmetPatrol(Patrol):
         return time.monotonic() < self._two_step_paused_until
 
     def _two_step_failed(self, e, which):
-        """A server that is down or behind pauses the model; a reply that is not JSON only spoils this picture."""
-        if isinstance(e, ValueError) or not isinstance(e, (requests.RequestException, RuntimeError)):
-            log.warning(f"two-step {which} failed: {str(e)[:160]}")
-            return
+        """True when the model server is down or behind: the model pauses. Anything else spoils this picture only."""
+        if not _server_down(e):
+            log.warning(f"two-step {which} failed on this picture: {str(e)[:160]}")
+            return False
         if not self._two_step_paused():     # once per pause, not per crop
             log.warning(f"two-step {which} down, paused {TWO_STEP_PAUSE_S}s: {str(e)[:160]}")
         self._two_step_paused_until = time.monotonic() + TWO_STEP_PAUSE_S
+        self._two_step_down = True
+        return True
 
     def _first_check(self, hid, crop):
         """Model 1 on one crop. False when it gave no usable answer, so the caller goes on without it."""
         if self._two_step_paused() or self._queue.qsize() > TWO_STEP_MAX_QUEUE:   # a slow model must not grow the queue
             return False
         try:
+            if self._two_step_down and self._two_step_lock.locked():   # the probe after a pause runs: don't queue behind it
+                return False
             with self._two_step_lock:
                 if self._two_step_paused():     # the workers queued on the lock: none of them waits out a pause
                     return False
                 verdict, riders, bad, conf, note = self._look(TWO_STEP[0], crop)
+                self._two_step_down = False
         except Exception as e:  # noqa: BLE001 - model server down, or a reply that is not JSON
             self._two_step_failed(e, "model 1")
             return False
@@ -395,7 +412,7 @@ class HelmetPatrol(Patrol):
         return True
 
     def _second_pass(self):
-        """Model 2 on the waiting suspects, oldest first. Returns how many got a verdict."""
+        """Model 2 on the waiting suspects, oldest first. Returns how many rows it settled: a full batch means more may wait."""
         if self._two_step_paused():
             return 0
         conn = self._db()
@@ -403,26 +420,42 @@ class HelmetPatrol(Patrol):
             "SELECT * FROM helmet_checks WHERE ts >= ? AND verdict = 'suspect' ORDER BY ts LIMIT ?",
             (int(time.time() - CACHE_KEEP_H * 3600), SECOND_BATCH))]
         conn.close()
-        rows = [r for r in rows if os.path.exists(self.crop_path(r["id"]))]
         looked = []
         with self._two_step_lock:       # the whole batch on one model
             if self._two_step_paused():
                 return 0
             for r in rows:
-                crop = cv2.imdecode(np.fromfile(self.crop_path(r["id"]), np.uint8), cv2.IMREAD_COLOR)
+                crop = self._read_crop(r["id"])
+                if crop is None:            # cache gone or unreadable: settled, and it must not block the batch
+                    looked.append((r, None, ("unclear", r["riders"], r["no_helmet"], 0.0, "ภาพนี้ไม่มีในแคชแล้ว")))
+                    continue
                 try:
                     looked.append((r, crop, self._look(TWO_STEP[1], crop)))
-                except ValueError as e:     # broken JSON is about this picture only
+                    self._two_step_down = False
+                except Exception as e:  # noqa: BLE001 - a server failure ends the batch, anything else is this picture
+                    if self._two_step_failed(e, "model 2"):
+                        break               # the rest wait for the next pass
                     looked.append((r, crop, ("unclear", r["riders"], r["no_helmet"], 0.0, str(e)[:200])))
-                except Exception as e:  # noqa: BLE001 - model server down: the rest wait for the next pass
-                    self._two_step_failed(e, "model 2")
-                    break
         for r, crop, (verdict, riders, bad, conf, note) in looked:
             self._settle_second(r, crop, verdict, riders, bad, conf, note)
         return len(looked)
 
+    def _read_crop(self, hid):
+        path = self.crop_path(hid)
+        if not os.path.exists(path):
+            return None
+        try:
+            return cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)   # None when not a picture
+        except cv2.error:
+            return None
+
     def _settle_second(self, r, crop, verdict, riders, bad, conf, note):
         hid, camid = r["id"], r["camid"]
+        if self._row(hid)["verdict"] != "suspect":     # an operator reanalysed it while the batch ran: that verdict stands
+            return
+        if crop is None:
+            self._update(hid, verdict="unclear", source="two-step", note=note)
+            return
         cam = self._camera(camid, r)
         frame_p = self.frame_path(hid)
         marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR) if os.path.exists(frame_p) else crop
@@ -432,23 +465,24 @@ class HelmetPatrol(Patrol):
         self._update(hid, verdict="unclear", source="two-step", note="โมเดลในเครื่องสองตัวเห็นไม่ตรงกัน")
         now = time.time()
         if not self._switched_off and self.provider() and self._budget_ok(now):
-            self._ask_agent(hid, camid, cam, crop, marked, None, "auto")
+            self._ask_agent(hid, camid, cam, crop, marked, None, "auto", keep_unclear=True)
 
     def _second_loop(self):
         while True:
             time.sleep(SECOND_EVERY_S)
             try:
-                self._second_pass()
+                while self._second_pass() == SECOND_BATCH:     # a full batch: more may wait, drain them now
+                    pass
             except Exception as e:  # noqa: BLE001 - the loop must go on
                 log.warning(f"two-step second pass failed: {e}")
 
-    def _ask_agent(self, hid, camid, cam, crop, marked, local, agent):
+    def _ask_agent(self, hid, camid, cam, crop, marked, local, agent, keep_unclear=False):
         """The helmet agent (Qwen gateway / Gemini / Claude) decides, within the hourly budget unless forced."""
         now = time.time()
         provider = self.provider()
         if not provider or (agent == "auto" and not (self._budget_ok(now) and self._budget.try_spend(now))):
             reason = self._agent_reason(now) if provider else "ไม่มี AI ตรวจซ้ำ"
-            self._settle_without_agent(hid, camid, cam, crop, marked, local, reason, provider or "none")
+            self._settle_without_agent(hid, camid, cam, crop, marked, local, reason, provider or "none", keep_unclear)
             return
         jpeg = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
         hint = f" A local detector suspects no helmet ({local[1]:.0%})." if local else ""
@@ -466,7 +500,7 @@ class HelmetPatrol(Patrol):
                 log.info(f"cloud agent paused {AGENT_BACKOFF_S}s: {msg[:160]}")
             else:
                 log.warning(f"cloud agent error: {msg[:160]}")
-            self._settle_without_agent(hid, camid, cam, crop, marked, local, "AI ตรวจซ้ำไม่ตอบ", provider)
+            self._settle_without_agent(hid, camid, cam, crop, marked, local, "AI ตรวจซ้ำไม่ตอบ", provider, keep_unclear)
             return
         self.agent_error = None
         self._apply_verdict(hid, camid, cam, crop, marked, text, provider)
@@ -523,9 +557,12 @@ class HelmetPatrol(Patrol):
             self._update(hid, verdict="helmet", source="local", riders=1, no_helmet=0, confidence=round(local[1], 2),
                          note=f"AI ของระบบเห็นหมวกกันน็อก (มั่นใจ {local[1]:.0%})")
 
-    def _settle_without_agent(self, hid, camid, cam, crop, marked, local, reason, provider):
+    def _settle_without_agent(self, hid, camid, cam, crop, marked, local, reason, provider, keep_unclear=False):
         """Agent unavailable: a crop the local detector flagged as no helmet stays pending for the agent
-        (_resume_pending asks again; the detector alone is wrong too often to log a violation), else unchecked: nobody looked at it."""
+        (_resume_pending asks again; the detector alone is wrong too often to log a violation), else unchecked: nobody looked at it.
+        keep_unclear: the two local models disagreed, so the crop was looked at and stays unclear."""
+        if keep_unclear:
+            return
         if local and local[0] == "no_helmet":
             self._update(hid, verdict="pending", note=f"AI ของระบบไม่เห็นหมวกกันน็อก (มั่นใจ {local[1]:.0%}) · รอ AI ตรวจซ้ำ ({reason})")
         else:
@@ -551,8 +588,17 @@ class HelmetPatrol(Patrol):
                                 AGENT_TIMEOUT_MS, log_tag="Helmet", caller=__name__)
 
     # ------------------------------------------------------------ API
+    def _reanalyse_verdicts(self):
+        """Without the two-step check nobody else settles a suspect, so the agent takes it."""
+        return super()._reanalyse_verdicts() + (() if TWO_STEP else ("suspect",))
+
     def status(self):
         s = super().status()
+        day0 = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        conn = self._db()
+        waiting = conn.execute("SELECT COUNT(*) FROM helmet_checks WHERE ts >= ? AND verdict = 'suspect'", (day0,)).fetchone()[0]
+        conn.close()
+        s["today"]["pending"] += waiting                    # waiting for model 2 counts as pending
         s.update({"local_detector": os.path.basename(LOCAL_DET_PATH) if self.local_det is not None else None,
                   "min_box_h": MIN_BOX_H})
         return s
