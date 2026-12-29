@@ -34,6 +34,7 @@ import time
 
 import cv2
 import numpy as np
+import requests
 
 from backend.core import local_llm
 from backend.core.hourly_budget import HourlyBudget
@@ -76,8 +77,10 @@ TWO_STEP = ([local_llm.Client("HELMET_LLM"), local_llm.Client("HELMET_LLM2")]
 REPLY_SCHEMA = {"type": "object", "required": ["riders", "no_helmet", "confidence", "note_th"],
                 "properties": {"riders": {"type": "integer"}, "no_helmet": {"type": "integer"},
                                "confidence": {"type": "number"}, "note_th": {"type": "string"}}}
-SECOND_EVERY_S = 60               # how often waiting suspects go to model 2
+SECOND_EVERY_S = 600              # how often waiting suspects go to model 2: a swap costs ~16 s of GPU, production makes 3,000+ crops/h
 SECOND_BATCH = 100
+TWO_STEP_PAUSE_S = 60             # a model that is down or behind gets no calls for this long
+TWO_STEP_MAX_QUEUE = 500          # frames wait in memory: past this, skip the model
 WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
 FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
 VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "suspect": "น่าสงสัย รอตรวจซ้ำ", "error": "ตรวจไม่สำเร็จ"}
@@ -140,6 +143,7 @@ class HelmetPatrol(Patrol):
         self.local_det = None
         self._det_lock = threading.Lock()
         self._two_step_lock = threading.Lock()  # one local model at a time: a swap costs seconds
+        self._two_step_paused_until = 0.0       # time.monotonic(); set when a model server fails
         self._switched_off = not load_models    # YOLO off: no cloud calls on leftovers either
         if load_models:
             self.load_models()
@@ -362,13 +366,29 @@ class HelmetPatrol(Patrol):
         verdict = "unclear" if conf < HELMET_MIN_CONF or riders < 1 else "no_helmet" if bad > 0 else "helmet"
         return verdict, riders, bad, round(conf, 2), (v.get("note_th") or "").strip()[:300]
 
+    def _two_step_paused(self):
+        return time.monotonic() < self._two_step_paused_until
+
+    def _two_step_failed(self, e, which):
+        """A server that is down or behind pauses the model; a reply that is not JSON only spoils this picture."""
+        if isinstance(e, ValueError) or not isinstance(e, (requests.RequestException, RuntimeError)):
+            log.warning(f"two-step {which} failed: {str(e)[:160]}")
+            return
+        if not self._two_step_paused():     # once per pause, not per crop
+            log.warning(f"two-step {which} down, paused {TWO_STEP_PAUSE_S}s: {str(e)[:160]}")
+        self._two_step_paused_until = time.monotonic() + TWO_STEP_PAUSE_S
+
     def _first_check(self, hid, crop):
         """Model 1 on one crop. False when it gave no usable answer, so the caller goes on without it."""
+        if self._two_step_paused() or self._queue.qsize() > TWO_STEP_MAX_QUEUE:   # a slow model must not grow the queue
+            return False
         try:
             with self._two_step_lock:
+                if self._two_step_paused():     # the workers queued on the lock: none of them waits out a pause
+                    return False
                 verdict, riders, bad, conf, note = self._look(TWO_STEP[0], crop)
         except Exception as e:  # noqa: BLE001 - model server down, or a reply that is not JSON
-            log.warning(f"two-step model 1 failed: {str(e)[:160]}")
+            self._two_step_failed(e, "model 1")
             return False
         self._update(hid, verdict="suspect" if verdict == "no_helmet" else verdict, source="two-step",
                      riders=riders, no_helmet=bad, confidence=conf, note=note)
@@ -376,6 +396,8 @@ class HelmetPatrol(Patrol):
 
     def _second_pass(self):
         """Model 2 on the waiting suspects, oldest first. Returns how many got a verdict."""
+        if self._two_step_paused():
+            return 0
         conn = self._db()
         rows = [dict(r) for r in conn.execute(
             "SELECT * FROM helmet_checks WHERE ts >= ? AND verdict = 'suspect' ORDER BY ts LIMIT ?",
@@ -384,6 +406,8 @@ class HelmetPatrol(Patrol):
         rows = [r for r in rows if os.path.exists(self.crop_path(r["id"]))]
         looked = []
         with self._two_step_lock:       # the whole batch on one model
+            if self._two_step_paused():
+                return 0
             for r in rows:
                 crop = cv2.imdecode(np.fromfile(self.crop_path(r["id"]), np.uint8), cv2.IMREAD_COLOR)
                 try:
@@ -391,7 +415,7 @@ class HelmetPatrol(Patrol):
                 except ValueError as e:     # broken JSON is about this picture only
                     looked.append((r, crop, ("unclear", r["riders"], r["no_helmet"], 0.0, str(e)[:200])))
                 except Exception as e:  # noqa: BLE001 - model server down: the rest wait for the next pass
-                    log.warning(f"two-step model 2 failed: {str(e)[:160]}")
+                    self._two_step_failed(e, "model 2")
                     break
         for r, crop, (verdict, riders, bad, conf, note) in looked:
             self._settle_second(r, crop, verdict, riders, bad, conf, note)
