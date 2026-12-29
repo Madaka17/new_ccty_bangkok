@@ -46,7 +46,7 @@ Live sources                       Server                                   Visi
 574 BMA cameras        ──┐
 iTIC / DOH cameras     ──┤         AI vision (YOLO)
 Water level, rain, tide──┼──────►  vehicle counts, helmets, wrong way  ──►  bkksmartstreet.com
-Road water sensors     ──┤         AI write-ups (Qwen / Gemini)              (through Cloudflare)
+Road water sensors     ──┤         AI write-ups (Qwen)                       (through Cloudflare)
 Dams, air, traffic     ──┘         statistics in SQLite
 ```
 
@@ -114,7 +114,6 @@ Create a `.env` file in the project folder with whatever you have. The site open
 AI write-ups and the chat then fall back to simple rule-based text.
 
 ```
-GEMINI_API_KEY=        # AI chat and image checks (free key at https://aistudio.google.com/apikey)
 LOCAL_LLM_URL=         # OpenAI-compatible endpoint of the model used for the flood and traffic write-ups
 LOCAL_LLM_MODEL=
 LOCAL_LLM_API_KEY=

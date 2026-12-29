@@ -75,7 +75,7 @@ SECOND_EVERY_S = 600              # how often waiting suspects go to model 2: a 
 SECOND_BATCH = 100
 TWO_STEP_PAUSE_S = 60             # a model that is down or behind gets no calls for this long
 TWO_STEP_MAX_QUEUE = 500          # frames wait in memory: past this, skip the model
-WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
+WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # Qwen calls are network-bound
 VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "suspect": "น่าสงสัย รอตรวจซ้ำ", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (

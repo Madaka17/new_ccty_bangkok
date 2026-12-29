@@ -20,15 +20,11 @@ Environment=INSTANCE_DIR=/srv/bkk/new_ccty_bangkok-test/instances/test
 Environment=BMA_DATA_DIR=/srv/bkk/new_ccty_bangkok-test/instances/test/data
 Environment=YOLO_ALLOWED=0
 Environment=BMA_FETCH=0
-# An empty model turns that model off; empty cloud keys stop the fallbacks from billing instead.
+# An empty model turns that model off.
 # Remove these lines while testing AI features.
 Environment=LOCAL_LLM_MODEL=
 Environment=VISION_LLM_MODEL=
 Environment=CHAT_LLM_MODEL=
-Environment=GEMINI_API_KEY=
-Environment=GOOGLE_API_KEY=
-Environment=ANTHROPIC_API_KEY=
-Environment=ANTHROPIC_AUTH_TOKEN=
 Environment=AI_WORKER_URL=
 Environment=OPENCV_FFMPEG_LOGLEVEL=-8
 Environment=PYTHONUNBUFFERED=1

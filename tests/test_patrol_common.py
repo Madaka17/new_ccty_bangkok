@@ -145,6 +145,7 @@ def test_helmet_agent_setting_is_ignored(tmp_path, monkeypatch):
     monkeypatch.setattr(local_llm.vision, "enabled", lambda: True)
     p = _helmet(tmp_path)
     assert p.provider() == "qwen"
+    assert p._agent_model() == local_llm.vision.model
     assert not hasattr(hs, "HELMET_AGENT")
 
 

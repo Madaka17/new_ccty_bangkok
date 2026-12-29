@@ -157,7 +157,7 @@ class FlowField:
 
 class ViolationMonitor:
     def __init__(self, db_path, vision=None, cameras_by_id=lambda: {}, load_models=True):
-        """vision: object with .provider/.client and _ask_* like IncidentManager (or None)."""
+        """vision: object with .client, like IncidentManager (or None)."""
         self.db_path = db_path
         self.vision = vision
         self.cameras_by_id = cameras_by_id

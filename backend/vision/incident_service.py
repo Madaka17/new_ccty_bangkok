@@ -201,6 +201,7 @@ class IncidentManager:
             self.camera_incidents[inc['camid']] = inc
         threading.Thread(target=self._feed_loop, daemon=True).start()
 
+    # The wrong-way patrol and the violation monitor ask the same vision provider.
     @staticmethod
     def _client():
         if local_llm.vision.enabled():
