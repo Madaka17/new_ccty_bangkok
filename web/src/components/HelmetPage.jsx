@@ -238,7 +238,7 @@ export default function HelmetPage({ isActive, onToast }) {
               <Badge tone={VERDICT_TONE[open.verdict]} dot={open.verdict === 'no_helmet'}>{open.verdict_th}</Badge>
               {open.riders != null && <span className="text-slate-700">ผู้ขับขี่/ซ้อน {open.riders} คน · ไม่สวม {open.no_helmet ?? 0} คน</span>}
               {open.confidence != null && <span className="text-slate-500 tabular-nums">AI มั่นใจ {Math.round(open.confidence * 100)}%</span>}
-              {open.source && <span className="text-slate-500">ตรวจโดย {open.source === 'local' ? 'AI ของระบบ' : 'AI ตรวจซ้ำ'}</span>}
+              {open.source && <span className="text-slate-500">ตรวจโดย {open.source === 'human' ? 'คน' : open.source === 'local' ? 'AI ของระบบ' : 'AI ตรวจซ้ำ'}</span>}
             </div>
             {open.note && <p className="text-sm text-slate-700">{open.note}</p>}
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
