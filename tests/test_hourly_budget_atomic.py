@@ -66,6 +66,7 @@ def _helmet_analyser():
     m._switched_off = False
     m.provider = lambda: object()
     m._local_verdict = lambda crop: None
+    m._row = lambda hid: {}
     m.settled = []
     m._settle_without_agent = lambda *a, **k: m.settled.append(a)
     m.asked = []
