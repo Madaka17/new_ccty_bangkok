@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from backend.traffic import guidance_service, road_service
 from backend.traffic.guidance_service import GuidanceService
+from backend.vision import incident_service
 from backend.water import flood_service
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +47,30 @@ def test_guidance_without_qwen_keeps_the_template(monkeypatch):
 
     assert calls == []
     assert svc._ai_text == {}
+
+
+def test_vision_agent_setting_is_ignored(monkeypatch):
+    monkeypatch.setenv("VISION_AGENT", "cloud")
+    monkeypatch.setattr(incident_service.local_llm.vision, "enabled", lambda: True)
+
+    assert incident_service.IncidentManager._client() == ("qwen", incident_service.local_llm.vision)
+    assert not hasattr(incident_service, "VISION_AGENT")
+
+
+def test_cloud_keys_give_no_provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(incident_service.local_llm.vision, "enabled", lambda: False)
+    # Fake SDKs: if the code still reaches for them, the test sees it without a network call
+    # (raising=False: once the cloud SDK names are gone from the module, the fakes add nothing)
+    built = []
+    monkeypatch.setattr(incident_service, "genai", SimpleNamespace(), raising=False)
+    monkeypatch.setattr(incident_service, "gemini_client", lambda: built.append("gemini") or object(), raising=False)
+    monkeypatch.setattr(incident_service, "anthropic",
+                        SimpleNamespace(Anthropic=lambda **k: built.append("claude") or object()), raising=False)
+
+    assert incident_service.IncidentManager._client() == (None, None)
+    assert built == []
 
 
 def test_no_cloud_sdk_in_the_text_services():

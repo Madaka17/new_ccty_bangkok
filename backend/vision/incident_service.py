@@ -2,8 +2,7 @@
 
 Two sources:
   1. Camera AI: a vehicle stopped for a long time while traffic around it flows (tracker.anomaly())
-     is a candidate. A snapshot is sent to the vision model (Qwen, else Gemini or Claude) to confirm
-     before anything is shown.
+     is a candidate. A snapshot is sent to the local Qwen vision model to confirm before anything is shown.
   2. Longdo Traffic public event feed (type 3 = accident), for reported accidents city-wide.
 The same feed carries flooded roads (type 6, mostly relayed by iTIC / FM91 with a photo credit); those
 are kept apart in `floods()` for the flood pages and the flood agent.
@@ -11,7 +10,6 @@ are kept apart in `floods()` for the flood pages and the flood agent.
 (road closed), type 18 (diversion, part of a road closed) and flooded highways the Department of Highways
 marks "ผ่านไม่ได้" (impassable).
 """
-import base64
 import json
 import os
 import re
@@ -24,7 +22,6 @@ import cv2
 from backend.core import local_llm
 from backend.core.atomic_file import write_json_atomic
 from backend.core.geo import haversine_km
-from backend.core.gemini import gemini_client, gemini_key
 from backend.water.bkk_districts import in_bangkok
 from backend.core.hourly_budget import HourlyBudget
 from backend.vision.frame_utils import safe_id
@@ -32,21 +29,6 @@ from backend.core.log import get_logger
 
 log = get_logger("Incident")
 
-try:
-    import anthropic
-except ImportError:  # chat_service already tolerates a missing SDK
-    anthropic = None
-try:
-    from google import genai
-    from google.genai import types as genai_types
-except ImportError:
-    genai = None
-
-# Vision provider order: the Qwen model behind VISION_LLM_* (else LOCAL_LLM_*), then Gemini (GEMINI_API_KEY),
-# then Claude. VISION_AGENT=cloud skips Qwen. The helmet and wrong-way patrols ask the same provider.
-VISION_AGENT = os.getenv("VISION_AGENT", "qwen").strip().lower()
-CLAUDE_MODEL = "claude-opus-5-5"
-GEMINI_MODEL = os.environ.get("GEMINI_VISION_MODEL", "gemini-3.6-flash")
 LONGDO_FEED = "https://event.longdo.com/feed/json"
 LONGDO_ACCIDENT_TYPE = "3"
 LONGDO_BREAKDOWN_TYPE = "1"
@@ -214,28 +196,15 @@ class IncidentManager:
         self.national_incidents = []            # active Longdo accidents and breakdowns in every province
         self.closures = []                      # active closed roads and diversions in every province
         self.provider, self.client = self._client()
-        log.info(f"vision provider: {self.provider or 'none (set VISION_LLM_MODEL, GEMINI_API_KEY or ANTHROPIC_API_KEY)'}")
+        log.info(f"vision provider: {self.provider or 'none (set VISION_LLM_MODEL)'}")
         for inc in vehicle_log.active_incidents():
             self.camera_incidents[inc['camid']] = inc
         threading.Thread(target=self._feed_loop, daemon=True).start()
 
     @staticmethod
     def _client():
-        if VISION_AGENT == "qwen" and local_llm.vision.enabled():
+        if local_llm.vision.enabled():
             return 'qwen', local_llm.vision
-        key = gemini_key()
-        if genai is not None and key:
-            client = gemini_client()
-            if client is not None:
-                return 'gemini', client
-        # A blank value means "no key": the test launcher sets ANTHROPIC_API_KEY to " " to switch Claude off
-        if anthropic is not None and ((os.environ.get("ANTHROPIC_API_KEY") or "").strip()
-                                      or (os.environ.get("ANTHROPIC_AUTH_TOKEN") or "").strip()
-                                      or os.path.exists(os.path.join(os.path.expanduser("~"), ".config", "anthropic"))):
-            try:
-                return 'claude', anthropic.Anthropic(timeout=60.0, max_retries=1)
-            except Exception:
-                pass
         return None, None
 
     # ---------------------------------------------------------------- camera path
@@ -294,39 +263,9 @@ class IncidentManager:
             what = f"Tracker: vehicle stopped for {cand['stopped_s']} s. The stopped vehicle is inside the red box."
         context = (f"Camera: {title}. {what} {cand['persons_near']} people near it, "
                    f"{cand['moving_pct']}% of other vehicles moving, {cand['total']} vehicles visible.")
-        if self.provider == 'qwen':
-            text = self.client.look(SYSTEM_PROMPT, jpeg, context, max_tokens=300, timeout=60)
-        elif self.provider == 'gemini':
-            resp = self.client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=[genai_types.Part.from_bytes(data=jpeg, mime_type='image/jpeg'), genai_types.Part(text=context)],
-                config=genai_types.GenerateContentConfig(system_instruction=SYSTEM_PROMPT, temperature=0.1,
-                                                         max_output_tokens=1500, response_mime_type='application/json'),
-            )
-            local_llm.note_cloud(GEMINI_MODEL, resp)
-            text = (resp.text or '').strip()
-        else:
-            text = self._ask_claude(jpeg, context)
+        text = self.client.look(SYSTEM_PROMPT, jpeg, context, max_tokens=300, timeout=60)
         start, end = text.find('{'), text.rfind('}')
         return json.loads(text[start:end + 1]) if start >= 0 and end > start else None
-
-    def _ask_claude(self, jpeg, context):
-        response = self.client.messages.create(
-            model=CLAUDE_MODEL,
-            max_tokens=300,
-            system=SYSTEM_PROMPT,
-            output_config={"effort": "low"},
-            messages=[{
-                "role": "user",
-                "content": [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                                 "data": base64.standard_b64encode(jpeg).decode("ascii")}},
-                    {"type": "text", "text": context},
-                ],
-            }],
-        )
-        local_llm.note_cloud(response.model, response)
-        return "".join(b.text for b in response.content if b.type == "text").strip()
 
     def _open(self, camid, title, cand, jpeg, verdict):
         cam = self.cameras_by_id().get(camid, {})
