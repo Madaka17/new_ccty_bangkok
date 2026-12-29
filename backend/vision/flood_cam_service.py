@@ -43,6 +43,7 @@ read from the environment at import, default on:
 At most MAX_PER_HOUR vision calls. Served by /api/flood/cameras*.
 """
 import base64
+import contextlib
 import copy
 import json
 from backend.core.atomic_file import write_json_atomic
@@ -494,8 +495,10 @@ class FloodCamWatch:
         image = "data:image/jpeg;base64," + base64.standard_b64encode(jpeg).decode("ascii")
         messages = [{"role": "system", "content": prompt},
                     {"role": "user", "content": [{"type": "image_url", "image_url": {"url": image}}, {"type": "text", "text": text}]}]
+        own = eyes.url != local_llm.default.url     # its own local model: one turn at a time on the GPU
         try:
-            return eyes.chat(messages, max_tokens=max_tokens, temperature=0.1, timeout=AGENT_TIMEOUT)
+            with (local_llm.local_turn if own else contextlib.nullcontext()):
+                return eyes.chat(messages, max_tokens=max_tokens, temperature=0.1, timeout=AGENT_TIMEOUT)
         except requests.ConnectionError as e:
             # only a dead connection moves to the default (paid) endpoint, never a timeout or an HTTP error
             if eyes.url == local_llm.default.url:

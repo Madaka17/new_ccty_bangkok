@@ -421,21 +421,22 @@ class HelmetPatrol(Patrol):
             (int(time.time() - CACHE_KEEP_H * 3600), SECOND_BATCH))]
         conn.close()
         looked = []
-        with self._two_step_lock:       # the whole batch on one model
-            if self._two_step_paused():
-                return 0
-            for r in rows:
-                crop = self._read_crop(r["id"])
-                if crop is None:            # cache gone or unreadable: settled, and it must not block the batch
-                    looked.append((r, None, ("unclear", r["riders"], r["no_helmet"], 0.0, "ภาพนี้ไม่มีในแคชแล้ว")))
-                    continue
-                try:
-                    looked.append((r, crop, self._look(TWO_STEP[1], crop)))
-                    self._two_step_down = False
-                except Exception as e:  # noqa: BLE001 - a server failure ends the batch, anything else is this picture
-                    if self._two_step_failed(e, "model 2"):
-                        break               # the rest wait for the next pass
-                    looked.append((r, crop, ("unclear", r["riders"], r["no_helmet"], 0.0, str(e)[:200])))
+        with local_llm.local_turn:      # flood calls on the same GPU wait for the batch (one model fits at a time)
+            with self._two_step_lock:       # the whole batch on one model
+                if self._two_step_paused():
+                    return 0
+                for r in rows:
+                    crop = self._read_crop(r["id"])
+                    if crop is None:            # cache gone or unreadable: settled, and it must not block the batch
+                        looked.append((r, None, ("unclear", r["riders"], r["no_helmet"], 0.0, "ภาพนี้ไม่มีในแคชแล้ว")))
+                        continue
+                    try:
+                        looked.append((r, crop, self._look(TWO_STEP[1], crop)))
+                        self._two_step_down = False
+                    except Exception as e:  # noqa: BLE001 - a server failure ends the batch, anything else is this picture
+                        if self._two_step_failed(e, "model 2"):
+                            break               # the rest wait for the next pass
+                        looked.append((r, crop, ("unclear", r["riders"], r["no_helmet"], 0.0, str(e)[:200])))
         for r, crop, (verdict, riders, bad, conf, note) in looked:
             self._settle_second(r, crop, verdict, riders, bad, conf, note)
         return len(looked)

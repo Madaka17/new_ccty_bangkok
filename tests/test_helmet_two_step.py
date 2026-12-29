@@ -10,7 +10,9 @@ import numpy as np
 import pytest
 import requests
 
+from backend.core import local_llm
 from backend.core.hourly_budget import HourlyBudget
+from backend.vision import flood_cam_service as fcs
 from backend.vision import helmet_service as hs
 from backend.vision import wrongway_service as ww
 from backend.vision.frame_utils import write_jpeg
@@ -319,3 +321,47 @@ def test_suspects_are_rechecked_when_two_step_is_off(make, helmet_agent, monkeyp
 
 def test_wrong_way_reanalyse_verdicts_unchanged():
     assert object.__new__(ww.WrongWayPatrol)._reanalyse_verdicts() == ("unclear", "unchecked", "error", "pending")
+
+
+def test_flood_call_waits_for_the_second_batch_then_goes_through(make, monkeypatch, tmp_path):
+    monkeypatch.setattr(fcs, "STATE_FILE", str(tmp_path / "flood_cams.json"))
+    monkeypatch.setattr(fcs, "FRAME_DIR", str(tmp_path / "frames"))
+    p, models = make(NO, NO, _switched_off=False)
+    p._analyse(add(p), "c1", CAM, FRAME, FRAME, agent="auto")      # suspect, waiting for model 2
+    started, release, timeline = threading.Event(), threading.Event(), []
+    real_chat = models[1].chat
+
+    def slow_second(*a, **k):
+        started.set()
+        release.wait(5)
+        timeline.append("model 2")
+        return real_chat(*a, **k)
+    monkeypatch.setattr(models[1], "chat", slow_second)
+    monkeypatch.setattr(fcs.eyes, "url", "http://flood-llm.test/v1")
+    monkeypatch.setattr(fcs.eyes, "chat", lambda *a, **k: timeline.append("flood") or "{}")
+    watch = fcs.FloodCamWatch([])
+    batch = threading.Thread(target=p._second_pass)
+    flood = threading.Thread(target=watch._ask, args=(b"jpeg", "prompt", "text", 50))
+    try:
+        batch.start()
+        assert started.wait(5)
+        flood.start()
+        flood.join(0.3)
+        assert flood.is_alive()            # waits for the batch
+    finally:
+        release.set()
+        batch.join(5)
+        flood.join(5)
+    assert not batch.is_alive() and not flood.is_alive()
+    assert timeline == ["model 2", "flood"]
+
+
+def test_second_pass_releases_both_locks_on_a_server_failure(make, helmet_agent):
+    p, models = make(NO, requests.ConnectionError("refused"), _switched_off=False)
+    p._analyse(add(p, 1), "c1", CAM, FRAME, FRAME, agent="auto")
+    p._analyse(add(p, 2), "c1", CAM, FRAME, FRAME, agent="auto")
+    worker = threading.Thread(target=p._second_pass)
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert not local_llm.local_turn.locked() and not p._two_step_lock.locked()
