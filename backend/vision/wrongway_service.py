@@ -15,7 +15,7 @@ vehicles):
     -> a vehicle whose heading is the exact opposite of its known cell (toward<->away, left<->right),
        not straddling a cell of its own heading, is a candidate
     -> the frame with a red box (no lane arrow, no word of the local guess) goes to the vision agent
-       (Gemini, else Claude): JSON {wrong_way, confidence, note_th}; while the agent is over budget,
+       (Qwen): JSON {wrong_way, confidence, note_th}; while the agent is over budget,
        rate limited or not answering, the check stays pending and is asked again every PENDING_RETRY_S
     -> verdict wrong_way: frame (red box + green arrow for the lane's normal direction, for people)
        + crop to <WRONGWAY_ARCHIVE_DIR>/<YYYY-MM-DD>/ and one row in wrongway.csv
@@ -41,7 +41,7 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import Patrol, PatrolStore, archive_evidence, ask_cloud_vision
+from backend.vision.patrol_common import Patrol, PatrolStore, archive_evidence
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -51,8 +51,6 @@ FIELD_DIR = os.path.join(DATA_DIR, "cache", "heading")
 ARCHIVE_DIR = os.getenv("WRONGWAY_ARCHIVE_DIR", os.path.join(os.getenv("BMA_DATA_DIR", DEFAULT_BMA_DATA_DIR), "wrongway"))
 DET_PATH = model_path(os.getenv("WRONGWAY_DET", "wrongway_det.pt"))
 CLS_PATH = model_path(os.getenv("WRONGWAY_CLS", "wrongway_cls.pt"))
-AGENT_MODEL = os.getenv("WRONGWAY_AGENT_MODEL", os.getenv("GEMINI_VISION_MODEL", "gemini-3.1-flash-lite"))
-FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")
 AGENT_TIMEOUT_MS = 40000
 
 HEADINGS = ["toward", "away", "left", "right"]
@@ -190,10 +188,6 @@ class WrongWayPatrol(Patrol):
         return ARCHIVE_DIR
 
     @property
-    def gemini_model(self):
-        return AGENT_MODEL
-
-    @property
     def cooldown(self):
         return COOLDOWN
 
@@ -246,7 +240,7 @@ class WrongWayPatrol(Patrol):
             expected    TEXT,               -- what the lane normally does
             det_conf    REAL,
             verdict     TEXT NOT NULL,      -- pending | wrong_way | ok | unclear | error
-            source      TEXT,               -- local | gemini | claude
+            source      TEXT,               -- local | qwen | gemini | claude
             confidence  REAL,
             note        TEXT,
             archive     TEXT
@@ -573,11 +567,7 @@ class WrongWayPatrol(Patrol):
             [round(float(conf), 2), note], "WrongWay")
 
     def _ask(self, jpeg, context):
-        vis = self.vision
-        if vis.provider == "qwen":
-            return vis.client.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
-        return ask_cloud_vision(vis, AGENT_PROMPT, jpeg, context, [AGENT_MODEL, FALLBACK_MODEL],
-                                AGENT_TIMEOUT_MS, caller=__name__)
+        return self.vision.client.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
 
     # ------------------------------------------------------------ reanalysis
     def reanalyse(self, wid, agent="cloud"):
@@ -588,7 +578,7 @@ class WrongWayPatrol(Patrol):
         if not os.path.exists(frame_p):
             return {"ok": False, "error": "ไม่มีภาพนี้ในแคชแล้ว"}
         if agent != "local" and not self.provider():
-            return {"ok": False, "error": "ไม่มี API key ของ Gemini/Claude"}
+            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen)"}
         camid = row["camid"]
         cam = self._camera(camid, row)
         marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR)

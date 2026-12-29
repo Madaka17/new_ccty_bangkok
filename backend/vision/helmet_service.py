@@ -9,8 +9,7 @@ Flow (per camera, once per BMA scan cycle, every 3 min by BMA_SCAN_INTERVAL, or 
          helmet only  -> verdict "helmet" with no API call
          no_helmet    -> the agent confirms it (agent over budget or not answering: pending, asked again later)
          nothing seen -> the agent decides
-    -> helmet agent (the Qwen vision model behind VISION_LLM_* by default; HELMET_AGENT=cloud for Gemini
-       vision, else Claude): JSON {riders, no_helmet, confidence, note_th}
+    -> helmet agent (the Qwen vision model behind VISION_LLM_*): JSON {riders, no_helmet, confidence, note_th}
        (no provider, over budget or no answer: the crop is kept as 'unchecked')
     -> verdict no_helmet (confidence >= HELMET_MIN_CONF): full frame with a red box + the crop are
        written to <HELMET_ARCHIVE_DIR>/<YYYY-MM-DD>/<camid>_<HHMMSS>.jpg (+ _crop.jpg) and one row
@@ -38,8 +37,7 @@ from backend.core.instance import model_path  # weights/ first, then the project
 from backend.core.instance import DATA_DIR   # cache / db root: instances/production, or instances/test for the test server
 from backend.vision.remote_yolo import is_remote, load_yolo, weights_available
 from backend.vision.yolo_switch import YoloOff
-from backend.vision.patrol_common import (Patrol, PatrolStore, AGENT_BACKOFF_S, RATE_BACKOFF_S, archive_evidence,
-                                          ask_cloud_vision)
+from backend.vision.patrol_common import Patrol, PatrolStore, AGENT_BACKOFF_S, RATE_BACKOFF_S, archive_evidence
 from backend.vision.frame_utils import fingerprint, iou, safe_id, safe_name, same_scene, write_jpeg
 from backend.core.log import get_logger
 
@@ -47,12 +45,6 @@ log = get_logger("Helmet")
 CACHE_DIR = os.path.join(DATA_DIR, "cache", "helmet")
 ARCHIVE_DIR = os.getenv("HELMET_ARCHIVE_DIR", os.path.join(os.getenv("BMA_DATA_DIR", DEFAULT_BMA_DATA_DIR), "helmet"))
 LOCAL_DET_PATH = model_path(os.getenv("HELMET_DET", "helmet_det.pt"))
-# Fast non-thinking model on purpose: a 300-px crop needs no reasoning, and the thinking models
-# (gemini-3.6-flash) take 15-40 s per call and hit 504 under load. Falls back to GEMINI_VISION_MODEL.
-HELMET_MODEL = os.getenv("HELMET_AGENT_MODEL", os.getenv("GEMINI_VISION_MODEL", "gemini-3.1-flash-lite"))
-# qwen = the OpenAI-compatible vision model behind VISION_LLM_* (Qwen 3.8 27B reads images); cloud = Gemini / Claude.
-# Qwen by default: Gemini's free tier hit its per-minute limit and left most captures "unclear"
-HELMET_AGENT = os.getenv("HELMET_AGENT", "qwen").strip().lower()
 AGENT_TIMEOUT_MS = 40000
 
 MOTO_CLASS = 3                    # COCO motorcycle
@@ -66,7 +58,6 @@ MAX_PER_HOUR = int(os.getenv("HELMET_PATROL_MAX_PER_HOUR", "240"))
 HELMET_MIN_CONF = 0.7
 LOCAL_DET_CONF = 0.5
 WORKERS = int(os.getenv("HELMET_PATROL_WORKERS", "4"))   # cloud calls are network-bound (10-60 s each on the free tier)
-FALLBACK_MODEL = os.getenv("GEMINI_VISION_FALLBACK", "gemini-3.1-flash-lite")   # used when the main model returns 503
 VERDICT_TH = {"pending": "รอตรวจ", "helmet": "สวมหมวก", "no_helmet": "ไม่สวมหมวกกันน็อก", "unclear": "มองไม่ชัด", "unchecked": "ไม่ได้ตรวจ", "error": "ตรวจไม่สำเร็จ"}
 
 AGENT_PROMPT = (
@@ -95,10 +86,6 @@ class HelmetPatrol(Patrol):
     @property
     def archive_dir(self):
         return ARCHIVE_DIR
-
-    @property
-    def gemini_model(self):
-        return HELMET_MODEL
 
     @property
     def cooldown(self):
@@ -176,7 +163,7 @@ class HelmetPatrol(Patrol):
             district    TEXT,
             box         TEXT,               -- [x1,y1,x2,y2] on the frame
             verdict     TEXT NOT NULL,      -- pending | helmet | no_helmet | unclear | unchecked | error
-            source      TEXT,               -- local | gemini | claude
+            source      TEXT,               -- local | qwen | gemini | claude
             riders      INTEGER,
             no_helmet   INTEGER,
             confidence  REAL,
@@ -199,10 +186,7 @@ class HelmetPatrol(Patrol):
         return self.crop_path(hid)
 
     def provider(self):
-        if HELMET_AGENT == "qwen" and local_llm.vision.enabled():
-            return "qwen"
-        v = self.vision
-        return getattr(v, "provider", None) if v and getattr(v, "client", None) else None
+        return "qwen" if local_llm.vision.enabled() else None
 
     def enabled(self):
         return self.provider() is not None or self.local_det is not None
@@ -376,7 +360,7 @@ class HelmetPatrol(Patrol):
         if agent == "local" and self.local_det is None:
             return {"ok": False, "error": "ไม่มีโมเดลในเครื่อง (helmet_det.pt)"}
         if agent != "local" and not self.provider():
-            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen/Gemini/Claude)"}
+            return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen)"}
         camid = row["camid"]
         cam = self._camera(camid, row)
         crop = cv2.imdecode(np.fromfile(crop_p, np.uint8), cv2.IMREAD_COLOR)
@@ -421,10 +405,7 @@ class HelmetPatrol(Patrol):
             [riders, bad, round(float(conf), 2), note], "Helmet")
 
     def _ask(self, jpeg, context):
-        if self.provider() == "qwen":
-            return local_llm.vision.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
-        return ask_cloud_vision(self.vision, AGENT_PROMPT, jpeg, context, [HELMET_MODEL, FALLBACK_MODEL],
-                                AGENT_TIMEOUT_MS, log_tag="Helmet", caller=__name__)
+        return local_llm.vision.look(AGENT_PROMPT, jpeg, context, timeout=AGENT_TIMEOUT_MS / 1000)
 
     # ------------------------------------------------------------ API
     def status(self):

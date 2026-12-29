@@ -108,79 +108,51 @@ def test_archive_failure_logs_and_returns_none(tmp_path, monkeypatch, capsys):
     assert f"[WrongWay] archive to {bad} failed:" in out
 
 
-class FakeModels:
-    def __init__(self, fail_first=1):
-        self.tried = []
-        self.fail_first = fail_first
+class FakeQwen:
+    """local_llm.vision stand-in: records what reaches look()."""
 
-    def generate_content(self, model, contents, config):
-        self.tried.append(model)
-        if len(self.tried) <= self.fail_first:
-            raise RuntimeError("503 UNAVAILABLE")
-        return SimpleNamespace(text=' {"ok":1} ', usage_metadata=None, usage=None)
+    def __init__(self, reply=' {"ok":1} '):
+        self.reply = reply
+        self.calls = []
 
-
-def _vision(models):
-    return SimpleNamespace(provider="gemini", client=SimpleNamespace(models=models))
+    def look(self, system, jpeg, text, max_tokens=300, temperature=0.1, timeout=None):
+        self.calls.append((system, jpeg, text, timeout))
+        return self.reply
 
 
-def test_helmet_ask_falls_back_and_logs(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(hs, "HELMET_MODEL", "main-m")
-    monkeypatch.setattr(hs, "FALLBACK_MODEL", "fallback-m")
-    monkeypatch.setattr(hs, "HELMET_AGENT", "cloud")
-    monkeypatch.setattr(local_llm, "_usage", local_llm.deque())
-    models = FakeModels()
+def _vision():
+    return SimpleNamespace(provider="qwen", client=FakeQwen())
+
+
+def test_helmet_ask_uses_qwen(tmp_path, monkeypatch):
+    fake = FakeQwen("reply")
+    monkeypatch.setattr(local_llm.vision, "enabled", lambda: True)
+    monkeypatch.setattr(local_llm.vision, "look", fake.look)
     p = _helmet(tmp_path)
-    p.vision = _vision(models)
-    assert p._ask(b"jpg", "ctx") == '{"ok":1}'
-    assert models.tried == ["main-m", "fallback-m"]
-    assert "[Helmet] main-m overloaded (503), trying fallback-m" in capsys.readouterr().out
-    assert any(c["caller"] == hs.__name__ for c in local_llm.usage(5)["callers"])
+    assert p._ask(b"jpg", "ctx") == "reply"
+    assert fake.calls == [(hs.AGENT_PROMPT, b"jpg", "ctx", 40)]
 
 
-def test_wrongway_ask_falls_back_silently(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(ws, "AGENT_MODEL", "main-m")
-    monkeypatch.setattr(ws, "FALLBACK_MODEL", "fallback-m")
-    monkeypatch.setattr(local_llm, "_usage", local_llm.deque())
-    models = FakeModels()
+def test_wrongway_ask_uses_qwen(tmp_path):
+    fake = FakeQwen("reply")
     p = _wrongway(tmp_path)
-    p.vision = _vision(models)
-    assert p._ask(b"jpg", "ctx") == '{"ok":1}'
-    assert models.tried == ["main-m", "fallback-m"]
-    assert capsys.readouterr().out == ""
-    assert any(c["caller"] == ws.__name__ for c in local_llm.usage(5)["callers"])
+    p.vision = SimpleNamespace(provider="qwen", client=fake)
+    assert p._ask(b"jpg", "ctx") == "reply"
+    assert fake.calls == [(ws.AGENT_PROMPT, b"jpg", "ctx", 40)]
 
 
-def test_ask_gives_up_when_every_model_is_overloaded(tmp_path, monkeypatch):
-    monkeypatch.setattr(ws, "AGENT_MODEL", "a")
-    monkeypatch.setattr(ws, "FALLBACK_MODEL", "b")
-    p = _wrongway(tmp_path)
-    p.vision = _vision(FakeModels(fail_first=9))
-    with pytest.raises(RuntimeError, match="503 Gemini overloaded on every model"):
-        p._ask(b"jpg", "ctx")
+def test_helmet_agent_setting_is_ignored(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_llm.vision, "enabled", lambda: True)
+    p = _helmet(tmp_path)
+    assert p.provider() == "qwen"
+    assert not hasattr(hs, "HELMET_AGENT")
 
 
-def test_ask_reraises_other_errors(tmp_path):
-    class Boom(FakeModels):
-        def generate_content(self, **kw):
-            raise ValueError("bad key")
-    p = _wrongway(tmp_path)
-    p.vision = _vision(Boom())
-    with pytest.raises(ValueError):
-        p._ask(b"jpg", "ctx")
-
-
-def test_ask_claude_branch(tmp_path):
-    seen = {}
-
-    def create(**kw):
-        seen.update(kw)
-        return SimpleNamespace(model="claude-x", usage=None, content=[SimpleNamespace(type="text", text=" hi "),
-                                                                        SimpleNamespace(type="tool", text="no")])
-    p = _wrongway(tmp_path)
-    p.vision = SimpleNamespace(provider="claude", client=SimpleNamespace(messages=SimpleNamespace(create=create)))
-    assert p._ask(b"jpg", "ctx") == "hi"
-    assert seen["max_tokens"] == 200 and seen["output_config"] == {"effort": "low"}
+def test_old_cloud_rows_are_still_listed(tmp_path, monkeypatch):
+    p = _full(_helmet, tmp_path, monkeypatch)
+    p._init_db()
+    p._insert(("h-old", int(time.time()), "c1", "Cam A", "Dusit", "[1,2,3,4]", "no_helmet", "gemini", 1, 1, 0.9, "n", "a.jpg"))
+    assert [(r["id"], r["source"]) for r in p.recent(hours=1)["items"]] == [("h-old", "gemini")]
 
 
 # ---------------------------------------------------------------- patrol_common itself
@@ -255,23 +227,6 @@ def test_archive_evidence_failure(tmp_path, capsys):
     assert "[Tag] archive to" in capsys.readouterr().out
 
 
-def test_ask_cloud_vision_log_tag_optional(monkeypatch, capsys):
-    from backend.vision.patrol_common import ask_cloud_vision
-    m = FakeModels()
-    assert ask_cloud_vision(_vision(m), "sys", b"j", "ctx", ["a", "b"], 1000) == '{"ok":1}'
-    assert m.tried == ["a", "b"] and capsys.readouterr().out == ""
-    m = FakeModels()
-    ask_cloud_vision(_vision(m), "sys", b"j", "ctx", ["a", "b"], 1000, log_tag="T")
-    assert "[T] a overloaded (503), trying b" in capsys.readouterr().out
-
-
-def test_ask_cloud_vision_counts_usage_under_caller(monkeypatch):
-    from backend.vision.patrol_common import ask_cloud_vision
-    monkeypatch.setattr(local_llm, "_usage", local_llm.deque())
-    ask_cloud_vision(_vision(FakeModels(fail_first=0)), "sys", b"j", "ctx", ["a"], 1000, caller="my.module")
-    assert any(c["caller"] == "my.module" for c in local_llm.usage(5)["callers"])
-
-
 # ---------------------------------------------------------------- characterisation: the two patrols' API and agent handling
 import queue
 import time
@@ -304,7 +259,7 @@ def _full(make, tmp_path, monkeypatch, **extra):
 
 def _helmet_full(tmp_path, monkeypatch, **extra):
     monkeypatch.setattr(hs, "ARCHIVE_DIR", str(tmp_path / "arch"))
-    monkeypatch.setattr(hs, "HELMET_AGENT", "cloud")
+    monkeypatch.setattr(local_llm.vision, "enabled", lambda: False)
     return _full(_helmet, tmp_path, monkeypatch, **extra)
 
 
@@ -427,7 +382,7 @@ def test_wrongway_cameras_shape_and_order(tmp_path, monkeypatch):
 ])
 def test_helmet_agent_error_pauses_and_settles_unchecked(tmp_path, monkeypatch, msg, text, secs):
     p = _helmet_full(tmp_path, monkeypatch)
-    p.vision = _vision(FakeModels())
+    monkeypatch.setattr(local_llm.vision, "enabled", lambda: True)
     p._insert(HELMET_ROW)
     monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: (_ for _ in ()).throw(RuntimeError(msg)))
     p._analyse("h-1700000000-1", "c1", {"camid": "c1", "title": "Cam A"}, FRAME, FRAME)
@@ -444,7 +399,7 @@ def test_helmet_agent_error_pauses_and_settles_unchecked(tmp_path, monkeypatch, 
 ])
 def test_wrongway_agent_error_pauses_and_stays_pending(tmp_path, monkeypatch, msg, text, secs):
     p = _wrongway_full(tmp_path, monkeypatch)
-    p.vision = _vision(FakeModels())
+    p.vision = _vision()
     p._insert(WW_ROW)
     monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: (_ for _ in ()).throw(RuntimeError(msg)))
     p._analyse("w-1700000000-1", "c1", {"camid": "c1", "title": "Cam A"}, FRAME, FRAME)
@@ -457,16 +412,16 @@ def test_wrongway_agent_error_pauses_and_stays_pending(tmp_path, monkeypatch, ms
 def test_helmet_reply_without_json_is_unclear_and_broken_json_raises(tmp_path, monkeypatch):
     p = _helmet_full(tmp_path, monkeypatch)
     p._insert(HELMET_ROW)
-    p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, "sorry, no answer", "gemini")
+    p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, "sorry, no answer", "qwen")
     r = p._row("h-1700000000-1")
     assert (r["verdict"], r["riders"]) == ("unclear", 0)
     with pytest.raises(ValueError):
-        p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, "{not json}", "gemini")
+        p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, "{not json}", "qwen")
 
 
 def test_wrongway_reply_without_json_is_unclear_and_broken_json_raises(tmp_path, monkeypatch):
     p = _wrongway_full(tmp_path, monkeypatch)
-    p.vision = _vision(FakeModels())
+    p.vision = _vision()
     p._insert(WW_ROW)
     monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: "sorry, no answer")
     p._analyse("w-1700000000-1", "c1", CAM, FRAME, FRAME)
@@ -550,7 +505,7 @@ def test_resume_once_one_bad_row_does_not_hold_up_the_older_ones(tmp_path):
         p._insert((rid, ts, "c1", "Cam A", "Dusit", "[1,2,3,4]", "pending", None, None, None, None, None, None))
         (tmp_path / f"{rid}.jpg").write_bytes(b"x")
     p.log = _Log()
-    p.provider = lambda: "claude"
+    p.provider = lambda: "qwen"
     p.agent_error = None
     p._budget = NS(allows=lambda t: True)
     p._switched_off = False
@@ -585,7 +540,7 @@ def test_empty_reply_about_one_picture_does_not_pause_the_agent(tmp_path, monkey
 
 def test_wrongway_reply_with_false_as_text_is_not_a_wrong_way(tmp_path, monkeypatch):
     p = _wrongway_full(tmp_path, monkeypatch)
-    p.vision = _vision(FakeModels())
+    p.vision = _vision()
     p._insert(WW_ROW)
     monkeypatch.setattr(p, "_ask", lambda jpeg, ctx: '{"wrong_way": "false", "confidence": 0.9}')
     p._analyse("w-1700000000-1", "c1", CAM, FRAME, FRAME)

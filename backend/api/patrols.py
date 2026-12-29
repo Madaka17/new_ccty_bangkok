@@ -38,7 +38,7 @@ def helmet_reanalyse_pending(agent: str = Query("cloud", pattern="^(cloud|local)
 
 @router.post("/api/helmet/{hid}/reanalyse")
 async def helmet_reanalyse(hid: str, agent: str = Query("cloud", pattern="^(cloud|local)$")):
-    """Run one capture through the cloud agent (Gemini/Claude) again."""
+    """Run one capture through the AI agent (Qwen) again."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, lambda: helmet.reanalyse(hid, agent))
 
