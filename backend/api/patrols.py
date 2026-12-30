@@ -42,6 +42,19 @@ async def helmet_reanalyse(hid: str, agent: str = Query("cloud", pattern="^(clou
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, lambda: helmet.reanalyse(hid, agent))
 
+@router.post("/api/helmet/{hid}/confirm")
+def helmet_confirm(hid: str, verdict: str = Query(..., pattern="^(no_helmet|helmet|unclear)$"),
+                   riders: int = Query(1, ge=1, le=20), no_helmet: int = Query(1, ge=1, le=20)):
+    """A person's verdict on a saved capture (the night worker sends it after its own review)."""
+    row = helmet.confirm(hid, verdict, riders, no_helmet)
+    if row == "gone":
+        raise HTTPException(404, "no capture")
+    if row == "recorded":
+        raise HTTPException(409, "already recorded as no helmet")
+    if row == "unfiled":
+        raise HTTPException(503, "the evidence could not be saved")
+    return {"ok": True, "item": row}
+
 @router.get("/api/helmet/{hid}/crop")
 def helmet_crop(hid: str):
     p = helmet.crop_path(hid)

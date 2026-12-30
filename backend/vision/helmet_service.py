@@ -106,6 +106,7 @@ class HelmetPatrol(Patrol):
     today_verdicts = ("helmet", "no_helmet", "unchecked")
     verdict_th = VERDICT_TH
     log = log
+    _confirm_lock = threading.RLock()   # check-then-write on one row: a person's verdict against the AI's, or two clicks
 
     @property
     def cache_dir(self):
@@ -196,7 +197,7 @@ class HelmetPatrol(Patrol):
             district    TEXT,
             box         TEXT,               -- [x1,y1,x2,y2] on the frame
             verdict     TEXT NOT NULL,      -- pending | suspect | helmet | no_helmet | unclear | unchecked | error
-            source      TEXT,               -- local | two-step | qwen | gemini | claude
+            source      TEXT,               -- local | two-step | qwen | gemini | claude | human (a person, see confirm)
             riders      INTEGER,
             no_helmet   INTEGER,
             confidence  REAL,
@@ -204,6 +205,15 @@ class HelmetPatrol(Patrol):
             archive     TEXT                -- evidence frame on the data drive when no_helmet
         )""",
                                   "CREATE INDEX IF NOT EXISTS helmet_checks_ts ON helmet_checks(ts)", self.lock)
+
+    def _by_person(self, hid):
+        return (self._row(hid) or {}).get("source") == "human"
+
+    def _update(self, rid, **fields):
+        """Every AI verdict is written here: one that comes in after a person's is dropped."""
+        with self._confirm_lock:
+            if fields.get("source") == "human" or not self._by_person(rid):
+                super()._update(rid, **fields)
 
     # ------------------------------------------------------------ paths
     @staticmethod
@@ -326,6 +336,8 @@ class HelmetPatrol(Patrol):
         """agent: auto (two-step if set, else the AI agent when budget allows) | cloud (the AI agent, forced) | local (helmet detector only)
         | check (two-step, also with YOLO off), the last three from reanalyse."""
         now = time.time()
+        if agent == "auto" and self._by_person(hid):
+            return
         if agent == "auto" and self._awaits_agent(hid):     # both local models already said no helmet: only the agent settles it
             if not self._switched_off:
                 self._ask_agent(hid, camid, cam, crop, marked, None, "auto", keep=True)
@@ -517,6 +529,37 @@ class HelmetPatrol(Patrol):
         else:
             self._update(hid, verdict="unclear", source=source, riders=riders, no_helmet=bad, confidence=round(conf, 2), note=note)
 
+    def confirm(self, hid, verdict, riders=1, no_helmet=1):
+        """A person's verdict on a saved capture. Returns the row, or "gone" (no capture or no crop), "recorded"
+        (evidence already filed as no helmet, and the person says otherwise: the evidence stays as it is) or
+        "unfiled" (the evidence could not be saved: nothing is recorded, ask again later)."""
+        with self._confirm_lock:
+            row = self._row(hid)
+            if not row:
+                return "gone"
+            if row["verdict"] == "no_helmet":
+                return row if verdict == "no_helmet" else "recorded"
+            if verdict == "no_helmet":
+                crop = self._read_crop(hid)
+                if crop is None:
+                    return "gone"
+                frame_p = self.frame_path(hid)
+                try:
+                    marked = cv2.imdecode(np.fromfile(frame_p, np.uint8), cv2.IMREAD_COLOR)
+                except (OSError, cv2.error):    # no frame, or an empty file
+                    marked = None
+                note = "คนยืนยันแล้วว่าไม่สวมหมวก"
+                archived = self._archive(hid, row["camid"], self._camera(row["camid"], row), crop,
+                                         crop if marked is None else marked, riders, no_helmet, 1.0, note)
+                if archived is None:
+                    return "unfiled"
+                self._update(hid, verdict="no_helmet", source="human", riders=riders, no_helmet=no_helmet,
+                             confidence=1.0, note=note, archive=archived)
+            else:
+                fields = {"no_helmet": 0} if verdict == "helmet" else {}
+                self._update(hid, verdict=verdict, source="human", note="คนตรวจแล้วว่าสวมหมวก" if verdict == "helmet" else "คนดูแล้วมองไม่ชัด", **fields)
+        return self._row(hid)
+
     def reanalyse(self, hid, agent="cloud"):
         """Second opinion on a saved capture from the page. Runs inline (a few seconds) and returns the row."""
         crop_p, frame_p = self.crop_path(hid), self.frame_path(hid)
@@ -531,6 +574,8 @@ class HelmetPatrol(Patrol):
             return {"ok": False, "error": "ไม่ได้ตั้งโมเดลตรวจหมวกในเครื่อง (HELMET_LLM_MODEL, HELMET_LLM2_MODEL)"}
         if agent not in ("local", "check") and not self.provider() and not (agent == "auto" and TWO_STEP):
             return {"ok": False, "error": "ไม่มีโมเดล AI (Qwen)"}
+        if agent != "auto" and row["source"] == "human":
+            self._store.update(hid, source=None)    # the operator asks for a new answer: let it replace the person's
         camid = row["camid"]
         cam = self._camera(camid, row)
         crop = cv2.imdecode(np.fromfile(crop_p, np.uint8), cv2.IMREAD_COLOR)
@@ -565,9 +610,12 @@ class HelmetPatrol(Patrol):
             self._update(hid, verdict="unchecked", note=reason)
 
     def _finish_no_helmet(self, hid, camid, cam, crop, marked, riders, bad, conf, note, source):
-        archived = self._archive(hid, camid, cam, crop, marked, riders, bad, conf, note)
-        self._update(hid, verdict="no_helmet", source=source, riders=riders, no_helmet=bad,
-                     confidence=round(conf, 2), note=note, archive=archived)
+        with self._confirm_lock:
+            if self._by_person(hid):
+                return      # no evidence against a person's verdict, and none twice
+            archived = self._archive(hid, camid, cam, crop, marked, riders, bad, conf, note)
+            self._update(hid, verdict="no_helmet", source=source, riders=riders, no_helmet=bad,
+                         confidence=round(conf, 2), note=note, archive=archived)
         log.info(f"NO HELMET at {cam.get('title') or camid} ({bad}/{riders}, {conf:.0%})" + (f" -> {archived}" if archived else ""))
 
     def _archive(self, hid, camid, cam, crop, marked, riders, bad, conf, note):
