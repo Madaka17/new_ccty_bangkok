@@ -14,8 +14,8 @@ from backend.core.log import get_logger
 
 log = get_logger("TLS")
 
-# Air4Thai sends a Sectigo chain for a Let's Encrypt YR1 leaf. YR1 is issued by Root YR, and Root YR is
-# cross-signed by ISRG Root X1 (which Linux trusts), so the bundle carries YR1 and Root YR.
+# Air4Thai sends a Sectigo chain for a Let's Encrypt leaf, issued by YR1 or YR2 (it changes at renewal). Both are
+# issued by Root YR, and Root YR is cross-signed by ISRG Root X1 (which Linux trusts), so the bundle carries all three.
 # udoncity.go.th sends only its leaf, issued by Certum DV TLS G2 R39 CA.
 EXTRA_CA_DIR = os.path.join(BASE_DIR, "config", "certs")
 _ctx = None
