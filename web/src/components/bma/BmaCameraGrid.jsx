@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getBmaSnapshotUrl } from '../../lib/api.js';
-import { distanceKm } from '../../lib/store.js';
+import { distanceKm } from '../../lib/geo.js';
 import { Card, Badge, Button, Segmented, Skeleton, EmptyState, Truncate, FOCUS } from '../dashboard/ui.jsx';
 import { agoText } from '../dashboard/format.js';
 import { levelOf } from './BmaOverview.jsx';
@@ -56,7 +56,7 @@ export default function BmaCameraGrid({ cameras, loading, filters, onFilters }) 
     else if (level !== 'all') list = list.filter((c) => c.level === level);
     if (sort === 'near' && pos) {
       return list
-        .map((c) => ({ ...c, _km: c.latitude && c.longitude ? distanceKm(pos, { lat: c.latitude, lng: c.longitude }) : Infinity }))
+        .map((c) => ({ ...c, _km: c.latitude && c.longitude ? distanceKm(pos.lat, pos.lng, c.latitude, c.longitude) : Infinity }))
         .sort((a, b) => a._km - b._km);
     }
     return [...list].sort((a, b) => {

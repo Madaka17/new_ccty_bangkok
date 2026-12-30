@@ -343,7 +343,7 @@ def test_candidate_on_a_static_scene_is_due_again(watch):
     # the second look must not be skipped because the picture matches the one already judged
     now = time.time()
     still = _street(seed=1)
-    jpeg = _hold(watch, "cam1", still, now)
+    _hold(watch, "cam1", still, now)
     watch._judged["cam1"] = fingerprint(still)
     watch._state["cam1"] = _candidate("flooded", int(now) - 100, int(now) - 400)
     assert watch._due() == ["cam1"]

@@ -222,7 +222,6 @@ function showToast(title, sub, ok=true){
   window.__toastTimer = setTimeout(()=>t.classList.remove('show'), 4500);
 }
 
-const LEVEL_BADGE = {1:'good',2:'info',3:'watch',4:'warn',5:'critical',6:'extreme'};
 function levelPillStyle(lv){
   const map = {1:['var(--status-good-soft)','var(--ok-text)'],2:['var(--status-info-soft)','var(--status-info)'],
     3:['var(--status-watch-soft)','var(--status-watch)'],4:['var(--status-warn-soft)','var(--status-warn)'],

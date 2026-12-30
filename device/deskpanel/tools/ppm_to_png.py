@@ -47,7 +47,7 @@ def main():
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "cat_preview.ppm")
     dst = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "cat_preview.png")
     sheet = read_ppm(src)
-    grid_w, grid_h = COLS * CELL, BLOCKS * ROWS_PER_BLOCK * CELL
+    grid_w = COLS * CELL
 
     s = SCALE
     block_h = ROWS_PER_BLOCK * CELL * s

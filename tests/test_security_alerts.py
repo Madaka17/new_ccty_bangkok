@@ -101,7 +101,7 @@ def test_cooldown_is_per_rule(tmp_path):
     a, clock, s = mk(tmp_path)
     a.observe(ssh("accepted"))
     for _ in range(100):
-        out = a.observe(web())
+        a.observe(web())
     assert len(s.sent) == 2
 
 

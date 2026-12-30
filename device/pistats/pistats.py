@@ -28,7 +28,6 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from desk import (
-    CONTAINERS,
     MAX_PC_BODY,
     MAX_USAGE_BODY,
     SITES,

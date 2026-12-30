@@ -1,5 +1,4 @@
 """Old view rows are pruned, but the all-time visitor total and the counting-since date do not change."""
-import sqlite3
 import time
 
 from backend.core.telemetry_service import Telemetry

@@ -60,7 +60,6 @@ def main():
         e, E, i, I, spd = ep[-1]
         e, E, i, I = int(e), int(E), int(i), int(I)
         pct = 100.0 * ((e - 1) + i / max(1, I)) / E
-        elapsed = time.time() - t0
         bar = '#' * int(pct / 2.5) + '-' * (40 - int(pct / 2.5))
         mapping = f'  mAP50 {float(mp[-1][2]):.3f}' if mp else ''
         print(f'\r[{bar}] {pct:5.1f}%  epoch {e}/{E}  batch {i}/{I}  {spd or ""}{mapping}   ', end='')

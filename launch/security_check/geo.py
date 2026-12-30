@@ -1,6 +1,6 @@
 """Offline IP -> country and world-map helpers. No IP ever leaves this machine.
 
-Data lives in GEO_DIR (default <repo>/local/geo, override with env BKK_GEO_DIR):
+Data lives in the geo folder (default <repo>/local/geo, override with env BKK_GEO_DIR):
   dbip-country-lite-YYYY-MM.csv.gz  (DB-IP.com, CC BY 4.0)
   land-110m.json                    (Natural Earth, TopoJSON)
   countries.json                    (mledoze/countries)
@@ -19,7 +19,6 @@ import urllib.request
 from datetime import date
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GEO_DIR = os.environ.get("BKK_GEO_DIR") or os.path.join(ROOT, "local", "geo")  # default at import; _dir() re-reads env
 DBIP_URL = "https://download.db-ip.com/free/dbip-country-lite-{ym}.csv.gz"
 
 
@@ -216,7 +215,7 @@ def land_path(width=1000, height=500):
 
 
 def update(out=print):
-    """Download the newest DB-IP Lite country file into GEO_DIR, then delete older ones."""
+    """Download the newest DB-IP Lite country file into the geo folder, then delete older ones."""
     d = _dir()
     os.makedirs(d, exist_ok=True)
     today = date.today()

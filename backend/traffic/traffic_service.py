@@ -560,12 +560,9 @@ class TrafficService:
         out.sort(key=lambda x: x[0])
         return [dict(c, distance_km=round(d, 2)) for d, c in out]
 
-    def get_roads(self, query=None, limit=50):
+    def get_roads(self, limit=50):
         with self.lock:
             roads = list(self.summary.get("roads", []))
-        if query:
-            q = query.strip().lower()
-            roads = [r for r in roads if q in r["name"].lower()]
         return roads[:limit]
 
     def find_roads_in_text(self, text, limit=6):

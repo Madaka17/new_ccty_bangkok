@@ -1,5 +1,4 @@
 """BKK Monitor on the Raspberry Pi (Linux): no Windows-only imports, systemd instead of marker files and sc.exe."""
-import importlib
 import os
 import subprocess
 import sys

@@ -1,6 +1,5 @@
 """Longdo incident history: the 24 h list keeps events that the 20-item feed page no longer shows, and survives a restart."""
 import json
-import threading
 import time
 
 from backend.vision import incident_service as inc

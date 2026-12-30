@@ -423,8 +423,6 @@ code.kbd{font-family:var(--font-mono);background:var(--surface-3);border:1px sol
 .login-card .sub{font-size:16px;color:var(--ink-muted);}
 .login-card input{background:var(--surface-2);border:1px solid var(--border-strong);color:var(--ink-primary);padding:11px 12px;border-radius:var(--radius-s);font-size:18px;font-family:inherit;width:100%;}
 .login-error{font-size:15.5px;color:var(--crit-text);min-height:16px;}
-.login-demo{font-size:14px;color:var(--ink-faint);border-top:1px solid var(--border);padding-top:12px;}
-.login-demo code{font-family:var(--font-mono);background:var(--surface-2);padding:1px 5px;border-radius:4px;}
 .conn-banner{display:none;background:var(--status-critical-soft);color:var(--crit-text);font-size:15.5px;padding:8px 20px;text-align:center;}
 .conn-banner.show{display:block;}
 .critical-ack-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;background:var(--status-extreme);color:#fff;font-size:17px;font-weight:600;padding:10px 20px;animation:quakeMarkerBlink 1.4s ease-in-out infinite;}

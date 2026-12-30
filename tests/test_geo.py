@@ -8,7 +8,7 @@ import pytest
 
 from backend.core.geo import flat_km, haversine_km
 from backend.traffic import flood_route, near_traffic
-from backend.water import river_roads, north_route, water_service as ws
+from backend.water import north_route, water_service as ws
 
 # (lat, lng) pairs around Bangkok and Chiang Mai
 PAIRS = [
@@ -42,11 +42,6 @@ def _ref_road_service(lat1, lon1, lat2, lon2):
     dlat = (lat2 - lat1) * 111.0
     dlon = (lon2 - lon1) * 111.0 * math.cos(math.radians((lat1 + lat2) / 2))
     return math.hypot(dlat, dlon)
-
-
-def _ref_river_roads(a, b):
-    cos = math.cos(math.radians((a[0] + b[0]) / 2))
-    return math.hypot((a[1] - b[1]) * 111.32 * cos, (a[0] - b[0]) * 110.57)
 
 
 def _ref_north_route(a, b):
@@ -99,11 +94,6 @@ def test_guidance_matches_flat_defaults(p1, p2):
 @pytest.mark.parametrize("p1, p2", PAIRS)
 def test_road_service_matches_flat_111(p1, p2):
     _close(flat_km(*p1, *p2, km_per_deg_lat=111.0, km_per_deg_lng=111.0), _ref_road_service(*p1, *p2))
-
-
-@pytest.mark.parametrize("p1, p2", PAIRS)
-def test_river_roads_wrapper_matches_old(p1, p2):
-    _close(river_roads._km(p1, p2), _ref_river_roads(p1, p2))
 
 
 @pytest.mark.parametrize("p1, p2", PAIRS)

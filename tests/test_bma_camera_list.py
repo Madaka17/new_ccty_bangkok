@@ -2,7 +2,6 @@
 import json
 import sqlite3
 
-import pytest
 
 from backend.bma import bma_service
 from backend.bma.bma_camera_list import (

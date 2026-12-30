@@ -1,7 +1,6 @@
 """Server paths, file names and error text reach only trusted callers (the operator's network or the admin token)."""
 import importlib
 import inspect
-import os
 import queue
 import sys
 import time

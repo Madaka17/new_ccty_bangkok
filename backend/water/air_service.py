@@ -11,12 +11,12 @@ Sources, both official and keyless:
 failing never blanks the other.
 """
 import json
-import math
 import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from backend.core import thai_regions
+from backend.core.geo import haversine_km
 from backend.core.log import get_logger
 from backend.core.tls import extra_ca_context
 
@@ -142,17 +142,9 @@ def _load_airbkk(now):
     return items
 
 
-def _metres(lat1, lon1, lat2, lon2):
-    """Great-circle distance in metres between two points."""
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lon2 - lon1)
-    h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * 6371000 * math.asin(math.sqrt(h))
-
-
 def _is_bma_twin(lat, lon, bma_items):
     """True when a PCD station sits within BMA_TWIN_M of a BMA station: the same site, counted once."""
-    return any(_metres(lat, lon, b["lat"], b["lng"]) <= BMA_TWIN_M for b in bma_items or [])
+    return any(haversine_km(lat, lon, b["lat"], b["lng"]) * 1000 <= BMA_TWIN_M for b in bma_items or [])
 
 
 def _hourly(ids, now):

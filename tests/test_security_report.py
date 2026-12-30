@@ -106,7 +106,6 @@ def test_parse_host_output_denied():
 
 
 def test_main_test_target_trusted_origin(monkeypatch, tmp_path):
-    seen = {}
     def fake_web(url, self_check_token=None):
         return {"headers": {}, "status": {"/openapi.json": (200, "application/json", "{}")}}
     monkeypatch.setattr(collect, "web_checks", fake_web)
@@ -162,7 +161,7 @@ def test_report_shows_self_check_line():
 def test_host_script_finds_ufw_outside_path():
     # ssh without a login shell has no /usr/sbin in PATH; ufw lives there on Debian
     from launch.security_check import collect
-    import base64, inspect
+    import inspect
     src = inspect.getsource(collect)
     assert "/usr/sbin/ufw" in src
 

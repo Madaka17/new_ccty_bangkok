@@ -1,5 +1,5 @@
 """
-Water level outlook for one ThaiWater gauge (/api/water/forecast/{station}): the last days of readings, HII's official
+Water level outlook for one ThaiWater gauge: the last days of readings, HII's official
 7-day forecast where there is one, and a small local model (tide harmonics + trend, or a rain recession for gated
 canals) for the next 48 h. Moved out of water_service.py (Oct 2026).
 """

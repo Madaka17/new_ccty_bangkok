@@ -272,7 +272,7 @@ def test_line_held_until_owners_known(tmp_path):
     assert any(m["type"] == "alert" for m in out)     # page still alerts
     assert sent == []                                  # LINE held
     st.set_owners(["203.0.113.7"])
-    st2 = st.ingest(ssh("5.5.5.5", "accepted"))
+    st.ingest(ssh("5.5.5.5", "accepted"))
     assert len(sent) == 1
 
 

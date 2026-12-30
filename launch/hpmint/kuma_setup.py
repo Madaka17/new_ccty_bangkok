@@ -8,7 +8,6 @@ from /srv/bkk/secrets/ntfy-topic. Writes push URLs to an env file.
 Never prints push tokens or credentials.
 """
 import argparse
-import json
 import os
 import sys
 
@@ -18,7 +17,6 @@ NTFY_SERVER = "https://ntfy.sh"
 NTFY_NAME = "ntfy BKK"
 NTFY_TOPIC_FILE = "/srv/bkk/secrets/ntfy-topic"
 PUSH_ENV_HP = "/srv/bkk/secrets/kuma-push.env"
-PUSH_ENV_PC_NAME = "kuma-push.env"
 
 # Production runs on the Acer (192.168.1.129). The "Pi ..." names stay: monitors are matched by name.
 # Keys: name, type, url or host, interval, notify, plus optional extras.
@@ -68,21 +66,6 @@ def write_env_file(path, values):
             f.write(f"{key}={value}\n")
     if os.name != "nt":
         os.chmod(path, 0o600)
-
-
-def ntfy_has_title(poll_text, name):
-    """True if any ntfy JSON message title mentions the monitor name."""
-    for line in poll_text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if msg.get("event") == "message" and name in str(msg.get("title", "")):
-            return True
-    return False
 
 
 def main(argv=None):

@@ -1,5 +1,4 @@
 """Tests for kuma_setup.py pure logic (no network, no Kuma server)."""
-import json
 import os
 import stat
 import sys
@@ -80,16 +79,6 @@ class PushEnvTests(unittest.TestCase):
             if os.name != "nt":
                 mode = stat.S_IMODE(os.stat(path).st_mode)
                 self.assertEqual(mode, 0o600)
-
-
-class NtfyCheckTests(unittest.TestCase):
-    def test_finds_monitor_name_in_poll_output(self):
-        lines = "\n".join([
-            json.dumps({"event": "message", "title": "[Down] PC AI worker"}),
-            json.dumps({"event": "keepalive"}),
-        ])
-        self.assertTrue(ks.ntfy_has_title(lines, "PC AI worker"))
-        self.assertFalse(ks.ntfy_has_title(lines, "Pi production"))
 
 
 if __name__ == "__main__":

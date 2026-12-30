@@ -1,7 +1,5 @@
 """The flood watch asks its own model (FLOOD_CAM_LLM_*); only a dead connection falls back to the default endpoint."""
-import time
 
-import numpy as np
 import pytest
 import requests
 

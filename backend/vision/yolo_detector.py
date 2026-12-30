@@ -64,7 +64,6 @@ class VehicleDetectorYOLO11x:
             model_path = resolve_model_path('yolo26x.pt')
         self.target_fps = target_fps
         self.conf_threshold = conf_threshold
-        self.frame_interval = 1.0 / target_fps  # 0.10s for 10 FPS
         # Live picture: this much video is held before the first picture (AI_LIVE_BUFFER_S), so HLS bursts play evenly
         self.buffer_s = float(os.getenv('AI_LIVE_BUFFER_S', '6'))
         self.vehicle_log = vehicle_log
@@ -532,7 +531,6 @@ class VehicleDetectorYOLO11x:
 
     def set_target_fps(self, fps):
         self.target_fps = max(1.0, min(self.MAX_FPS, float(fps)))
-        self.frame_interval = 1.0 / self.target_fps
         self.latest_stats['target_fps'] = self.target_fps
         log.info(f"Target FPS updated to {self.target_fps}")
 
