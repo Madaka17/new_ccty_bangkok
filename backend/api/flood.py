@@ -131,11 +131,6 @@ def flood_notices():
     """Plain-Thai notice per flooded road: what, where, when, what to do (VEHICLE_RULES), source and time."""
     return flood_roads.notices()
 
-@router.get("/api/flood/roads")
-def flood_roads_list(limit: int = Query(60, ge=1, le=300)):
-    """Worst station per road, so the page can list which roads have standing water."""
-    return flood_roads.roads(limit=limit)
-
 @router.get("/api/flood/longdo")
 def flood_longdo(hours: int = Query(None, ge=1, le=48), national: bool = False):
     """Flooded-road reports from the Longdo Traffic event feed (type 6; iTIC / FM91 relays), newest first.

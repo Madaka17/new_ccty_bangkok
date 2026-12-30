@@ -2,7 +2,6 @@
 Traffic: the city summary, areas, road events and risk, guidance, tiles, accident statistics (RSC) and
 the analytics page.
 """
-import json
 import os
 import time
 from datetime import datetime
@@ -137,11 +136,6 @@ def events_team_remove(event_id: str):
         return JSONResponse(status_code=404, content={"error": "unknown event"})
     return {"ok": True}
 
-@router.get("/api/district/list")
-def district_list():
-    """The 50 Bangkok districts, sorted (the names the district page accepts)."""
-    return {"districts": district_view.DISTRICTS}
-
 @router.get("/api/district/{name}")
 def district_page(name: str, request: Request):
     """One Bangkok district at a glance (district_view.py). The name may come with or without the เขต prefix."""
@@ -168,10 +162,6 @@ def roads_risk(level: str = Query(None, pattern="^(high|medium|low|none)$"), pro
                q: str = Query(None), measured: bool = Query(None), limit: int = Query(200, ge=1, le=2000)):
     """Every named road with the rain, canal level and road-sensor water around it, scored and ranked."""
     return road_risk.status(level=level, province=province, q=q, measured=measured, limit=limit)
-
-@router.get("/api/traffic/roads")
-def traffic_roads(q: str = Query(None), limit: int = Query(50, ge=1, le=500)):
-    return {"items": traffic.get_roads(q, limit)}
 
 @router.get("/api/traffic/road_cameras")
 def traffic_road_cameras(name: str = Query(...), max_km: float = Query(0.25, ge=0.05, le=2.0)):
@@ -213,24 +203,6 @@ def base_tile(z: int, x: int, y: int):
         return Response(status_code=204)
     return Response(content=data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
-@router.get("/api/rsc/summary")
-def rsc_summary():
-    """Bangkok accident stats (today / YTD / by vehicle / by hour / by district) joined with BMA camera load."""
-    try:
-        return rsc_service.get_summary()
-    except Exception as e:
-        return JSONResponse(status_code=503, content={"error": str(e)})
-
-@router.get("/api/rsc/camera_risk")
-def rsc_camera_risk(limit: int = Query(None, ge=1, le=600), district: str = Query(None)):
-    """BMA cameras ranked by accident points within RADIUS_M (current + previous year)."""
-    return rsc_service.get_camera_risk(limit=limit, district=district)
-
-@router.get("/api/rsc/points")
-def rsc_points(camid: str = Query(None), lat: float = Query(None), lon: float = Query(None), radius: int = Query(None, ge=50, le=3000), limit: int = Query(500, ge=1, le=5000)):
-    """Accident points near one camera (victim identity removed)."""
-    return rsc_service.get_points(camid=camid, cameras=bma_scanner.cameras, radius_m=radius, lat=lat, lon=lon, limit=limit)
-
 @router.post("/api/rsc/rebuild")
 def rsc_rebuild(force: bool = Query(False)):
     """Re-fetch accident points from Thai RSC and rescore every camera (background)."""
@@ -242,14 +214,3 @@ def analytics_summary(request: Request, refresh: bool = Query(False)):
     if refresh:
         return analytics_service.get_summary(force=True)
     return cached_json(request, ("analytics/summary",), analytics_service.get_summary)
-
-@router.get("/api/analytics/export")
-def analytics_export(format: str = Query("json", pattern="^(json|csv)$"),
-                     section: str = Query("traffic", pattern="^(traffic|flood|density|accidents|visitors)$")):
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    if format == "csv":
-        return Response(content=analytics_service.export_csv(section), media_type="text/csv; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="analytics-{section}-{stamp}.csv"'})
-    body = json.dumps(analytics_service.get_summary(), ensure_ascii=False, indent=1)
-    return Response(content=body, media_type="application/json; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="analytics-{stamp}.json"'})

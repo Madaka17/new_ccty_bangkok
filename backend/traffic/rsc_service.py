@@ -536,32 +536,13 @@ def risk_status():
         }
 
 
-def get_camera_risk(limit=None, district=None):
+def get_camera_risk(limit=None):
     with _risk_lock:
         rows = list(_risk["cameras"])
         status = risk_status()
-    if district:
-        rows = [r for r in rows if r.get("district") == district]
     if limit:
         rows = rows[:limit]
     return {"status": status, "items": rows}
-
-
-def get_points(camid=None, cameras=None, radius_m=None, lat=None, lon=None, limit=2000):
-    """Stripped points near a camera (or an explicit lat/lon), newest first. For map popups."""
-    radius_m = radius_m or RADIUS_M
-    if camid is not None and cameras:
-        cam = next((c for c in cameras if str(c.get("camid")) == str(camid)), None)
-        if cam:
-            lat, lon = cam.get("latitude"), cam.get("longitude")
-    with _risk_lock:
-        pts = _risk["points"]
-    if lat is None or lon is None:
-        out = pts
-    else:
-        out = [p for p in pts if not p.get("coarse") and haversine_km(lat, lon, p["lat"], p["lon"], radius_km=6371.0) * 1000 <= radius_m]
-    out = sorted(out, key=lambda p: p.get("date") or "", reverse=True)[:limit]
-    return {"total": len(out), "radius_m": radius_m, "items": out}
 
 
 def usable_points():

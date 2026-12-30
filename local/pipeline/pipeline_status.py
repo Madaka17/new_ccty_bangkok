@@ -183,7 +183,6 @@ def get_training_info():
     latest_run = run_dirs[-1]
     csv_file = os.path.join(latest_run, 'results.csv')
     best_pt = os.path.join(latest_run, 'weights', 'best.pt')
-    last_pt = os.path.join(latest_run, 'weights', 'last.pt')
     has_best = os.path.exists(best_pt)
 
     if not os.path.exists(csv_file):
@@ -422,11 +421,11 @@ def render_dashboard(is_watch=False, interval=1):
         lines.append(f"  [●] AI Server:    ONLINE (PID {procs.get('server.py', '-')}) · {server['fps']} FPS · กล้อง: {server['title']}")
         lines.append(f"                    ตรวจจับสด: รถยนต์ {server['cars']} | มอเตอร์ไซค์ {server['motorcycles']} (รวม {server['total']} คัน)")
     else:
-        lines.append(f"  [○] AI Server:    OFFLINE (อาจหยุดชั่วคราวเพื่อเทรนโมเดล)")
+        lines.append("  [○] AI Server:    OFFLINE (อาจหยุดชั่วคราวเพื่อเทรนโมเดล)")
 
     active_procs = [f"{k} (PID {v})" for k, v in procs.items() if k != 'server.py']
     lines.append(f"  โปรเซสที่รันอยู่: {', '.join(active_procs) if active_procs else 'ไม่มีสคริปต์ pipeline ทำงานอยู่'}")
-    lines.append(f"  🌐 ลิงก์ออนไลน์:  https://bkksmartstreet.com (Cloudflare Tunnel)")
+    lines.append("  🌐 ลิงก์ออนไลน์:  https://bkksmartstreet.com (Cloudflare Tunnel)")
 
     # Section 4: Live Activity Log
     if pipeline_meta['logs']:

@@ -7,10 +7,11 @@ def _common_names(ctx):
 
 
 def test_context_holds_bundled_intermediates():
-    # Air4Thai sends a Sectigo chain for a Let's Encrypt YR1 leaf. Linux needs YR1 and Root YR
+    # Air4Thai sends a Sectigo chain for a Let's Encrypt YR1 or YR2 leaf. Linux needs both and Root YR
     # (cross-signed by ISRG Root X1) bundled, next to the Certum intermediate.
     names = _common_names(tls.extra_ca_context())
     assert "YR1" in names
+    assert "YR2" in names
     assert "Root YR" in names
     assert "Certum DV TLS G2 R39 CA" in names
 
@@ -54,7 +55,6 @@ def test_opencv_ca_file_holds_system_and_bundled_certs(tmp_path):
 
 
 def test_use_opencv_ca_sets_ssl_cert_file_on_linux_only(monkeypatch):
-    import os
     monkeypatch.setattr(tls, "opencv_ca_file", lambda: "/tmp/x/ca.pem")
     env = {}
     assert tls.use_opencv_ca("win32", env) is None and env == {}

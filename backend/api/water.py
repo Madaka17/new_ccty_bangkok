@@ -9,11 +9,9 @@ from backend.core.response_cache import cached_json
 from backend.core.log import get_logger
 from backend.services import incidents, north_route, province_flood, user_reports
 from backend.traffic.area_traffic import area_traffic
-from backend.traffic.traffic_service import traffic
-from backend.water import north_flow, river_roads, water_service
+from backend.water import north_flow, water_service
 from backend.water.flood_feeds import hdms_floods, js100_floods, traffy_reports
 from backend.water.flood_service import flood_roads
-from backend.water.water_forecast import get_forecast
 
 router = APIRouter()
 
@@ -202,14 +200,6 @@ def build_water_map():
         out["dams"] = dams
     return {**out, "roads": roads}
 
-@router.get("/api/water/forecast")
-def water_forecast(station: int = Query(..., ge=1)):
-    """Observed + official (HII) or local tidal-harmonic outlook for one telemetry station."""
-    try:
-        return get_forecast(station)
-    except Exception as e:
-        return JSONResponse(status_code=503, content={"error": str(e)})
-
 @router.get("/api/water/north")
 def water_north():
     """Northern rivers to the Central Plain: RID gauges' discharge now, the routed 4-day outlook down to
@@ -224,14 +214,6 @@ def water_north_route():
     """เส้นทางน้ำเหนือ tab: each gauge's and province's water for today and the next 7 days (routed, then a
     trend), the river course between the gauges for the 3D map, and the AI's read: see north_route.py."""
     return north_route.status()
-
-@router.get("/api/water/north/nonthaburi")
-def water_north_nonthaburi():
-    """Nonthaburi roads beside the Chao Phraya and the chance the river tops its bank next to them in 7 days."""
-    try:
-        return river_roads.get(traffic)
-    except Exception as e:
-        return JSONResponse(status_code=503, content={"error": str(e)})
 
 @router.get("/api/water/bma_events")
 def water_bma_events(kind: str = Query(None), hours: int = Query(24, ge=1, le=168), limit: int = Query(60, ge=1, le=200)):

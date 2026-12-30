@@ -4,7 +4,7 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { Skeleton } from './dashboard/ui.jsx';
 import ViewSwitch from './ViewSwitch.jsx';
-import { distanceKm } from '../lib/store.js';
+import { distanceKm } from '../lib/geo.js';
 import CamTile, { kindOf } from './cameras/Tiles.jsx';
 import useFlood from './cameras/useFlood.js';
 import useDownCameras from './cameras/useDownCameras.js';
@@ -102,7 +102,7 @@ export default function CameraWall({
     if (filter === 'near' && userPos) {
       out = out
         .filter((c) => c.latitude && c.longitude)
-        .map((c) => ({ ...c, _km: distanceKm(userPos, { lat: c.latitude, lng: c.longitude }) }))
+        .map((c) => ({ ...c, _km: distanceKm(userPos.lat, userPos.lng, c.latitude, c.longitude) }))
         .sort((a, b) => a._km - b._km);
     }
     return out;

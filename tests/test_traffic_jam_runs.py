@@ -1,6 +1,5 @@
 """Jam runs (continuous red stretches) and BMA camera verdicts for the avoid-roads list. Pure functions only."""
 import threading
-import time
 
 from backend.traffic.traffic_service import (
     CAM_ROAD_KM, JAM_MIN_RUN_KM, RoadIndex, TrafficService, red_runs, camera_verdict,

@@ -1,65 +1,14 @@
-// Distance calculation using Haversine formula (km)
-export function haversineDistance(lat1, lon1, lat2, lon2) {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return 999;
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+import { distanceKm } from './geo.js';
 
-// Extract stations that are at overflow (>100%) or high alert (80%+)
-export function getRiskWaterStations(waterSummary) {
-  if (!waterSummary) return [];
-  const stations = [];
-
-  // Rivers
-  (waterSummary.river || []).forEach((r) => {
-    if ((r.level === 'overflow' || r.level === 'high') && r.lat && r.lng) {
-      stations.push({
-        id: r.id,
-        name: r.name,
-        type: 'river',
-        river: r.river,
-        district: r.district,
-        province: r.province,
-        storagePct: r.storage_pct,
-        level: r.level, // 'overflow' or 'high'
-        diffText: r.diff_text,
-        lat: r.lat,
-        lng: r.lng,
-      });
-    }
-  });
-
-  // Canals
-  (waterSummary.canals || []).forEach((c) => {
-    if ((c.level === 'overflow' || c.level === 'high') && c.lat && c.lng) {
-      stations.push({
-        id: c.id,
-        name: c.name,
-        type: 'canal',
-        district: c.district,
-        province: c.province,
-        storagePct: c.storage_pct,
-        level: c.level,
-        lat: c.lat,
-        lng: c.lng,
-      });
-    }
-  });
-
-  return stations;
+// River and canal stations at overflow (>100%) or high alert (80%+)
+function getRiskWaterStations(waterSummary) {
+  return [...(waterSummary?.river || []), ...(waterSummary?.canals || [])]
+    .filter((s) => (s.level === 'overflow' || s.level === 'high') && s.lat && s.lng)
+    .map((s) => ({ name: s.name, district: s.district, storagePct: s.storage_pct, level: s.level, lat: s.lat, lng: s.lng }));
 }
 
 // Match camera to nearest high-risk water station or critical flood hotspot
-export function matchCameraFloodRisk(cam, riskStations) {
+function matchCameraFloodRisk(cam, riskStations) {
   if (!riskStations || !riskStations.length) return null;
 
   const lat = cam.latitude || cam.lat;
@@ -71,7 +20,8 @@ export function matchCameraFloodRisk(cam, riskStations) {
 
   for (const st of riskStations) {
     if (!st.lat || !st.lng) continue;
-    const d = haversineDistance(lat, lng, st.lat, st.lng);
+    // A camera without coordinates is 999 km from every station
+    const d = !lat || !lng ? 999 : distanceKm(lat, lng, st.lat, st.lng);
     const maxRange = st.level === 'overflow' ? 3.6 : 2.4;
 
     if (d <= maxRange) {
@@ -120,19 +70,12 @@ export function matchCameraFloodRisk(cam, riskStations) {
 
   const isOverflow = closest.level === 'overflow';
   return {
-    isRisk: true,
     level: closest.level, // 'overflow' | 'high'
     isOverflow,
     stationName: closest.name,
-    stationType: closest.type === 'canal' ? 'คลอง' : 'แม่น้ำ',
-    district: closest.district,
     storagePct: Math.round(closest.storagePct || 0),
     distanceKm: Math.round(minDistance * 10) / 10,
     badgeText: isOverflow ? '🌊 น้ำล้นตลิ่ง' : '⚠️ น้ำสูง เฝ้าระวัง',
-    label: isOverflow
-      ? `เสี่ยงน้ำล้นตลิ่ง (${closest.name} ${Math.round(closest.storagePct || 0)}%)`
-      : `เฝ้าระวังระดับน้ำสูง (${closest.name} ${Math.round(closest.storagePct || 0)}%)`,
-    tagColor: isOverflow ? 'red' : 'amber',
   };
 }
 

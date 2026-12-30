@@ -6,7 +6,6 @@ import pytest
 pytest.importorskip("msvcrt")
 
 import importlib.util
-import threading
 from pathlib import Path
 
 _PATH = Path(__file__).resolve().parents[1] / "launch" / "test" / "pi_bionic_tunnel.py"

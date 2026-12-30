@@ -7,8 +7,6 @@ Every number is derived from data other services already hold; nothing here fetc
 the internet. Speed tiers are a proxy from Longdo colour classes (no km/h feed exists).
 Flood prediction and countermeasures are deterministic rules, documented next to the code.
 """
-import csv
-import io
 import threading
 import time
 from collections import Counter, defaultdict
@@ -344,7 +342,7 @@ def _visitor_section():
     return {"ready": True, **telemetry.stats()}
 
 
-# ---------------------------------------------------------------- summary + export
+# ---------------------------------------------------------------- summary
 def _build():
     return {
         "generated_at": int(time.time()),
@@ -375,26 +373,3 @@ def get_summary(force=False):
         with _lock:
             _cache.update(ts=time.time(), data=data)
     return data
-
-
-def export_csv(section):
-    """Flat rows for the one section; the JSON export carries the full nested summary."""
-    s = get_summary().get(section) or {}
-    rows = {
-        "traffic": lambda: [{"rank": i + 1, "road": r["name"], "length_km": r["length_km"], "red_km": r["red_km"], "flow": r["flow"],
-                             "level": r["level"], "major": r["major"], "cause": r["cause_text"]} for i, r in enumerate(s.get("top5", []))],
-        "flood": lambda: [{"zone": p["zone"], "areas": p["areas"], "watch": p["watch"], "hour": h["h"], "at": h["at"], "rain_mm": h["mm"],
-                           "cum_mm": h["cum_mm"], "score": h["score"], "level": h["level"]} for p in s.get("prediction", []) for h in p["hours"]],
-        "density": lambda: [{"tier": t["label"], "speed": t["speed"], "roads": t["roads"], "road_pct": t["road_pct"], "km": t["km"], "km_pct": t["km_pct"]}
-                            for t in s.get("tiers", [])],
-        "accidents": lambda: [{"rank": i + 1, "place": b["place"], "district": b["district"], "road_type": b["road_type"], "cases": b["cases"],
-                               "dead": b["dead"], "injured": b["injured"], "priority": b["priority"], "lat": b["lat"], "lon": b["lon"],
-                               "measures": " | ".join(b["measures"])} for i, b in enumerate(s.get("black_spots", []))],
-        "visitors": lambda: [{"hour": h, "views_7d": n} for h, n in enumerate(s.get("hours", []))],
-    }.get(section, lambda: [])()
-    buf = io.StringIO()
-    if rows:
-        w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
-        w.writeheader()
-        w.writerows(rows)
-    return "﻿" + buf.getvalue()

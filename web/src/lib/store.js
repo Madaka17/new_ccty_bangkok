@@ -48,16 +48,6 @@ export function useActiveCameras() {
   return { active: list, toggle, remove, clear, addMany };
 }
 
-export function distanceKm(a, b) {
-  const R = 6371;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLon = ((b.lng - a.lng) * Math.PI) / 180;
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(s));
-}
-
 // Province is a label, not a status: one neutral tone for every province
 const NEUTRAL_TONE = 'bg-slate-100 text-slate-600 border border-slate-200';
 export const PROVINCE_TONE = {

@@ -33,7 +33,7 @@ jobs:
           cache: pip
       # CPU torch: the tests never touch the GPU, and the CUDA wheels are several GB
       - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r requirements.txt -c constraints.txt shapely
+      - run: pip install -r requirements.txt -c constraints.txt
       - run: python -m pytest -q tests
 
   enviro:

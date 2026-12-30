@@ -4,7 +4,6 @@ import os
 import sqlite3
 from datetime import datetime
 
-import pytest
 
 from backend.bma import bma_archive
 from backend.bma.bma_archive import CycleArchiver, _period_dt

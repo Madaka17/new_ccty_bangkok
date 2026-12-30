@@ -3,7 +3,6 @@
 The router is imported with a stub backend.services (the real one loads YOLO and starts camera threads)."""
 import importlib
 import sys
-import tempfile
 import threading
 import time
 import types

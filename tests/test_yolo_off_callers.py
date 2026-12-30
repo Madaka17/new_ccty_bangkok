@@ -1,6 +1,5 @@
 """While YOLO is off: no cloud calls from the helmet patrol, check_now says so, live frames stay plain."""
 import numpy as np
-import pytest
 import ultralytics
 
 from backend.vision import helmet_service, wrongway_service

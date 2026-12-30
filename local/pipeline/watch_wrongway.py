@@ -18,7 +18,6 @@ sys.stdout.reconfigure(line_buffering=True, encoding='utf-8')
 LOCAL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATUS = os.path.join(LOCAL_DIR, 'logs', 'wrongway_status.json')
 TRAIN_LOG = os.path.join(LOCAL_DIR, 'logs', 'train_wrongway_det.log')
-COLLECT_LOG = os.path.join(LOCAL_DIR, 'logs', 'collect_wrongway.log')
 
 EPOCH_RE = re.compile(r'^\s*(\d+)/(\d+)\s+\S+G\s.*?(\d+)/(\d+)\s+(\S+it/s|\S+s/it)?', re.M)
 MAP_RE = re.compile(r'^\s+all\s+\d+\s+\d+\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)', re.M)

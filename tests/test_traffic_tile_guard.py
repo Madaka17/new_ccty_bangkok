@@ -1,6 +1,5 @@
 """A bad answer for a traffic tile never replaces a good cached one, and a refresh that reads no roads keeps the last summary."""
 import gzip
-import os
 
 import mapbox_vector_tile
 import pytest

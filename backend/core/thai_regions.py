@@ -20,7 +20,6 @@ import urllib.request
 from backend.core.instance import DATA_DIR
 
 NORTH, ISAN, CENTRAL, EAST, WEST, SOUTH = "ภาคเหนือ", "ภาคอีสาน", "ภาคกลาง", "ภาคตะวันออก", "ภาคตะวันตก", "ภาคใต้"
-REGIONS = [NORTH, ISAN, CENTRAL, EAST, WEST, SOUTH]
 BANGKOK = "กรุงเทพมหานคร"
 
 PROVINCES = {
