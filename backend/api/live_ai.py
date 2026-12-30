@@ -26,7 +26,7 @@ _slots = StreamSlots(int(os.getenv("AI_STREAM_MAX", "12")), int(os.getenv("AI_ST
 @router.get("/api/ai/yolo")
 def yolo_status():
     """YOLO on/off (launch\\yolo_switch.bat): saved state, which models are on the GPU, VRAM in use."""
-    return yolo.status()
+    return {**yolo.status(), "moto_model": detector.moto_status()}
 
 
 @router.post("/api/ai/yolo")

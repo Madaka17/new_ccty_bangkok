@@ -37,7 +37,7 @@ llm = local_llm.chat_client
 
 REPLY_TOKENS = 1200
 HISTORY_KEEP = 6            # past messages sent with the question
-HISTORY_CHARS = 800         # per past message
+HISTORY_CHARS = 800         # per past message; the newest message is sent whole
 
 SYSTEM_PROMPT = """คุณคือ "ผู้ช่วยอัจฉริยะ" ของแอป BKK StreetSmart ตอบได้ทั่วประเทศไทย 77 จังหวัด
 
@@ -163,7 +163,7 @@ def build_context(traffic, question, camera_stats=None, water=None, extra=None, 
         order = pick_topics(question, sec) if topics is None else topics
     lines = list(sec["base"])
     seen = set(lines)
-    budget = (max_chars or 10 ** 9) - sum(len(x) + 1 for x in lines)
+    budget = (10 ** 9 if max_chars is None else max_chars) - sum(len(x) + 1 for x in lines)
     for k in order:
         if not sec.get(k) or budget <= 0:
             continue
@@ -213,15 +213,16 @@ def chat(traffic, messages, camera_stats=None, water=None, extra=None, router=No
     `extra` holds optional sources: incidents, bma_events, bma_analytics, rsc, camera_risk, air, guidance, ...
     `router` (flood_route.FloodRouter) plans route questions; `location` is the user's {lat, lng} if shared."""
     question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
-    history = [{"role": m["role"], "content": m["content"][:HISTORY_CHARS]}
-               for m in messages[-HISTORY_KEEP:] if m.get("content")]
+    recent = [m for m in messages[-HISTORY_KEEP:] if m.get("content")]
+    history = [{"role": m["role"], "content": m["content"] if i == len(recent) - 1 else m["content"][:HISTORY_CHARS]}
+               for i, m in enumerate(recent)]
     if not history or history[-1]["role"] != "user":
         history.append({"role": "user", "content": question or "สรุปสภาพจราจรตอนนี้"})
     asked = history[-1]["content"]
 
     extra = dict(extra or {})
     route = None
-    if router and wants_route(asked):
+    if router and len(asked) <= HISTORY_CHARS and wants_route(asked):   # longer: a pasted text, not a trip
         plan = plan_route(router, history, location)
         if plan and plan.get("ask"):
             return {"reply": plan["ask"], "mode": "local" if llm.enabled() else "offline",

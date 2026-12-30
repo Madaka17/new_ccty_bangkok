@@ -1,4 +1,4 @@
-from backend.water.national_forecast import build_provinces, filling, wet
+from backend.water.national_forecast import build_provinces, checked_risk, filling, wet
 
 
 def dam(name, pct, net, normal=265.0, basin="ping", province="เชียงใหม่"):
@@ -47,3 +47,18 @@ def test_full_dam_with_heavy_rain_counts():
     assert wet_p["days"][0]["index"] < 50
     assert wet_p["days"][1]["index"] >= 70
     assert dry["days"][1]["index"] < 50
+
+
+def test_model_risk_more_than_one_step_away_is_replaced():
+    assert checked_risk("normal", "critical") == "critical"
+    assert checked_risk("critical", "normal") == "normal"
+
+
+def test_model_risk_one_step_away_is_kept():
+    assert checked_risk("flood", "critical") == "flood"
+
+
+def test_missing_or_unknown_model_risk_is_the_computed_level():
+    assert checked_risk("", "watch") == "watch"
+    assert checked_risk(None, "watch") == "watch"
+    assert checked_risk("severe", "flood") == "flood"

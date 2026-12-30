@@ -201,6 +201,17 @@ class VehicleDetectorYOLO11x:
     def models_loaded(self):
         return self.model is not None
 
+    def moto_status(self):
+        """State of the moto model for the status page: off (no path), on (loaded), missing (no weights file: the
+        main model alone counts motorcycles) or not_loaded."""
+        path = self.moto_model_path
+        if not path:
+            return {"file": None, "state": "off"}
+        name = os.path.basename(path)
+        if self.moto_model is not None:
+            return {"file": name, "state": "on"}
+        return {"file": name, "state": "not_loaded" if weights_available(path) else "missing"}
+
     def _init_fonts(self):
         chosen = thai_font()
 
@@ -218,8 +229,8 @@ class VehicleDetectorYOLO11x:
 
     # Inference resolution (640 native resolution prevents GPU overload and TDR timeout)
     IMGSZ = int(os.getenv('AI_IMGSZ', '640'))
-    # Per-class minimum confidence. Low floor for motorcycles/bicycles to catch distant riders; 0.22 for cars/trucks
-    CLASS_CONF = {PERSON_CLASS: 0.15, 1: 0.08, 2: 0.22, 3: 0.08, 5: 0.22, 7: 0.22}
+    # Per-class minimum confidence. Bicycles (1) and motorcycles (3) have no entry: they use the base threshold. 0.22 for cars/trucks
+    CLASS_CONF = {PERSON_CLASS: 0.15, 2: 0.22, 5: 0.22, 7: 0.22}
 
     # Tiled inference: the frame is split into a 2x2 grid of overlapping crops, each run at
     # TILE_IMGSZ, and the boxes are merged with class-aware NMS.

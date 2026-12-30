@@ -259,3 +259,30 @@ def test_the_model_is_not_asked_about_data_that_is_still_loading(monkeypatch):
     assert ask("แปลคำว่า hello") == "คำตอบจากโมเดล"
     assert ask("ตอนนี้ถนนไหนรถติดที่สุด", traffic=_Traffic()) == "คำตอบจากโมเดล"
     assert ask("น้ำท่วมกรุงเทพตรงไหนบ้าง", water=WATER) == "คำตอบจากโมเดล"
+
+
+def test_long_question_reaches_model_whole_and_only_old_messages_are_cut(monkeypatch):
+    sent = []
+    monkeypatch.setattr(cs.llm, "model", "qwen")
+    monkeypatch.setattr(cs.llm, "chat", lambda messages, **kw: sent.append(messages) or "ตอบแล้ว")
+    old, question = "ฝน" * 750, "แปล" * 375    # 1,500 characters each
+    cs.chat(_Traffic(), [{"role": "user", "content": old}, {"role": "assistant", "content": "ตอบ"},
+                         {"role": "user", "content": question}], water=WATER)
+    prompt = sent[0]
+    assert prompt[1]["content"] == old[:800]
+    assert question in prompt[-1]["content"]
+
+
+def test_long_pasted_text_is_not_planned_as_a_trip(monkeypatch):
+    monkeypatch.setattr(cs.llm, "model", "qwen")
+    monkeypatch.setattr(cs.llm, "chat", lambda messages, **kw: "คำแปล")
+    monkeypatch.setattr(cs, "plan_route", lambda *a: {"ask": "หาไม่เจอ"})
+    text = "แปลข้อความนี้: เขาเดินทางจากบ้านไปทะเล " + "แล้วก็เล่าเรื่อง" * 60
+    assert cs.chat(_Traffic(), [{"role": "user", "content": text}], water=WATER, router=object())["reply"] == "คำแปล"
+    assert cs.chat(_Traffic(), [{"role": "user", "content": "จากบ้านไปทะเล"}], water=WATER, router=object())["reply"] == "หาไม่เจอ"
+
+
+def test_no_room_left_means_no_topic_data_not_all_of_it():
+    none = cs.build_context(_Traffic(), "ฝุ่นเป็นยังไง", water=WATER, extra={"air": AIR}, max_chars=0)
+    assert "PM2.5" not in none
+    assert "PM2.5" in cs.build_context(_Traffic(), "ฝุ่นเป็นยังไง", water=WATER, extra={"air": AIR})

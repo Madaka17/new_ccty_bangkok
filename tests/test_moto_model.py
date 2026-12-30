@@ -440,3 +440,25 @@ def test_unload_clears_the_live_model(models, live):
     assert d.live_model is live
     d.unload_models()
     assert d.live_model is None
+
+
+def test_moto_status_off_when_no_path(models):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=None)
+    assert d.moto_status() == {"file": None, "state": "off"}
+
+
+def test_moto_status_on_when_loaded(models):
+    moto_file, _ = models
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=moto_file)
+    assert d.moto_status() == {"file": "moto.pt", "state": "on"}
+
+
+def test_moto_status_missing_when_weights_are_not_there(models, tmp_path):
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", moto_model_path=str(tmp_path / "uvh26_yolo11x.pt"))
+    assert d.moto_status() == {"file": "uvh26_yolo11x.pt", "state": "missing"}
+
+
+def test_moto_status_not_loaded_when_weights_are_there_but_not_loaded(models):
+    moto_file, _ = models
+    d = yolo_detector.VehicleDetectorYOLO11x(model_path="yolo26x.pt", load_models=False, moto_model_path=moto_file)
+    assert d.moto_status() == {"file": "moto.pt", "state": "not_loaded"}

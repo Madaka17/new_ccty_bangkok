@@ -31,6 +31,7 @@ import os
 import queue
 import threading
 import time
+from collections import deque
 
 import cv2
 import numpy as np
@@ -59,6 +60,7 @@ HEADING_TH = {"toward": "วิ่งเข้าหากล้อง", "away":
 GRID_COLS, GRID_ROWS = 12, 9
 HEADING_MIN_VOTES = int(os.getenv("WRONGWAY_MIN_VOTES", "40"))   # detections a cell needs before it judges
 HEADING_MIN_AGREE = 0.85
+RELEARN_VEHICLES = 10             # vehicles against a cell's heading before the camera counts as moved (camera turned)
 FIELD_SAVE_EVERY = 120.0
 DET_IMGSZ = 640
 VOTE_CONF = 0.5                   # detections that teach the field
@@ -109,6 +111,8 @@ class HeadingField:
     def __init__(self, camid):
         self.camid = camid
         self.votes = np.zeros((GRID_ROWS, GRID_COLS, 4), dtype=np.float64)
+        self.against = np.zeros((GRID_ROWS, GRID_COLS), dtype=np.float64)   # not saved: vehicles against the cell's heading
+        self.against_boxes = deque(maxlen=3)   # boxes against on each of the last passes: a parked car votes once
         self.dirty = False
         self.last_save = time.time()
         self.load()
@@ -143,6 +147,23 @@ class HeadingField:
         r, c = self.cell(x, y, w, h)
         self.votes[r, c, heading] += weight
         self.dirty = True
+
+    def vote(self, x, y, w, h, agrees):
+        """A vehicle agrees with or goes against the learned heading of its cell. RELEARN_VEHICLES against in one
+        cell: the camera has moved, the whole field is forgotten. Returns True when it was reset."""
+        r, c = self.cell(x, y, w, h)
+        if agrees:
+            self.against[r, c] = max(0.0, self.against[r, c] - 1)
+            return False
+        self.against[r, c] += 1
+        if self.against[r, c] < RELEARN_VEHICLES:
+            return False
+        self.votes[:] = 0
+        self.against[:] = 0
+        self.dirty = True
+        log.info(f"{self.camid}: {RELEARN_VEHICLES} vehicles against the learned heading in one cell, "
+                 "the camera seems to have moved: relearning")
+        return True
 
     def known(self, x, y, w, h):
         """Dominant heading of the cell under (x, y), or None while it is learning / mixed."""
@@ -402,6 +423,10 @@ class WrongWayPatrol(Patrol):
         self.frames_seen += 1
         fl = self.field(camid)
         cands = []
+        prev_against = [b for boxes_ in fl.against_boxes for b in boxes_]
+        now_against = []
+        fl.against_boxes.append(now_against)
+        relearned = False
         for group, head, conf, x1, y1, x2, y2 in dets:
             bh = y2 - y1
             fx, fy = (x1 + x2) / 2.0, float(y2)
@@ -409,12 +434,23 @@ class WrongWayPatrol(Patrol):
             if conf >= vote_conf and (known is None or known == head):
                 # against-flow vehicles must not teach the field once the cell is known
                 fl.add(fx, fy, w, h, head)
-            if known is None or conf < cand_conf or bh < MIN_BOX_H or head != OPPOSITE[known]:
-                continue
-            # straddling a lane of its own heading (divided road, lane split at the cell edge): not a candidate
-            if any(fl.known(px, fy, w, h) == head for px in (x1, x2)):
+            # straddling a lane of its own heading (divided road, lane split at the cell edge): not against anything
+            straddles = known is not None and head != known and any(fl.known(px, fy, w, h) == head for px in (x1, x2))
+            if conf >= vote_conf and known is not None and not straddles:
+                box = (x1, y1, x2, y2)
+                if head != known:
+                    now_against.append(box)
+                # a parked car is seen on every pass: its box votes against once, not on each pass
+                if head == known or not any(iou(box, pb) >= 0.5 for pb in prev_against):
+                    if fl.vote(fx, fy, w, h, agrees=head == known):
+                        relearned = True
+                        break
+            if known is None or conf < cand_conf or bh < MIN_BOX_H or head != OPPOSITE[known] or straddles:
                 continue
             cands.append((conf, group, head, known, (x1, y1, x2, y2)))
+        if relearned:
+            fl.save(force=True)
+            return []          # no candidates from a map that was just thrown away
         fl.save()
         if not cands:
             return []

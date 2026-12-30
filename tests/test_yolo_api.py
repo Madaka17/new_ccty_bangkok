@@ -82,3 +82,12 @@ def test_post_is_operator_only():
         return {"ok": True}
 
     assert TestClient(app).post("/api/ai/yolo", json={"enabled": False}).status_code == 403
+
+
+def test_get_reports_the_moto_model_state(setup, monkeypatch):
+    client, _ = setup
+    module = importlib.import_module("backend.api.live_ai")
+    monkeypatch.setattr(module, "detector", types.SimpleNamespace(moto_status=lambda: {"file": "uvh26_yolo11x.pt", "state": "missing"}))
+    body = client.get("/api/ai/yolo").json()
+    assert body["moto_model"] == {"file": "uvh26_yolo11x.pt", "state": "missing"}
+    assert body["enabled"] is True

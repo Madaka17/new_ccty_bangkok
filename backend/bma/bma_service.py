@@ -47,10 +47,10 @@ def _label_font(size):
     return ImageFont.truetype(path, size) if path else ImageFont.load_default()
 
 
-def save_raw_frame(camid, jpeg):
-    """Keep a camera's newest plain frame: written whole, then swapped in, so a reader never gets half.
+def save_raw_frame(camid, jpeg, folder=None):
+    """Keep a camera's newest frame in `folder` (default RAW_DIR): written whole, then swapped in, so a reader never gets half.
     Best effort: while a page reads the old one Windows refuses the swap, and the next frame tries again."""
-    path = os.path.join(RAW_DIR, f"{camid}.jpg")
+    path = os.path.join(folder or RAW_DIR, f"{camid}.jpg")
     tmp = f"{path}.{threading.get_ident()}.tmp"
     try:
         with open(tmp, "wb") as f:
@@ -477,8 +477,9 @@ class BmaScanner:
                 # Draw annotated image
                 annotated = self._annotate_snapshot(img, dets, cam, cars, motos, trucks, total, level)
                 # Save annotated snapshot to cache
-                out_path = os.path.join(CACHE_DIR, f"{camid}.jpg")
-                cv2.imwrite(out_path, annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                ok, buf = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                if ok:
+                    save_raw_frame(camid, buf.tobytes(), CACHE_DIR)   # best effort: a failed swap must not stop the count
 
                 # Update database
                 self.db.update_camera_count(

@@ -13,6 +13,7 @@
   - แสดงตัวเลขดิจิทัลนับแยกตามประเภทแบบสดๆ
   - ประเมินสถานะการจราจร: `🟢 คล่องตัว` / `🟡 ปานกลาง` / `🔴 หนาแน่น`
   - รองรับการเปิดดูกล้อง CCTV ใดก็ได้จาก `config/cameras_bkk.json` (34 ตัว) และกล้อง กทม. ทุกตัว
+- **โมเดลมอไซ/จักรยาน**: `uvh26_yolo11x.pt` (ตั้งด้วย `AI_MOTO_MODEL`) ไม่ได้ดาวน์โหลดเอง ต้องคัดลอกมือจาก `weights/` ของเครื่องที่รันอยู่ เหมือนไฟล์ `.pt` อื่น ถ้าไม่มีไฟล์ มอไซ/จักรยานนับจากโมเดลหลักอย่างเดียว และคนที่ยืนนิ่งอาจถูกนับเป็นมอไซ (`launch\yolo_status.bat` เตือนเมื่อไฟล์หาย) ตั้ง `AI_MOTO_MODEL=` ว่างใน `.env` เพื่อปิดโมเดลนี้
 - **เปลี่ยนโมเดลได้ผ่าน `.env`**: `AI_MODEL=yolo26x.pt` (YOLO26x: mAP 57.5 vs YOLO11x 54.7, NMS-free, เร็วกว่าเล็กน้อย — ทดสอบบน RTX 3080 FP16 ได้ ~36 ms/เฟรม) ไฟล์ `.pt` ดาวน์โหลดอัตโนมัติถ้ายังไม่มี
 - **ติดตั้ง PyTorch แบบ CUDA** (ถ้า `torch.cuda.is_available()` เป็น False ระบบจะตกไปใช้ CPU ช้ากว่า ~30 เท่า):
 
@@ -66,6 +67,8 @@ BMA_SCAN_WORKERS=5
 BMA_SCAN_INTERVAL=120
 # กล้อง AI ที่ผู้ชมเปิดเพิ่มได้พร้อมกัน นอกจากกล้องหลัก: จำลอง GPU 36 ms/เฟรม รับได้ 2 ขณะสแกน กทม. (ถ้าเปิด AI_MOTO_MODEL รับได้น้อยกว่านี้)
 AI_LIVE_MAX_STREAMS=2
+# โมเดลมอไซ/จักรยาน (ค่าเริ่มต้น uvh26_yolo11x.pt ใน weights/, ต้องคัดลอกเอง; ว่าง = ปิด)
+# AI_MOTO_MODEL=uvh26_yolo11x.pt
 # (ไม่บังคับ) เครื่อง Mac ที่รันภาพกล้องสด: URL, โทเค็น, ชื่อโมเดล (ค่าเริ่มต้น yolo26m.pt ใน weights/); ไม่ตั้ง = ใช้เครื่องหลัก
 # AI_LIVE_WORKER_URL=http://192.168.1.50:8100
 # AI_LIVE_WORKER_TOKEN=
@@ -121,7 +124,7 @@ BMA_DATA_DIR=E:\data smartstreet
 เปิดใช้อัตโนมัติ ไม่ต้องตั้งค่าเพิ่ม:
 
 - **endpoint ควบคุม** (POST/PUT/DELETE เช่น เปลี่ยนกล้อง, ตั้ง FPS, สแกน BMA, ลบผลตรวจ) ใช้ได้เฉพาะ localhost / LAN / tailnet (ผู้เข้าชมผ่าน Cloudflare นับเป็นคนนอกเสมอ) หรือส่ง header `X-Admin-Token` ให้ตรงกับ `ADMIN_TOKEN` ใน `.env` — คนนอกได้ `403`
-- **`/api/chat`** (ใช้โมเดล Qwen ซึ่งอาจเป็น gateway ที่คิดเงินตามการเรียก) จำกัดต่อ IP ค่าเริ่มต้น 6 ครั้ง/นาที, 60 ครั้ง/วัน, body ไม่เกิน 8000 bytes — เกินได้ `429` / `413` · จำกัดนี้กันไม่ให้คนนอกใช้งบ (budget) ของโมเดลหมด
+- **`/api/chat`** (ใช้โมเดล Qwen ซึ่งอาจเป็น gateway ที่คิดเงินตามการเรียก) จำกัดต่อ IP ค่าเริ่มต้น 6 ครั้ง/นาที, 60 ครั้ง/วัน, body ไม่เกิน 24000 bytes — เกินได้ `429` / `413` · จำกัดนี้กันไม่ให้คนนอกใช้งบ (budget) ของโมเดลหมด
 - request ทั่วไปจากคนนอกจำกัด 600 ครั้ง/นาที ต่อ IP
 - **กันดึง API** (คนนอกเท่านั้น): `/api/` ตอบเฉพาะคำขอที่เบราว์เซอร์ส่งจากหน้าเว็บนี้ (`Sec-Fetch-Site: same-origin`) **และ**มี cookie `bkk_s` ที่ server เซ็นให้ตอนเปิดหน้าเว็บ (HMAC ของเวลา, key อยู่ที่ `instances\<ชื่อ>\cache\session_secret`, HttpOnly, SameSite=Strict, Secure เมื่อมาทาง Cloudflare, อายุ 12 ชม. ต่ออายุเองทุก 1 ชม. ระหว่างหน้าเว็บเปิดอยู่) — สคริปต์ที่ปลอม header แต่ไม่ได้เปิดหน้าเว็บได้ `403` · หน้าเว็บที่เปิดค้างไว้ตั้งแต่ก่อน deploy ต้อง reload หนึ่งครั้ง · `robots.txt` ห้ามบอตทั้งเว็บ · ปิดได้ด้วย `API_BROWSER_ONLY=0` / `API_SESSION=0` · กันได้แค่ระดับหนึ่ง: คนที่ตั้งใจจริงยังเปิดหน้าเว็บแล้วเก็บ cookie ไปใช้ได้ ชั้นที่แรงกว่านี้คือ Bot Fight Mode / WAF rate limit ของ Cloudflare
 
@@ -131,7 +134,7 @@ BMA_DATA_DIR=E:\data smartstreet
 ADMIN_TOKEN=รหัสลับสำหรับสั่งงานจากข้างนอก
 CHAT_RATE_PER_MIN=6
 CHAT_RATE_PER_DAY=60
-CHAT_MAX_BODY=8000
+CHAT_MAX_BODY=24000
 GENERAL_RATE_PER_MIN=600
 API_BROWSER_ONLY=1
 API_SESSION=1
@@ -225,7 +228,7 @@ API_SESSION=1
 ├── web/  (src/ = ซอร์ส React)    ← 🌐 หน้าเว็บ (build ลง instances\<ชื่อ>\dist)
 ├── tests/                        ← pytest
 ├── requirements.txt, .env        ← config (.env ห้าม commit)
-├── weights/            ← 🌐 โมเดล yolo26x.pt (+ yolo26l/m), *_bkk.pt, helmet_*.pt, wrongway_*.pt ใช้ร่วมทั้งสองเซิร์ฟเวอร์ (gitignore, ต้องคัดลอกเอง; ไฟล์เก่าที่ root ยังหาเจอ)
+├── weights/            ← 🌐 โมเดล yolo26x.pt (+ yolo26l/m), uvh26_yolo11x.pt (มอไซ/จักรยาน), *_bkk.pt, helmet_*.pt, wrongway_*.pt ใช้ร่วมทั้งสองเซิร์ฟเวอร์ (gitignore, ต้องคัดลอกเอง; ไฟล์เก่าที่ root ยังหาเจอ)
 │
 └── local/                                            ← 💻 ใช้ในเครื่องเท่านั้น
     ├── pipeline/   สคริปต์เก็บภาพ/label/เทรน + .bat/.sh ทั้งหมด (pipeline.bat, collect.bat, status.bat, watch_training.bat ...)

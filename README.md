@@ -144,6 +144,11 @@ The AI model files (`*.pt`) are not on GitHub because they are too large. The ve
 `yolo26x.pt` downloads itself on the first start; the helmet and wrong-way models have to be trained or
 requested from the maintainers.
 
+The motorcycle and bicycle model `uvh26_yolo11x.pt` (`AI_MOTO_MODEL`) is not downloaded either. Copy it by hand
+from `weights/` on the machine that runs it now, like the other `.pt` files. Without it, motorcycles are counted by
+the main model alone, and a standing person can be counted as a motorcycle; `launch\yolo_status.bat` warns about
+it. To turn the second model off on purpose, set `AI_MOTO_MODEL=` (empty) in `.env`.
+
 ---
 
 ## Troubleshooting

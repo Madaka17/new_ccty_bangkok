@@ -273,6 +273,12 @@ class RiskAgent:
                 except Exception as e:  # noqa: BLE001 - server off, bad JSON, context too small
                     err = f"{local_llm.default.model}: {str(e)[:160]}"
                     log.warning(f"model failed: {e}")
+                    with self.lock:
+                        keep = bool(self.result and self.result.get("source") == "local" and sig == self.sig)
+                        if keep:    # a model outage must not replace the good report of the same layers
+                            self.error = err
+                    if keep:
+                        return self.status()
             if report is None:
                 report = self._rules(stats)
             result = {"report": report, "stats": stats, "source": source,
@@ -294,17 +300,24 @@ class RiskAgent:
         with self.lock:
             return {**(self.result or {}), "running": self.running, "error": self.error}
 
+    def _wait(self):
+        """Seconds until the next timed run: 10 minutes after a failed model call, else the daily timer."""
+        if local_llm.default.enabled() and (self.error or (self.result or {}).get("source") != "local"):
+            return 600
+        # Counted from the saved report, not from the start: the server restarts more often than once
+        # a day, and a timer that starts over at each restart left the report days old
+        age = time.time() - ((self.result or {}).get("generated_at") or 0)
+        return max(600, AGENT_SECONDS - age)
+
     def _loop(self):
-        self.run()    # returns at once when the layers and report are unchanged
+        force = False    # the first run returns at once when the layers and report are unchanged
         while True:
-            # Counted from the saved report, not from the start: the server restarts more often than once
-            # a day, and a timer that starts over at each restart left the report days old
-            age = time.time() - ((self.result or {}).get("generated_at") or 0)
-            time.sleep(max(600, AGENT_SECONDS - age))
             try:
-                self.run(force=True)
+                self.run(force=force)
             except Exception as e:  # noqa: BLE001 - keep the timer alive
                 log.warning(f"run failed: {e}")
+            force = True
+            time.sleep(self._wait())
 
     def start(self):
         threading.Thread(target=self._loop, daemon=True, name="RiskAgent").start()

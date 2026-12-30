@@ -34,6 +34,7 @@ from collections import defaultdict
 import cv2
 import numpy as np
 
+from backend.core import local_llm
 from backend.core.hourly_budget import HourlyBudget
 from backend.core.instance import DEFAULT_BMA_DATA_DIR
 from backend.core.instance import model_path  # weights/ first, then the project root
@@ -53,6 +54,7 @@ GRID_COLS, GRID_ROWS = 12, 9
 FLOW_MIN_COUNT = 60          # motion samples a cell needs before its direction counts
 FLOW_MIN_AGREE = 0.6         # |mean unit vector| (1 = every vehicle went the same way)
 FLOW_SAVE_EVERY = 120.0      # seconds between flow-field saves
+RELEARN_VEHICLES = 10        # vehicles against a cell's flow before the camera counts as moved (camera turned)
 WRONG_WAY_COS = -0.5         # path direction vs cell direction: below this = against traffic
 WRONG_WAY_MIN_DIST = 2.0     # box-heights travelled against the flow
 WRONG_WAY_MIN_S = 1.5        # seconds of against-flow motion
@@ -98,6 +100,7 @@ class FlowField:
         self.camid = camid
         self.sum = np.zeros((GRID_ROWS, GRID_COLS, 2), dtype=np.float64)
         self.count = np.zeros((GRID_ROWS, GRID_COLS), dtype=np.float64)
+        self.against = np.zeros((GRID_ROWS, GRID_COLS), dtype=np.float64)   # not saved: vehicles against the cell's flow
         self.dirty = False
         self.last_save = time.time()
         self.load()
@@ -134,6 +137,24 @@ class FlowField:
         self.sum[r, c] += (ux * weight, uy * weight)
         self.count[r, c] += weight
         self.dirty = True
+
+    def vote(self, x, y, w, h, agrees):
+        """A vehicle agrees with or goes against the learned flow of its cell. RELEARN_VEHICLES against in one
+        cell: the camera has moved, the whole field is forgotten. Returns True when it was reset."""
+        r, c = self.cell(x, y, w, h)
+        if agrees:
+            self.against[r, c] = max(0.0, self.against[r, c] - 1)
+            return False
+        self.against[r, c] += 1
+        if self.against[r, c] < RELEARN_VEHICLES:
+            return False
+        self.sum[:] = 0
+        self.count[:] = 0
+        self.against[:] = 0
+        self.dirty = True
+        log.info(f"{self.camid}: {RELEARN_VEHICLES} vehicles against the learned flow in one cell, "
+                 "the camera seems to have moved: relearning")
+        return True
 
     def direction(self, x, y, w, h):
         """(ux, uy) of the known flow at this point, or None while the cell is still learning."""
@@ -380,6 +401,15 @@ class ViolationMonitor:
                     # against-flow motion must not teach the field
                     if cos > 0:
                         flow.add(cx, cy, w, h, ux, uy)
+                    # a vehicle votes once per cell; a cos between WRONG_WAY_COS and 0 votes for neither
+                    cell = flow.cell(cx, cy, w, h)
+                    if (cos < WRONG_WAY_COS or cos >= 0) and cell not in st.setdefault("voted", set()):
+                        st["voted"].add(cell)   # every cell, not only the last: a box shaking on a border votes once
+                        if flow.vote(cx, cy, w, h, agrees=cos >= WRONG_WAY_COS):
+                            for s in states.values():   # the runs measured against the old flow are void
+                                s["against_s"] = s["against_d"] = 0.0
+                                s["against_n"] = 0
+                            continue
                 else:
                     flow.add(cx, cy, w, h, ux, uy)
                 if (st["kind"] is None and st["against_s"] >= WRONG_WAY_MIN_S and st["against_d"] >= WRONG_WAY_MIN_DIST
@@ -495,7 +525,7 @@ class ViolationMonitor:
         try:
             text = self._ask(jpeg, f"Camera: {title}. Crop of one motorcycle from the live feed.")
             start, end = text.find("{"), text.rfind("}")
-            v = json.loads(text[start:end + 1]) if start >= 0 and end > start else None
+            v = local_llm.json_object(text) if start >= 0 and end > start else None
             if not v:
                 return
             riders, bad, conf = int(v.get("riders", 0)), int(v.get("no_helmet", 0)), float(v.get("confidence", 0))
