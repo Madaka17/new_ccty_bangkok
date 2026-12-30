@@ -524,7 +524,7 @@ class HelmetPatrol(Patrol):
         log.info(f"{source} · {cam.get('title') or camid}: riders {riders}, no helmet {bad}, conf {conf:.2f}")
         if bad > 0 and conf >= HELMET_MIN_CONF:
             self._finish_no_helmet(hid, camid, cam, crop, marked, riders, bad, conf, note, source)
-        elif conf >= 0.5 and riders > 0:
+        elif conf >= 0.5 and riders > 0 and bad == 0:
             self._update(hid, verdict="helmet", source=source, riders=riders, no_helmet=bad, confidence=round(conf, 2), note=note)
         else:
             self._update(hid, verdict="unclear", source=source, riders=riders, no_helmet=bad, confidence=round(conf, 2), note=note)

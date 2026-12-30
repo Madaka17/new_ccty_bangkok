@@ -266,7 +266,7 @@ class IncidentManager:
                    f"{cand['moving_pct']}% of other vehicles moving, {cand['total']} vehicles visible.")
         text = self.client.look(SYSTEM_PROMPT, jpeg, context, max_tokens=300, timeout=60)
         start, end = text.find('{'), text.rfind('}')
-        return json.loads(text[start:end + 1]) if start >= 0 and end > start else None
+        return local_llm.json_object(text) if start >= 0 and end > start else None
 
     def _open(self, camid, title, cand, jpeg, verdict):
         cam = self.cameras_by_id().get(camid, {})
@@ -293,6 +293,15 @@ class IncidentManager:
             self.vehicle_log.clear_incident(inc['id'])
             log.info(f"cleared at {inc['title']}")
 
+    def _drop_stale(self, now=None):
+        """Clear camera incidents nobody has seen for MAX_ACTIVE: observe() only runs on watched cameras."""
+        now = time.time() if now is None else now
+        with self.lock:
+            stale = [camid for camid, inc in self.camera_incidents.items()
+                     if now - inc.get('last_seen', inc['ts']) > self.MAX_ACTIVE]
+        for camid in stale:
+            self._clear(camid)
+
     def snapshot_path(self, incident_id):
         try:   # the id comes from the URL: it must not be a path
             name = safe_id(incident_id)
@@ -304,6 +313,10 @@ class IncidentManager:
     # ---------------------------------------------------------------- Longdo feed
     def _feed_loop(self):
         while True:
+            try:
+                self._drop_stale()
+            except Exception as e:
+                log.info(f"stale camera incidents: {e}")
             try:
                 self._refresh_feed()
             except Exception as e:

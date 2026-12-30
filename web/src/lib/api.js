@@ -483,12 +483,23 @@ export async function fetchBmaDriveDStatus() {
 
 // ---------------------------------------------------------------- Assistant, site analytics, visitors, news
 
+// Mirrors HISTORY_KEEP and HISTORY_CHARS in backend/agents/chat_service.py: the server reads the last 6 messages
+// and cuts each older one to 800 characters, so the page sends no more than that (the body limit is 24000 bytes).
+const CHAT_KEEP = 6;
+const CHAT_CHARS = 800;
+
+export function trimChat(messages) {
+  const recent = messages.slice(-CHAT_KEEP);
+  return recent.map((m, i) => (i === recent.length - 1 ? m : { ...m, content: m.content.slice(0, CHAT_CHARS) }));
+}
+
 // `location` ({lat, lng}, optional) is where the person is, for "how do I get to ..." with no start
 export async function sendChat(messages, location = null) {
+  const sent = trimChat(messages);
   const res = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(location ? { messages, location } : { messages }),
+    body: JSON.stringify(location ? { messages: sent, location } : { messages: sent }),
   });
   if (res.status === 429) throw new Error('rate_limited');
   if (res.status === 413) throw new Error('too_long');

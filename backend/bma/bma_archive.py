@@ -152,9 +152,10 @@ class CycleArchiver:
             conn.close()
 
     def _meta(self, key):
-        with self.db.lock:
-            conn = self._conn()
+        conn = self._conn()   # read only, no db.lock (WAL), as in _road_day_rows
+        try:
             row = conn.execute("SELECT value FROM bma_meta WHERE key = ?", (key,)).fetchone()
+        finally:
             conn.close()
         return row[0] if row else None
 
@@ -177,11 +178,12 @@ class CycleArchiver:
         return (local // self.cycle_seconds + 1) * self.cycle_seconds - offset
 
     def status(self, trusted=False):
-        with self.db.lock:
-            conn = self._conn()
+        conn = self._conn()   # read only, no db.lock (WAL), as in _road_day_rows
+        try:
             row = conn.execute("SELECT COALESCE(SUM(acc_total),0), COALESCE(SUM(acc_cars),0), COALESCE(SUM(acc_motorcycles),0), "
                                "COALESCE(SUM(acc_trucks),0), COALESCE(MAX(acc_scans),0), COUNT(*) FROM bma_latest").fetchone()
             cycles = conn.execute("SELECT COUNT(DISTINCT cycle_end) FROM bma_cycles").fetchone()[0]
+        finally:
             conn.close()
         out = {
             "data_dir": self.data_dir,
@@ -300,11 +302,13 @@ class CycleArchiver:
         return written
 
     def _road_day_rows(self, where, args):
-        with self.db.lock:
-            conn = self._conn()
+        # No db.lock: the database is in WAL mode, so this read does not block the scanner's writes
+        conn = self._conn()
+        try:
             rows = conn.execute(f"""
                 SELECT date, road, COUNT(DISTINCT camid), SUM(scans), SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total)
                 FROM bma_cycles WHERE {where} GROUP BY date, road ORDER BY date, SUM(total) DESC""", args).fetchall()
+        finally:
             conn.close()
         return [[d, road, n, sc, c, m, t, tot, round(tot / max(1, sc), 2)] for d, road, n, sc, c, m, t, tot in rows]
 
@@ -325,11 +329,12 @@ class CycleArchiver:
         self._write_rows(os.path.join(self.data_dir, "monthly", f"{month_s}.csv"), ROAD_DAY_HEADER,
                          self._road_day_rows("month = ?", (month_s,)))
         for period, fname in (("date", "summary_daily.csv"), ("week", "summary_weekly.csv"), ("month", "summary_monthly.csv")):
-            with self.db.lock:
-                conn = self._conn()
+            conn = self._conn()   # no db.lock, as in _road_day_rows
+            try:
                 rows = conn.execute(f"""
                     SELECT {period}, road, COUNT(DISTINCT camid), SUM(scans), SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total)
                     FROM bma_cycles GROUP BY {period}, road ORDER BY {period}, SUM(total) DESC""").fetchall()
+            finally:
                 conn.close()
             label = {"date": "Date", "week": "Week", "month": "Month"}[period]
             self._write_rows(os.path.join(self.data_dir, fname), [label] + ROAD_DAY_HEADER[1:],
@@ -388,8 +393,10 @@ class CycleArchiver:
         limit = {"date": 14, "week": 8, "month": 6}[col]
         # The previous period counts only the cycles up to the same offset as the newest cycle of this one
         cutoff = 0   # no current cycle: nothing of the previous period counts
-        with self.db.lock:
-            conn = self._conn()
+        # No db.lock (WAL readers do not block the writer). BEGIN makes the queries below read one snapshot
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN")
             series = conn.execute(f"""
                 SELECT {col}, SUM(cars), SUM(motorcycles), SUM(trucks), SUM(total), SUM(scans), COUNT(DISTINCT camid), COUNT(DISTINCT cycle_end)
                 FROM bma_cycles GROUP BY {col} ORDER BY {col} DESC LIMIT ?""", (limit,)).fetchall()
@@ -406,6 +413,7 @@ class CycleArchiver:
             archives = [dict(zip(("archive_id", "ts", "date_str", "total_vehicles", "cars", "motorcycles", "trucks", "total_cameras"), r))
                         for r in conn.execute("SELECT archive_id, ts, date_str, total_vehicles, cars, motorcycles, trucks, total_cameras "
                                               "FROM bma_archives ORDER BY ts DESC LIMIT 12").fetchall()]
+        finally:
             conn.close()
 
         chart = [{"period_key": k, "label": k[5:] if col == "date" else k, "cars": c, "motorcycles": m, "trucks": t, "total": tot,

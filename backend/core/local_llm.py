@@ -210,27 +210,31 @@ class Client:
         caller = caller or sys._getframe(1).f_globals.get("__name__", "?")
         started = time.time()
         n, turn = len(self.api_keys), next(_turn)
-        for i, wait in enumerate((*RETRY_429, None)):
-            key = self.api_keys[(turn + i) % n]
-            headers = {"Authorization": f"Bearer {key}"} if key else {}
-            slot = _slot(self.url, key)
-            if not slot.acquire(timeout=timeout):
-                raise RuntimeError(f"no free slot on the AI endpoint in {timeout}s ({MAX_PARALLEL} in flight)")
-            try:
-                resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
-                if resp.status_code == 400 and "response_format" in body and "response_format" in resp.text:
-                    log.info(f"{self.url} refuses response_format: the JSON schema goes into the prompt")
-                    self.response_format = False
-                    del body["response_format"]
-                    body["messages"] = _schema_in_prompt(messages, json_schema)
+        try:
+            for i, wait in enumerate((*RETRY_429, None)):
+                key = self.api_keys[(turn + i) % n]
+                headers = {"Authorization": f"Bearer {key}"} if key else {}
+                slot = _slot(self.url, key)
+                if not slot.acquire(timeout=timeout):
+                    raise RuntimeError(f"no free slot on the AI endpoint in {timeout}s ({MAX_PARALLEL} in flight)")
+                try:
                     resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
-                refused = resp.status_code == 429 or (n > 1 and resp.status_code in (401, 403))
-                if not refused or wait is None:
-                    break
-            finally:
-                slot.release()
-            if resp.status_code == 429 and i + 1 >= n:
-                time.sleep(wait)   # without the slot: another caller may use it meanwhile
+                    if resp.status_code == 400 and "response_format" in body and "response_format" in resp.text:
+                        log.info(f"{self.url} refuses response_format: the JSON schema goes into the prompt")
+                        self.response_format = False
+                        del body["response_format"]
+                        body["messages"] = _schema_in_prompt(messages, json_schema)
+                        resp = requests.post(f"{self.url}/chat/completions", json=body, headers=headers, timeout=timeout)
+                    refused = resp.status_code == 429 or (n > 1 and resp.status_code in (401, 403))
+                    if not refused or wait is None:
+                        break
+                finally:
+                    slot.release()
+                if resp.status_code == 429 and i + 1 >= n:
+                    time.sleep(wait)   # without the slot: another caller may use it meanwhile
+        except Exception:   # no slot, timeout, refused connection: one failed call, then raised as before
+            _record(caller, self.model, 0, 0, time.time() - started, False)
+            raise
         if not resp.ok:
             _record(caller, self.model, 0, 0, time.time() - started, False)
         if resp.status_code == 400 and "context" in resp.text:

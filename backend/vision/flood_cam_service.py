@@ -46,7 +46,7 @@ import base64
 import contextlib
 import copy
 import json
-from backend.core.atomic_file import write_json_atomic
+from backend.core.atomic_file import write_bytes_atomic, write_json_atomic
 import os
 import re
 import threading
@@ -576,8 +576,10 @@ class FloodCamWatch:
         return _second_look(prev, v, ts, time.time())
 
     def _record(self, camid, jpeg, ts, fp, v, source, extra=None):
-        with open(os.path.join(FRAME_DIR, f"{camid}.jpg"), "wb") as f:
-            f.write(jpeg)
+        try:   # the API reads this file: write it whole, and a failed write must not lose the verdict
+            write_bytes_atomic(os.path.join(FRAME_DIR, f"{camid}.jpg"), jpeg)
+        except OSError as e:
+            log.warning(f"frame of {camid} not saved: {e}")
         prev = self._state.get(camid) or {}
         # when the water was first seen, kept while the camera stays wet. A candidate is unclear, so wet_since
         # starts at the second look, the one that is published.

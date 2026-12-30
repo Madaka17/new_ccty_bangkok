@@ -1,4 +1,5 @@
 """Frozen BMA cameras: a camera that sends the same picture FROZEN_AFTER scans in a row adds nothing to the counts."""
+import os
 import sqlite3
 import threading
 import time
@@ -129,3 +130,35 @@ def test_frozen_write_clears_latest_counts_but_not_accumulates(tmp_path):
     row = conn.execute("SELECT total, level, status, acc_total, acc_scans FROM bma_latest WHERE camid = 'c1'").fetchone()
     conn.close()
     assert row == (0, "free", "frozen", 7, 1)   # latest shows zero; the online scan stays in the accumulators
+
+
+def _scan_online(tmp_path, monkeypatch):
+    monkeypatch.setattr(bma_service, "RAW_DIR", str(tmp_path / "raw"))
+    monkeypatch.setattr(bma_service, "CACHE_DIR", str(tmp_path / "cache"))
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "cache").mkdir()
+    db = _Db()
+    s = _scanner(_Session(_jpeg(100)), _Detector(), db)
+    s._process_camera({"camid": "c1", "camera_code": "X1", "short_title": "test"}, {"ok": 0, "new": 0})
+    return db
+
+
+def test_annotated_snapshot_is_replaced_whole(tmp_path, monkeypatch):
+    # The API serves the cache file: it must be swapped in complete (temp file, then replace), with no temp file left
+    swaps = []
+    real_replace = os.replace
+    monkeypatch.setattr(bma_service.os, "replace", lambda src, dst: (swaps.append(dst), real_replace(src, dst))[1])
+    _scan_online(tmp_path, monkeypatch)
+    assert str(tmp_path / "cache" / "c1.jpg") in swaps
+    picture = cv2.imread(str(tmp_path / "cache" / "c1.jpg"))
+    assert picture is not None and picture.shape == (288, 352, 3)
+    assert [f for f in os.listdir(tmp_path / "cache") if f.endswith(".tmp")] == []
+
+
+def test_failed_snapshot_write_still_counts(tmp_path, monkeypatch):
+    def refuse(src, dst):
+        raise PermissionError("file in use")
+    monkeypatch.setattr(bma_service.os, "replace", refuse)
+    db = _scan_online(tmp_path, monkeypatch)
+    assert [c["status"] for c in db.calls] == ["online"]
+    assert db.calls[0]["cars"] == 2

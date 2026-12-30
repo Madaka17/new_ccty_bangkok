@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fetchAIStats, fetchJson, resetAIPassed, setAIFps, setAINightMode } from './api.js';
+import { fetchAIStats, fetchJson, resetAIPassed, sendChat, setAIFps, setAINightMode, trimChat } from './api.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -60,5 +60,26 @@ describe('AI camera calls take the camera they act on', () => {
       '/api/ai/reset_passed?camid=c1',
       '/api/ai/reset_passed',
     ]);
+  });
+});
+
+describe('trimChat', () => {
+  const long = 'ฝนตกหนักมากในกรุงเทพฯ'.repeat(120);   // about 2,500 characters, 7,500 bytes
+  const messages = Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i} ${long}` }));
+
+  it('keeps the last 6 messages, cuts the older ones to 800 characters and sends the newest whole', () => {
+    const out = trimChat(messages);
+    expect(out).toHaveLength(6);
+    expect(out.slice(0, 5).map((m) => m.content.length)).toEqual([800, 800, 800, 800, 800]);
+    expect(out[5]).toEqual(messages[19]);
+  });
+
+  it('keeps a long conversation under the server body limit of 24000 bytes', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ reply: 'ok' }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    await sendChat(messages);
+    const body = fetchMock.mock.calls[0][1].body;
+    expect(new TextEncoder().encode(body).length).toBeLessThan(24000);
+    expect(JSON.parse(body).messages[5]).toEqual(messages[19]);
   });
 });

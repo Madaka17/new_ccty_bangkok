@@ -308,6 +308,13 @@ def level_of(idx):
     return next(lv for lv, floor in INDEX_LEVELS if idx >= floor)
 
 
+def checked_risk(risk, computed):
+    """The model's risk when it is at most one step from the computed level, else the computed level."""
+    if risk in LEVELS and abs(LEVELS.index(risk) - LEVELS.index(computed)) <= 1:
+        return risk
+    return computed
+
+
 def reasons(p):
     """Short plain-Thai reasons behind a province's 7-day index."""
     why = []
@@ -581,6 +588,10 @@ class NationalForecast(AiReporter):
                 "medium_full": p["medium_full"], "rain7": round(sum(p["rain7"])),
                 "highways": len(p["highways"]), "reports": p["counts"].get("reports", 0),
             } for p in risky], PROVINCE_SCHEMA, 8000)
+            computed = {p["province"]: p["level"] for p in d["provinces"]}
+            for x in provinces.get("provinces") or []:
+                if x.get("province") in computed:
+                    x["risk"] = checked_risk(x.get("risk"), computed[x["province"]])
             levels = {x["province"]: x.get("risk") for x in provinces.get("provinces") or []}
             roads = self._ask(ROAD_PROMPT, {
                 "flooded": [f"{r['road']} {r['province']}" + (f" น้ำ {r['depth_cm']} ซม." if r["depth_cm"] else "") for r in d["roads"]["flooded"][:30]],

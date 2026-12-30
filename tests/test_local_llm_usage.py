@@ -131,3 +131,56 @@ def test_the_wait_after_a_429_does_not_hold_the_slot(monkeypatch, llm):
     monkeypatch.setattr(local_llm.time, "sleep", lambda s: free.append(local_llm._slot(client.url, "k-slot")._value))
     assert client.chat([{"role": "user", "content": "hi"}]) == "ok"
     assert free == [local_llm.MAX_PARALLEL]
+
+
+def _failed_calls():
+    """(calls, errors) counted for the test caller."""
+    rows = [c for c in local_llm.usage(minutes=30)["callers"] if c["caller"] == "tests.x"]
+    return (rows[0]["calls"], rows[0]["errors"]) if rows else (0, 0)
+
+
+def test_timeout_is_counted_as_one_failed_call(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+
+    def timed_out(*a, **k):
+        raise requests.Timeout("read timed out")
+    monkeypatch.setattr(local_llm.requests, "post", timed_out)
+    with pytest.raises(requests.Timeout):
+        local_llm.Client().chat([{"role": "user", "content": "hi"}], caller="tests.x")
+    assert _failed_calls() == (1, 1)
+
+
+def test_refused_connection_is_counted_as_one_failed_call(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1", LOCAL_LLM_API_KEY_2="k2")
+
+    def refused(*a, **k):
+        raise requests.ConnectionError("connection refused")
+    monkeypatch.setattr(local_llm.requests, "post", refused)
+    with pytest.raises(requests.ConnectionError):
+        local_llm.Client().chat([{"role": "user", "content": "hi"}], caller="tests.x")
+    assert _failed_calls() == (1, 1)
+
+
+def test_no_free_slot_is_counted_as_one_failed_call(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+    monkeypatch.setattr(local_llm, "_slot", lambda url, key: local_llm.threading.Semaphore(0))
+    client = local_llm.Client()
+    client.timeout = 0.01
+    with pytest.raises(RuntimeError, match="no free slot"):
+        client.chat([{"role": "user", "content": "hi"}], caller="tests.x")
+    assert _failed_calls() == (1, 1)
+
+
+def test_http_error_reply_is_counted_once(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+    _answers(monkeypatch, 500)
+    with pytest.raises(requests.HTTPError):
+        local_llm.Client().chat([{"role": "user", "content": "hi"}], caller="tests.x")
+    assert _failed_calls() == (1, 1)
+
+
+def test_good_reply_is_counted_once_without_error(monkeypatch, llm):
+    _env(monkeypatch, LOCAL_LLM_API_KEY="k1")
+    _answers(monkeypatch, 200)
+    assert local_llm.Client().chat([{"role": "user", "content": "hi"}], caller="tests.x") == "ok"
+    assert _failed_calls() == (1, 0)

@@ -4,7 +4,7 @@ import time
 
 from backend.core import local_llm
 from backend.core.alert_service import AlertService
-from backend.agents.flood_agent import REPORT_SCHEMA, FloodAgent
+from backend.agents.flood_agent import REPORT_SCHEMA, FloodAgent, _same_road
 
 
 def _sources(cm=30, traffy=0):
@@ -64,10 +64,10 @@ def test_local_model_report(tmp_path, monkeypatch):
 
 
 def test_local_model_level_floor_and_measured_roads(tmp_path, monkeypatch):
-    roads = [{"road": "ก", "district": "", "depth_cm": 0, "advice": ""}, {"road": "ข", "district": "", "depth_cm": 30, "advice": ""}]
+    roads = [{"road": "ก", "district": "", "depth_cm": 0, "advice": ""}, {"road": "สุขุมวิท", "district": "", "depth_cm": 30, "advice": ""}]
     rep = _agent(tmp_path, monkeypatch, reply=_report("normal", roads), cm=65).run(force=True)
     assert rep["overall_level"] == "warning"                # canal over its bank + 65 cm road
-    assert [r["road"] for r in rep["roads_to_avoid"]] == ["ข"]
+    assert [(r["road"], r["depth_cm"]) for r in rep["roads_to_avoid"]] == [("สุขุมวิท", 65)]
 
 
 def test_model_failure_falls_back_to_rules(tmp_path, monkeypatch):
@@ -136,3 +136,33 @@ def test_dry_then_no_data_is_not_skipped(tmp_path, monkeypatch):
     assert agent.run(force=True)["overall_level"] == "normal"
     agent.sources["flood"] = lambda: NO_DATA
     assert agent.run()["overall_level"] == "watch"
+
+
+def test_dry_city_model_critical_invented_road_is_capped(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch, reply=_report("critical", [{"road": "ถนนไม่มีจริง", "district": "บางนา", "depth_cm": 45, "advice": ""}]))
+    agent.sources.update({"flood": lambda: DRY, "water": lambda: {"river": [], "canals": [], "weather": []},
+                          "forecast": lambda: {"prediction": []}, "traffy": lambda: {"items": []}})
+    rep = agent.run(force=True)
+    assert rep["overall_level"] == "watch"
+    assert rep["roads_to_avoid"] == []
+    assert rep["headline"].startswith("เฝ้าระวัง: ถนนน้ำท่วม 0 จุด")   # the measured headline replaces the model's
+    assert all(d["level"] in ("normal", "watch") for d in rep["districts"])
+
+
+def test_rules_warning_lets_model_reach_critical(tmp_path, monkeypatch):
+    rep = _agent(tmp_path, monkeypatch, reply=_report("critical")).run(force=True)
+    assert rep["overall_level"] == "critical"
+
+
+def test_road_matches_sensor_with_prefix_and_takes_measured_depth(tmp_path, monkeypatch):
+    roads = [{"road": "สุขุมวิท", "district": "บางนา", "depth_cm": 99, "advice": ""}]
+    rep = _agent(tmp_path, monkeypatch, reply=_report("critical", roads), cm=30).run(force=True)
+    assert [(r["road"], r["depth_cm"]) for r in rep["roads_to_avoid"]] == [("สุขุมวิท", 30)]
+
+
+def test_road_number_must_not_match_longer_number(tmp_path, monkeypatch):
+    agent = _agent(tmp_path, monkeypatch, reply=_report("critical", [{"road": "พระราม 2", "district": "", "depth_cm": 50, "advice": ""}]))
+    agent.sources["flood"] = lambda: {"counts": {}, "districts": [], "wet": [
+        {"name": "หน้าวัด", "road": "ถนนพระราม 20", "district": "บางนา", "cm": 50}]}
+    assert agent.run(force=True)["roads_to_avoid"] == []
+    assert _same_road("ถนนพระราม 20", "พระราม 20") and not _same_road("พระราม 2", "ถนนพระราม 20")

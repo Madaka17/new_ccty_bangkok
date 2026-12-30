@@ -2,6 +2,7 @@
 import csv
 import os
 import sqlite3
+import threading
 from datetime import datetime
 
 
@@ -104,3 +105,52 @@ def test_rebuild_files_by_stored_date(tmp_path):
     with open(os.path.join(data_dir, "daily", "2026-12-14", "summary.csv"), encoding="utf-8-sig") as f:
         summary = list(csv.reader(f))
     assert summary[1][:2] == ["2026-12-14", "Test road"]
+
+
+def _seed_cycles(db):
+    conn = sqlite3.connect(db.db_path)
+    for day in (12, 13):
+        for road, total in (("Road A", 100), ("Road B", 40)):
+            conn.execute("INSERT INTO bma_cycles (cycle_start, cycle_end, date, week, month, camid, title, road, scans, cars, "
+                         "motorcycles, trucks, total, level) VALUES (?, ?, ?, '2026-W51', '2026-12', ?, ?, ?, 1, ?, 0, 0, ?, 'free')",
+                         (int(ts(2026, 12, day, 9)), int(ts(2026, 12, day, 10)), f"2026-12-{day}", f"cam-{road}", road, road, total, total))
+    conn.commit()
+    conn.close()
+
+
+def _period_files(data_dir):
+    out = {}
+    for root, _, names in os.walk(data_dir):
+        for n in names:
+            with open(os.path.join(root, n), encoding="utf-8-sig") as f:
+                out[os.path.relpath(os.path.join(root, n), data_dir)] = f.read()
+    return out
+
+
+def test_period_files_and_comparison_do_not_wait_for_the_db_lock(tmp_path, monkeypatch):
+    # The scanner and the camera page hold db.lock: the heavy reads must run without it
+    db = BmaDatabase(db_path=str(tmp_path / "bma.db"))
+    data_dir = str(tmp_path / "data")
+    archiver = CycleArchiver(db, data_dir=data_dir, cycle_minutes=60)
+    _seed_cycles(db)
+    now = datetime(2026, 12, 13, 12, 30)
+    monkeypatch.setattr(bma_archive, "datetime", type("Frozen", (datetime,), {"now": classmethod(lambda cls, tz=None: now)}))
+
+    archiver.write_period_files(datetime(2026, 12, 13))
+    expected_files = _period_files(data_dir)
+    expected_compare = archiver.comparison(period="month")["metrics"]
+
+    results = {}
+
+    def run():
+        archiver.write_period_files(datetime(2026, 12, 13))
+        results["compare"] = archiver.comparison(period="month")["metrics"]
+
+    with db.lock:
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(timeout=5)
+        finished = not worker.is_alive()
+    assert finished, "the reads waited for db.lock"
+    assert _period_files(data_dir) == expected_files
+    assert results["compare"] == expected_compare

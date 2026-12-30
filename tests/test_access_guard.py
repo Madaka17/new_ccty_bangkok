@@ -474,3 +474,9 @@ def test_non_ascii_admin_token_is_refused_not_an_error(monkeypatch):
     monkeypatch.setattr(access_guard, "ADMIN_TOKEN", "secret")
     r = TestClient(_app()).post("/api/ai/set_fps", headers={b"X-Admin-Token": b"\xe9"})
     assert r.status_code == 403
+
+
+def test_chat_body_of_a_long_conversation_is_allowed(monkeypatch, tmp_path, no_rate_limit):
+    c = _visitor(monkeypatch, tmp_path)
+    r = c.post("/api/chat", content=_chunked(20000), headers={"content-type": "application/json", **SAME_ORIGIN})
+    assert r.status_code == 200

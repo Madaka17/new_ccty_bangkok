@@ -5,6 +5,8 @@ import time
 import urllib.error
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("yolo_status_mod", ROOT / "launch" / "yolo_status.py")
 ys = importlib.util.module_from_spec(spec)
@@ -76,3 +78,25 @@ def test_health_refused_raises():
     except urllib.error.URLError:
         return
     raise AssertionError("expected URLError")
+
+
+@pytest.mark.parametrize("state", ["missing", "not_loaded"])
+def test_moto_model_not_running_while_yolo_is_on_warns(state):
+    sw = {"enabled": True, "vram": None, "moto_model": {"file": "uvh26_yolo11x.pt", "state": state}}
+    out = ys.check_yolo(8000, fetch=fake_fetch(base(**{"/api/ai/yolo": sw})))
+    moto = [r for r in out["rows"] if r["name"].startswith("moto")]
+    assert [r["state"] for r in moto] == ["idle"]
+    assert "uvh26_yolo11x.pt" in moto[0]["detail"]
+
+
+def test_missing_moto_weights_while_yolo_is_off_is_quiet():
+    sw = {"enabled": False, "vram": None, "moto_model": {"file": "uvh26_yolo11x.pt", "state": "missing"}}
+    out = ys.check_yolo(8000, fetch=fake_fetch(base(**{"/api/ai/yolo": sw})))
+    assert not [r for r in out["rows"] if r["name"].startswith("moto")]
+
+
+def test_loaded_moto_model_is_ok():
+    sw = {"enabled": True, "vram": None, "moto_model": {"file": "uvh26_yolo11x.pt", "state": "on"}}
+    out = ys.check_yolo(8000, fetch=fake_fetch(base(**{"/api/ai/yolo": sw})))
+    moto = [r for r in out["rows"] if r["name"].startswith("moto")]
+    assert [r["state"] for r in moto] == ["ok"]

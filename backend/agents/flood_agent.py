@@ -26,6 +26,7 @@ server off, the Thai rule-based report stands in, so the dashboard card always h
 """
 import hashlib
 import json
+import re
 from backend.core.atomic_file import write_json_atomic
 import os
 import threading
@@ -177,6 +178,29 @@ def _weather_text(weather):
 
 def _round(v, n=1):
     return round(v, n) if isinstance(v, (int, float)) else v
+
+
+def _road_key(name):
+    """A road name without spaces and without the leading ถนน / ถ. ("ถนน สุขุมวิท" -> "สุขุมวิท")."""
+    s = re.sub(r"\s+", "", name or "")
+    for p in ("ถนน", "ถ."):
+        if s.startswith(p):
+            s = s[len(p):]
+    return s
+
+
+def _same_road(a, b):
+    """True when one name contains the other (3+ characters), not as the start of a longer number (พระราม 2 / 20)."""
+    a, b = sorted((_road_key(a), _road_key(b)), key=len)
+    if len(a) < 3:
+        return False
+    i = b.find(a)
+    while i != -1:
+        end = i + len(a)
+        if end == len(b) or not b[end].isdigit():
+            return True
+        i = b.find(a, i + 1)
+    return False
 
 
 class FloodAgent:
@@ -498,11 +522,27 @@ class FloodAgent:
                 report["overall_level"] = "watch"   # the model's "normal" does not stand without road sensor data
             if source == "local":
                 # a small model under-calls the level; never report below what the fixed thresholds already say
-                floor = self._rules(facts, None)["overall_level"]
+                rules = self._rules(facts, None)
+                floor = rules["overall_level"]
                 if LEVELS.index(floor) > LEVELS.index(report["overall_level"]):
                     report["overall_level"] = floor
-                # and keep only roads with water actually measured on them
-                report["roads_to_avoid"] = [r for r in report.get("roads_to_avoid") or [] if (r.get("depth_cm") or 0) > 0]
+                # and never more than one step above them: a small model over-calls on a dry city
+                ceiling = LEVELS[min(LEVELS.index(floor) + 1, len(LEVELS) - 1)]
+                if LEVELS.index(report["overall_level"]) > LEVELS.index(ceiling):
+                    report["overall_level"] = ceiling
+                    # the push alert shows the headline: the measured one, opening with the level now reported
+                    report["headline"] = LEVEL_TH[ceiling] + rules["headline"].removeprefix(LEVEL_TH[floor])
+                for d in report.get("districts") or []:
+                    if d.get("level") in LEVELS and LEVELS.index(d["level"]) > LEVELS.index(report["overall_level"]):
+                        d["level"] = report["overall_level"]
+                # keep only roads with water actually measured on them, at the depth the sensor measured
+                wet = [s for s in (facts.get("get_road_sensors") or {}).get("wet") or [] if (s.get("cm") or 0) > 0]
+                kept = []
+                for r in report.get("roads_to_avoid") or []:
+                    hits = [s for s in wet if any(_same_road(r.get("road"), x) for x in (s.get("road"), s.get("name")))]
+                    if hits:
+                        kept.append({**r, "depth_cm": max(s["cm"] for s in hits)})
+                report["roads_to_avoid"] = kept
             report["districts"] = _classify_districts(report.get("districts") or [])
             report["weather"] = _weather(facts)
             if not (report.get("weather_summary") or "").strip():

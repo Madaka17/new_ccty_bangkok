@@ -89,6 +89,12 @@ def check_yolo(port, fetch=None, health=None):
     vram = sw.get("vram")
     mem = f" · GPU {vram['used_mb'] / 1024:.1f} / {vram['total_mb'] / 1024:.1f} GB" if vram else ""
     row("ok" if sw.get("enabled") else "idle", "YOLO switch", ("on" if sw.get("enabled") else "switched off") + mem)
+    moto = sw.get("moto_model") or {}
+    if moto.get("state") == "on":
+        row("ok", "moto model  motorcycles", moto["file"])
+    elif moto.get("state") in ("missing", "not_loaded") and sw.get("enabled"):
+        why = "is not on this computer" if moto["state"] == "missing" else "did not load"
+        row("idle", "moto model  motorcycles", f"{moto['file']} {why}: a standing person can count as a motorcycle")
 
     scan, src = h.get("scan") or {}, h.get("bma_source") or {}
     fresh = scan.get("age_s") is not None and scan["age_s"] < SCAN_FRESH_S

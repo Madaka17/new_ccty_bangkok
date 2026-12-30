@@ -420,6 +420,19 @@ def test_helmet_reply_without_json_is_unclear_and_broken_json_raises(tmp_path, m
         p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, "{not json}", "qwen")
 
 
+@pytest.mark.parametrize("bad,conf,verdict", [
+    (1, 0.6, "unclear"),   # one rider without helmet but not sure enough: not a helmet verdict
+    (0, 0.6, "helmet"),
+    (1, 0.7, "no_helmet"),
+])
+def test_helmet_verdict_needs_no_bad_rider_for_helmet(tmp_path, monkeypatch, bad, conf, verdict):
+    p = _helmet_full(tmp_path, monkeypatch)
+    p._insert(HELMET_ROW)
+    text = '{"riders": 1, "no_helmet": %d, "confidence": %s, "note_th": ""}' % (bad, conf)
+    p._apply_verdict("h-1700000000-1", "c1", CAM, FRAME, FRAME, text, "qwen")
+    assert p._row("h-1700000000-1")["verdict"] == verdict
+
+
 def test_wrongway_reply_without_json_is_unclear_and_broken_json_raises(tmp_path, monkeypatch):
     p = _wrongway_full(tmp_path, monkeypatch)
     p.vision = _vision()
