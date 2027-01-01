@@ -143,3 +143,16 @@ def test_roads_sharing_a_title_prefix_do_not_merge(monkeypatch):
             _ev(2, 'คืบหน้า อุบัติเหตุ ถนนรามคำแหง เคลื่อนย้ายพ้นกีดขวางแล้ว', start=_ts(60))]
     m = _refresh(monkeypatch, feed)
     assert [i['id'] for i in m.longdo] == ['longdo-1']
+
+
+def test_a_longdo_accident_sorts_with_other_causes_by_time(monkeypatch):
+    """Longdo's start is text: the traffic section needs a number, or the whole section fails."""
+    from backend.traffic.analytics_service import _delay_causes
+    ev = _ev(1, 'อุบัติเหตุ ถนนรัชดา')
+    longdo = _refresh(monkeypatch, [ev]).longdo
+    started = inc._feed_ts(ev['start'])
+    bma = [{'title': 'ซ่อมถนนรัชดา', 'kind': 'other', 'ts': started - 60}]
+
+    causes = _delay_causes('ถนนรัชดา', bma, longdo, [])
+
+    assert [(c['kind'], c['ts']) for c in causes] == [('accident', started), ('other', started - 60)]

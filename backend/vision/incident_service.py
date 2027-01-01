@@ -366,6 +366,7 @@ class IncidentManager:
                 'id': f"longdo-{e.get('eid')}", 'source': 'longdo', 'kind': kind,
                 'title': title or default_title, 'description': desc,
                 'latitude': lat, 'longitude': lon, 'start': e.get('start'), 'stop': e.get('stop'),
+                'ts': _feed_ts(e.get('start')),
                 'contributor': e.get('contributor', ''), 'severity': e.get('severity', ''),
             }
             parsed.append((item, e))

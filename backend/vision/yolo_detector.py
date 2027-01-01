@@ -55,6 +55,7 @@ def stream_answers(url):
 
 
 class VehicleDetectorYOLO11x:
+    READ_TIMEOUT_MS = 15000  # a healthy iTIC read waits up to 7.4 s for its next 5 s segment: 6 s kept dropping the stream
     # no viewer for this long: the newest buffer_s of frames is kept (not sent to YOLO) so a viewer's picture starts at once
     LIVE_IDLE_S = float(os.getenv("AI_LIVE_IDLE_S", "60"))
 
@@ -647,7 +648,7 @@ class VehicleDetectorYOLO11x:
                 if cap is None or not cap.isOpened():
                     # OpenCV opens one stream at a time in the whole process: a dead camera's retries must not block the others
                     try:
-                        cap = None if fail_count and not stream_answers(stream_url) else cv2.VideoCapture(stream_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 6000])
+                        cap = None if fail_count and not stream_answers(stream_url) else cv2.VideoCapture(stream_url, cv2.CAP_FFMPEG, [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, self.READ_TIMEOUT_MS])
                     except Exception:
                         cap = None
                     if not cap or not cap.isOpened():
