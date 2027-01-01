@@ -116,7 +116,7 @@ def _delay_causes(road_name, events, longdo, camera):
     for e in longdo:
         text = f"{e.get('title', '')} {e.get('description', '')}"
         if key in text.lower():
-            found.append({"kind": "accident", "label": CAUSE_LABEL["accident"], "title": e.get("title", ""), "ts": e.get("start")})
+            found.append({"kind": "accident", "label": CAUSE_LABEL["accident"], "title": e.get("title", ""), "ts": e.get("ts")})
     for e in camera:
         if key in _road_key(e.get("camera_title") or e.get("title") or ""):
             found.append({"kind": "camera", "label": CAUSE_LABEL["camera"], "title": e.get("description", ""), "ts": e.get("ts")})
